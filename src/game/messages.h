@@ -4,6 +4,7 @@
 #include "game/level.h"
 #include "game/simulation_types.h"
 #include "places/places.h"
+#include "script/scripts.h"
 #include "session/messages.h"
 #include "world/level.h"
 #include "world/position.h"
@@ -77,11 +78,13 @@ struct Login {
 
 // Messages from the host.
 
-// Always the first message. Only the recipe is sent to other machines.
+// Always the first message. The level and the scripts are not sent to other machines,
+// which make the level from the recipe, and have their own scripts.
 struct WorldInfo {
     static constexpr std::string_view kName = "world_info";
     Recipe recipe;
     world::Level level;
+    script::SharedScripts scripts;
     std::uint32_t ticks_per_second = timing::TickRate::kDefault;
 };
 

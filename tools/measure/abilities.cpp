@@ -1,8 +1,9 @@
 #include "abilities.h"
 
-#include "game/object_messages.h"
+#include "scripts.h"
 #include "sim/ids.h"
 #include "sim/input.h"
+#include "sim/scripts.h"
 #include "sim/sim.h"
 #include "work/work.h"
 #include "world/level.h"
@@ -42,7 +43,8 @@ struct Footing {
 class Course {
 public:
     explicit Course(std::int32_t rise, std::int32_t lanes = kWidestGap + 1)
-        : rise_(rise), simulation_(make_pieces(rise, lanes), {}, {}, game::load_kinds()) {}
+        : rise_(rise),
+          simulation_(make_pieces(rise, lanes), {}, {}, sim::load_kinds(get_scripts())) {}
 
     // Runs at the gap, and holds jump from `press` on. Stops once it lands or falls.
     [[nodiscard]] std::vector<Footing> run(std::int32_t gap, std::optional<std::int32_t> press) {

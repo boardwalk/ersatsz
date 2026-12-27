@@ -1,7 +1,9 @@
 #include "walk.h"
 
 #include "game/object_messages.h"
+#include "scripts.h"
 #include "sim/input.h"
+#include "sim/scripts.h"
 #include "sim/sim.h"
 #include "world/position.h"
 
@@ -111,7 +113,7 @@ sim::Input choose_input(const sim::Simulation& simulation, const Stop& stop, std
 } // namespace
 
 Walked walk_route(const world::Level& level, const Map& map, const Route& route) {
-    sim::Simulation simulation(level.pieces, {}, {}, game::load_kinds());
+    sim::Simulation simulation(level.pieces, {}, {}, sim::load_kinds(get_scripts()));
     for (game::PartitionMessage& message : game::make_object_messages(level, true)) {
         simulation.send_to_partition(message.at, std::move(message.name),
                                      std::move(message.values));

@@ -1,15 +1,15 @@
 #pragma once
 
+#include "script/scripts.h"
 #include "sim/object.h"
 
-#include <filesystem>
 #include <string>
 
 namespace sim {
 
-// Loads every NAME.luau in a folder as the rule of the kind NAME. Scripts
-// cannot read files, the clock or random numbers.
-[[nodiscard]] Kinds load_kinds(const std::filesystem::path& folder);
+// Loads each script kinds/NAME as the rule of the kind NAME. Scripts cannot read
+// files, the clock or random numbers.
+[[nodiscard]] Kinds load_kinds(const script::SharedScripts& scripts);
 
 // The contents of assets/types/sim.luau.
 [[nodiscard]] std::string get_script_types();

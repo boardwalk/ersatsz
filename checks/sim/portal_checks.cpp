@@ -1,4 +1,5 @@
 #include "portal_checks.h"
+#include "common/scripts.h"
 
 #include "expect.h"
 #include "game/object_messages.h"
@@ -24,7 +25,7 @@ constexpr sim::CharacterId kWho = 1;
 // start and turns whatever goes through from east to south.
 class Doorway {
 public:
-    Doorway() : simulation_({make_floor()}, {}, {}, game::load_kinds()) {
+    Doorway() : simulation_({make_floor()}, {}, {}, check::load_kinds()) {
         simulation_.add_character(kWho, start_);
         const world::LevelObject portal = world::make_portal_object({
             .position = world::add_offset(start_, {3.0F, 0.0F, 0.0F}),

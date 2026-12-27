@@ -14,7 +14,7 @@ There are two kinds of dungeon, listed in `kinds.luau` with the size of the enve
 
 - `main.luau` returns a function that takes a request and returns a dungeon. `assets/types/dungeon.luau` has the types of both. All positions are in cells from the envelope's lowest corner, so a script does not know where in the world the dungeon is.
 - Every machine has to make the same dungeon. So the scripts get their random numbers from the request, and can only use the same approved functions as the simulation's scripts (see [simulation.md](simulation.md)).
-- They run on any thread. Each thread has its own Lua state, so a script must not remember anything from one dungeon to the next.
+- They run on any thread. Each thread has its own Lua state, for the scripts of the world that it makes a dungeon for, so a script must not remember anything from one dungeon to the next.
 - An error in a script ends the program, because a dungeon that is missing on one machine cannot be played.
 - They are read once by each thread, so a change to them needs a restart.
 

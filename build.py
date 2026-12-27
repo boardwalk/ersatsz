@@ -298,7 +298,7 @@ MODULES = [
         uses=("assets", "record", "store", "script", "world", "land", "dungeon", "places", "physics", "sim", "bot"),
         libraries=("Luau",),
     ),
-    define_check("script", uses=("record", "script", "world", "land", "physics", "sim"), libraries=("Luau",)),
+    define_check("script", uses=("assets", "record", "script", "world", "land", "physics", "sim"), libraries=("Luau",)),
     define_check(
         "dungeon",
         uses=("logging", "work", "assets", "record", "script", "world", "dungeon"),
@@ -308,7 +308,7 @@ MODULES = [
     define_check("net", uses=("net",)),
     define_check("logging", uses=("logging",)),
     define_check("files"),
-    define_check("fault", uses=("settings", "record", "script", "world", "land", "physics", "sim")),
+    define_check("fault", uses=("assets", "settings", "record", "script", "world", "land", "physics", "sim")),
     define_check("fetch", uses=("assets", "seal", "fetch")),
     define_check("work", uses=("logging", "work")),
     define_check("settings", uses=("logging", "settings")),

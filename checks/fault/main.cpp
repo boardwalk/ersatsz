@@ -84,11 +84,11 @@ const settings::Section kSection("fault", "Settings to check with.");
 const settings::Boolean kShown(kSection, "shown", true, "whether it is shown");
 
 // Runs a script as the partition's for a tick.
-void run_script(const std::filesystem::path& folder, const std::string& source) {
-    std::filesystem::create_directory(folder);
-    static_cast<void>(files::write(folder / "partition.luau", source));
+void run_script(const std::string& source) {
+    const auto scripts =
+        std::make_shared<const script::Scripts>(script::Scripts{{"kinds/partition", source}});
     const physics::Runtime runtime;
-    sim::Simulation simulation({}, {}, {}, sim::load_kinds(folder));
+    sim::Simulation simulation({}, {}, {}, sim::load_kinds(scripts));
     simulation.send_to_partition({}, "wake", {{"at", world::Position()}});
     simulation.step({});
 }
@@ -98,8 +98,7 @@ void check_script_errors(const check::Folder& folder) {
     expect_told(failed,
                 run_in_child(failed,
                              [&] {
-                                 run_script(folder / "failing",
-                                            "local function fail()\n"
+                                 run_script("local function fail()\n"
                                             "    error('nobody wants this')\n"
                                             "end\n"
                                             "return { step = function() fail() end }\n");
@@ -112,8 +111,7 @@ void check_script_errors(const check::Folder& folder) {
     expect_told(other,
                 run_in_child(other,
                              [&] {
-                                 run_script(folder / "other",
-                                            "return { step = function(self, sim)\n"
+                                 run_script("return { step = function(self, sim)\n"
                                             "    for _, message in sim:get_messages(self) do\n"
                                             "        sim:make('partition', message.at).size = 1\n"
                                             "    end\n"
@@ -122,8 +120,8 @@ void check_script_errors(const check::Folder& folder) {
                 SIGABRT, "only an object's own turn can set its size",
                 "a program is stopped by abort when a script sets a value of another object");
     const std::filesystem::path unread = folder / "unread.log";
-    expect_told(unread, run_in_child(unread, [&] { run_script(folder / "broken", "return {"); }),
-                SIGABRT, "a script failed: partition.luau:1:",
+    expect_told(unread, run_in_child(unread, [&] { run_script("return {"); }), SIGABRT,
+                "a script failed: partition.luau:1:",
                 "a program is stopped by abort when a script cannot be read");
     const std::filesystem::path undeclared = folder / "undeclared.log";
     expect_told(
@@ -131,7 +129,6 @@ void check_script_errors(const check::Folder& folder) {
         run_in_child(undeclared,
                      [&] {
                          run_script(
-                             folder / "undeclared",
                              "return { step = print, requests = { use = { with = 'thing' } } }");
                      }),
         SIGABRT, "requests.use.with cannot be a thing",

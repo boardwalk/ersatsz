@@ -1,6 +1,6 @@
 #include "game/follower_world.h"
 
-#include "game/object_messages.h"
+#include "sim/scripts.h"
 
 #include <algorithm>
 #include <utility>
@@ -29,13 +29,15 @@ sim::GroundSource make_land_ground(const world::Land& land) {
     };
 }
 
-FollowerWorld::FollowerWorld(world::Level level, timing::TickRate tick_rate)
-    : level_(std::move(level)) {
+FollowerWorld::FollowerWorld(world::Level level, const script::SharedScripts& scripts,
+                             timing::TickRate tick_rate)
+    : level_(std::move(level)), site_maker_(scripts) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? make_land_ground(*level_.land)
                                          : sim::GroundSource();
-    simulation_ = std::make_unique<Simulation>(
-        level_.pieces, ground, make_site_lookup(placed_sites_), load_kinds(), tick_rate);
+    simulation_ =
+        std::make_unique<Simulation>(level_.pieces, ground, make_site_lookup(placed_sites_),
+                                     sim::load_kinds(scripts), tick_rate);
     // The host sends what a column contains as it wakes, and the ids it may
     // use.
     simulation_->set_storage(sim::get_empty_storage());

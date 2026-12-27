@@ -1,5 +1,6 @@
 #pragma once
 
+#include "script/scripts.h"
 #include "world/level.h"
 #include "world/pieces.h"
 #include "world/position.h"
@@ -62,13 +63,14 @@ struct Kind {
     world::Cell shape;
 };
 // The kinds in assets/dungeon/kinds.luau.
-[[nodiscard]] const std::vector<Kind>& get_kinds();
+[[nodiscard]] std::vector<Kind> get_kinds(const script::SharedScripts& scripts);
 
 // Returns nothing if no attempt works out.
-[[nodiscard]] std::optional<Interior> make_interior(const Request& request);
+[[nodiscard]] std::optional<Interior> make_interior(const script::SharedScripts& scripts,
+                                                    const Request& request);
 
 // Returns every room design by itself, for tests.
-[[nodiscard]] std::vector<Interior> make_samples();
+[[nodiscard]] std::vector<Interior> make_samples(const script::SharedScripts& scripts);
 
 // The contents of assets/types/dungeon.luau.
 [[nodiscard]] std::string_view get_script_types();

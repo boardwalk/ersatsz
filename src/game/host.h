@@ -14,6 +14,7 @@
 #include "places/places.h"
 #include "places/site.h"
 #include "places/trail.h"
+#include "script/scripts.h"
 #include "session/server.h"
 #include "sim/sim.h"
 #include "store/store.h"
@@ -84,7 +85,7 @@ public:
     // a level of its own. Remote clients build the level from `recipe`.
     Host(world::Level level, std::optional<WorldState> world,
          std::shared_ptr<const land::MapLand> map, bool bot, Recipe recipe,
-         timing::TickRate tick_rate);
+         timing::TickRate tick_rate, script::SharedScripts scripts);
     ~Host() override;
     Host(const Host&) = delete;
     Host& operator=(const Host&) = delete;
@@ -209,6 +210,7 @@ private:
     // The land has a hole at each site.
     world::Level level_;
     Recipe recipe_;
+    script::SharedScripts scripts_;
     std::optional<WorldState> world_;
     session::Server* server_ = nullptr;
     std::map<session::ClientId, ClientInfo> clients_;
@@ -250,10 +252,10 @@ private:
     std::unique_ptr<Planner> planner_;
 };
 
-[[nodiscard]] std::unique_ptr<session::Game> create_host(world::Level level,
-                                                         std::optional<WorldState> world,
-                                                         std::shared_ptr<const land::MapLand> map,
-                                                         bool bot, Recipe recipe = {},
-                                                         timing::TickRate tick_rate = {});
+[[nodiscard]] std::unique_ptr<session::Game>
+create_host(world::Level level, std::optional<WorldState> world,
+            std::shared_ptr<const land::MapLand> map, bool bot, Recipe recipe = {},
+            timing::TickRate tick_rate = {},
+            script::SharedScripts scripts = script::read_scripts());
 
 } // namespace game

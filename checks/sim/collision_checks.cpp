@@ -1,5 +1,6 @@
 #include "collision_checks.h"
 
+#include "common/scripts.h"
 #include "game/object_messages.h"
 #include "sim/collisions.h"
 #include "sim/ids.h"
@@ -56,7 +57,7 @@ bool is_near(world::Vec3 a, world::Vec3 b) {
 } // namespace
 
 bool check_collisions(const std::vector<world::Piece>& floor, const world::Position& at) {
-    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
+    sim::Simulation simulation(floor, {}, {}, check::load_kinds());
     simulation.add_character(kWho, at);
     const world::Position here = world::normalize(at);
     const world::Vec3 gate_offset(3.0F, 0.0F, 0.0F);
@@ -129,7 +130,7 @@ bool check_collisions(const std::vector<world::Piece>& floor, const world::Posit
 }
 
 bool check_low_body(const std::vector<world::Piece>& floor, const world::Position& at) {
-    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
+    sim::Simulation simulation(floor, {}, {}, check::load_kinds());
     simulation.add_character(kWho, at);
     const world::Position place = world::normalize(world::add_offset(at, {2.0F, 0.0F, 0.0F}));
     const sim::Object low{
@@ -171,7 +172,7 @@ bool check_low_body(const std::vector<world::Piece>& floor, const world::Positio
 bool check_pile(const std::vector<world::Piece>& floor, const world::Position& at) {
     constexpr sim::CharacterId kOther = 2;
     constexpr world::Vec3 kDown(0.0F, -0.25F, 0.0F);
-    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
+    sim::Simulation simulation(floor, {}, {}, check::load_kinds());
     // Each lies across the feet of the other.
     const auto add = [&](sim::CharacterId who, world::Vec3 offset, world::Vec3 way) {
         simulation.add_character(who, world::add_offset(at, offset));
@@ -205,7 +206,7 @@ bool check_longest_tick() {
     const world::Position top =
         world::add_offset(world::make_position(kMiddle), {2.0F, world::kCellSize, 2.0F});
     const timing::TickRate slowest(timing::TickRate::kLowest);
-    sim::Simulation simulation(floor, {}, {}, game::load_kinds(), slowest);
+    sim::Simulation simulation(floor, {}, {}, check::load_kinds(), slowest);
     simulation.add_character(kWho, world::add_offset(top, {0.0F, 100.0F, 0.0F}));
     float fastest = 0.0F;
     for (std::uint64_t tick = 0; tick < slowest.convert_to_ticks(5.0); ++tick) {

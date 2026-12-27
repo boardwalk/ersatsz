@@ -87,6 +87,7 @@ public:
               .replayed = replayed,
               .connection = std::move(connection),
               .level = {},
+              .scripts = {},
               .portals = {},
               .level_meshes = {},
               .land_pool = std::make_shared<view::LandPool>(),
@@ -106,7 +107,10 @@ public:
             logging::log_error(kLog, "the host did not send its world");
             return;
         }
-        state_.level = std::get<game::WorldInfo>(std::move(messages_.front())).level;
+        auto world = std::get<game::WorldInfo>(std::move(messages_.front()));
+        state_.level = std::move(world.level);
+        state_.scripts = std::move(world.scripts);
+        state_.looks.use_scripts(state_.scripts);
         messages_.erase(messages_.begin());
         state_.level_meshes = view::add_piece_meshes(renderer, state_.level);
         sites_.set_base_level();

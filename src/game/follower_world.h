@@ -4,6 +4,7 @@
 #include "game/site_maker.h"
 #include "land/land.h"
 #include "places/places.h"
+#include "script/scripts.h"
 #include "world/level.h"
 
 #include <memory>
@@ -20,7 +21,8 @@ sim::PlacedSource make_site_lookup(const places::PlacedSites& places);
 // A physics::Runtime and the land's map must outlive it.
 class FollowerWorld {
 public:
-    FollowerWorld(world::Level level, timing::TickRate tick_rate);
+    FollowerWorld(world::Level level, const script::SharedScripts& scripts,
+                  timing::TickRate tick_rate);
 
     // Returns false if the change does not fit this world.
     [[nodiscard]] bool apply_change(const Change& change);

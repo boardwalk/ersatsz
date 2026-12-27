@@ -1,4 +1,5 @@
 #include "object_checks.h"
+#include "common/scripts.h"
 
 #include "collision_checks.h"
 #include "expect.h"
@@ -40,7 +41,7 @@ std::vector<world::Piece> make_floor() {
 }
 
 sim::Simulation make_simulation() {
-    return sim::Simulation(make_floor(), {}, {}, game::load_kinds());
+    return sim::Simulation(make_floor(), {}, {}, check::load_kinds());
 }
 
 void add_ball(sim::Simulation& simulation) {

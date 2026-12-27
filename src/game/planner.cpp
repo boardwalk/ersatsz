@@ -1,6 +1,5 @@
 #include "game/planner.h"
 
-#include "files/files.h"
 #include "logging/logging.h"
 #include "lua.h"
 #include "luacode.h"
@@ -200,7 +199,7 @@ struct Planner::ScriptApi {
             get_value<std::shared_ptr<SpotState>>(L, 1, kSpotTag, "a spot")->spot;
         const std::string_view name = luaL_checkstring(L, 2);
         if (name == "kind") {
-            lua_pushlstring(L, spot.kind->name.data(), spot.kind->name.size());
+            lua_pushlstring(L, spot.kind.name.data(), spot.kind.name.size());
         } else if (name == "at") {
             push_position(L, get_middle(spot.room.area, world::divide_down(spot.room.highest,
                                                                            world::kStepsPerCell)));
@@ -243,15 +242,15 @@ struct Planner::ScriptApi {
     static int find_spots(lua_State* L) {
         Planner& planner = get_planner(L);
         luaL_checktype(L, 2, LUA_TTABLE);
-        std::vector<const places::SiteKind*> kinds;
+        std::vector<places::SiteKind> kinds;
         for (int i = 1; i <= lua_objlen(L, 2); ++i) {
             lua_rawgeti(L, 2, i);
             const char* name = luaL_checkstring(L, -1);
-            const places::SiteKind* kind = places::find_kind(name);
-            if (kind == nullptr) {
+            std::optional<places::SiteKind> kind = places::find_kind(planner.scripts_, name);
+            if (!kind) {
                 luaL_error(L, "unknown kind of place: %s", name);
             }
-            kinds.push_back(kind);
+            kinds.push_back(*std::move(kind));
             lua_pop(L, 1);
         }
         const world::Cell from = world::get_cell(get_position_at(L, 3));
@@ -286,11 +285,11 @@ struct Planner::ScriptApi {
             make_square(from, 2 * std::min(distance, convert_to_cells(kMaxSearchDistance)));
         planner.turn_->way_target = spot;
         planner.turn_->pending =
-            work::start_task([land = planner.access_.get_land(), from, room = spot->spot.room,
-                              kind = spot->spot.kind->name,
+            work::start_task([scripts = planner.scripts_, land = planner.access_.get_land(), from,
+                              room = spot->spot.room, kind = spot->spot.kind.name,
                               obstacles = planner.access_.get_placed_sites().get_obstacles(
                                   area.low, area.high)] -> std::optional<places::Site> {
-                std::optional<places::Site> site = places::make_site(land, room, kind);
+                std::optional<places::Site> site = places::make_site(scripts, land, room, kind);
                 return site && places::find_way_to_site(land, from, *site, obstacles)
                            ? site
                            : std::nullopt;
@@ -427,9 +426,10 @@ return nil
     return types;
 }
 
-Planner::Planner(WorldAccess& access, const std::filesystem::path& file, timing::TickRate tick_rate)
-    : access_(access), state_(luaL_newstate()), tick_rate_(tick_rate) {
-    load_script(file);
+Planner::Planner(WorldAccess& access, script::SharedScripts scripts, timing::TickRate tick_rate)
+    : access_(access), scripts_(std::move(scripts)), state_(luaL_newstate()),
+      tick_rate_(tick_rate) {
+    load_script();
 }
 
 Planner::~Planner() {
@@ -452,7 +452,8 @@ std::optional<std::uint32_t> Planner::fill_spot(SpotState& held) {
         return std::nullopt;
     }
     if (!held.site) {
-        held.site = places::make_site(access_.get_land(), held.spot.room, held.spot.kind->name);
+        held.site =
+            places::make_site(scripts_, access_.get_land(), held.spot.room, held.spot.kind.name);
     }
     if (!held.site) {
         return std::nullopt;
@@ -460,14 +461,14 @@ std::optional<std::uint32_t> Planner::fill_spot(SpotState& held) {
     const std::uint32_t number =
         access_.add_site({.site = *held.site, .seed = places::make_site_seed(*held.site)});
     logging::log_info(kLog, "placed {} {}, on ground that was in view for {:.0f} s",
-                      held.spot.kind->name, number, held.spot.noticed_seconds);
+                      held.spot.kind.name, number, held.spot.noticed_seconds);
     if (turn_) {
         turn_->placed_count += 1;
     }
     return number;
 }
 
-void Planner::load_script(const std::filesystem::path& file) {
+void Planner::load_script() {
     lua_State* L = state_;
     lua_callbacks(L)->userdata = this;
     luaL_openlibs(L);
@@ -507,20 +508,19 @@ void Planner::load_script(const std::filesystem::path& file) {
     lua_pop(L, 1);
     luaL_sandbox(L);
 
-    const std::optional<std::string> source_text = files::read(file);
-    if (!source_text) {
-        report_once(file.string() + " could not be read, so nothing will be placed");
+    const auto script = scripts_->find("planner");
+    if (script == scripts_->end()) {
+        report_once("there is no planner.luau, so nothing will be placed");
         return;
     }
-    const std::string& source = *source_text;
-    const std::string name = "=" + file.filename().string();
+    const std::string& source = script->second;
     std::size_t size = 0;
     char* bytecode = luau_compile(source.data(), source.size(), nullptr, &size);
-    const int loaded = luau_load(L, name.c_str(), bytecode, size, 0);
+    const int loaded = luau_load(L, "=planner.luau", bytecode, size, 0);
     std::free(bytecode); // NOLINT(*-no-malloc, *-owning-memory): Luau's to free so.
     if (loaded != 0 || lua_pcall(L, 0, 1, 0) != LUA_OK) {
         const char* message = lua_tostring(L, -1);
-        report_once(message != nullptr ? message : file.string() + " could not be run");
+        report_once(message != nullptr ? message : "planner.luau could not be run");
         lua_settop(L, 0);
         return;
     }
@@ -530,8 +530,8 @@ void Planner::load_script(const std::filesystem::path& file) {
     if (lua_isfunction(L, -1)) {
         step_ref_ = lua_ref(L, -1);
     } else {
-        report_once(file.string() +
-                    " does not return a table with a step function, so nothing will be placed");
+        report_once("planner.luau does not return a table with a step function, so nothing will be "
+                    "placed");
     }
     lua_settop(L, 0);
 }

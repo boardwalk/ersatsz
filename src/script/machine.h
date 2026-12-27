@@ -1,11 +1,11 @@
 #pragma once
 
 #include "script/approved_math.h"
+#include "script/scripts.h"
 
 #include "logging/logging.h"
 #include "lua.h"
 
-#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -16,9 +16,9 @@ namespace script {
 
 class Machine {
 public:
-    // `game` is the folder with the scripts of the game. They can require any other
-    // as "@game/PATH", and `types`, such as "@sim". That has only types, so it is nil.
-    Machine(const logging::Tag& tag, std::filesystem::path game, std::string types);
+    // The scripts can require any other of `scripts` as "@game/PATH", and `types`,
+    // such as "@sim". That has only types, so it is nil.
+    Machine(const logging::Tag& tag, SharedScripts scripts, std::string types);
     ~Machine();
     Machine(const Machine&) = delete;
     Machine& operator=(const Machine&) = delete;
@@ -29,8 +29,11 @@ public:
         return state_;
     }
 
-    // Runs the script at a path from the game's folder, such as "dungeon/main", and
-    // pushes what it returns.
+    [[nodiscard]] const SharedScripts& get_scripts() const {
+        return scripts_;
+    }
+
+    // Runs a script, such as "dungeon/main", and pushes what it returns.
     void run(const std::string& path) const;
 
     // Calls the function under `count` arguments.
@@ -47,7 +50,7 @@ private:
     [[nodiscard]] bool load(lua_State* L, const std::string& path) const;
 
     const logging::Tag& tag_;
-    std::filesystem::path game_;
+    SharedScripts scripts_;
     std::string types_;
     lua_State* state_;
     ApprovedMath math_;

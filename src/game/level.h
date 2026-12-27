@@ -1,6 +1,7 @@
 #pragma once
 
 #include "land/map_land.h"
+#include "script/scripts.h"
 #include "world/level.h"
 #include "world/position.h"
 
@@ -42,6 +43,7 @@ struct Level {
 };
 
 // Returns nothing if the recipe is invalid or the map cannot be read.
-[[nodiscard]] std::optional<Level> make_level(const Recipe& recipe, const std::string& map_path);
+[[nodiscard]] std::optional<Level> make_level(const Recipe& recipe, const std::string& map_path,
+                                              const script::SharedScripts& scripts);
 
 } // namespace game

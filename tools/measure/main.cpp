@@ -10,6 +10,7 @@
 #include "physics/runtime.h"
 #include "players.h"
 #include "results.h"
+#include "scripts.h"
 #include "sim/sim.h"
 
 #include <algorithm>
@@ -64,7 +65,7 @@ std::optional<Options> parse_options(const std::vector<std::string_view>& argume
             return std::nullopt;
         }
         const std::string value(arguments.at(index));
-        if (name == "--kind" && dungeon::has_kind(value)) {
+        if (name == "--kind" && dungeon::has_kind(measure::get_scripts(), value)) {
             options.kind = value;
         } else if (name == "--seeds") {
             options.seeds = std::max(std::strtoull(value.c_str(), nullptr, 10), 1ULL);
@@ -233,8 +234,9 @@ int run(const Options& options) {
     const std::string before = read_before(options.before);
     const physics::Runtime physics;
     const measure::Abilities abilities = measure::measure_abilities();
-    const std::vector<std::string> kinds =
-        options.kind.empty() ? dungeon::get_kind_names() : std::vector<std::string>{options.kind};
+    const std::vector<std::string> kinds = options.kind.empty()
+                                               ? dungeon::get_kind_names(measure::get_scripts())
+                                               : std::vector<std::string>{options.kind};
     std::vector<measure::Results> all;
     for (const std::string& kind : kinds) {
         if (options.seed) {

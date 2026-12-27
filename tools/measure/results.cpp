@@ -2,6 +2,7 @@
 
 #include "dungeon/first.h"
 #include "looks.h"
+#include "scripts.h"
 #include "work/work.h"
 
 #include <algorithm>
@@ -50,10 +51,11 @@ std::vector<double> count_new_rooms(const std::vector<Measured>& dungeons) {
 
 Measured measure_dungeon(const std::string& kind, std::uint64_t seed, const Abilities& abilities,
                          bool walks) {
-    const world::Box envelope = dungeon::make_envelope(kind, dungeon::kFirstDungeonBase);
+    const world::Box envelope =
+        dungeon::make_envelope(get_scripts(), kind, dungeon::kFirstDungeonBase);
     Measured measured;
     measured.seed = seed;
-    measured.made = dungeon::generate_dungeon(kind, seed, envelope);
+    measured.made = dungeon::generate_dungeon(get_scripts(), kind, seed, envelope);
     measured.map = make_map(measured.made, envelope, abilities);
     measured.played = play(measured.map);
     if (walks) {

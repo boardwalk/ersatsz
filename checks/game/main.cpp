@@ -7,6 +7,7 @@
 #include "assets/assets.h"
 #include "bot/walker.h"
 #include "common/check.h"
+#include "common/scripts.h"
 #include "dungeon/generator.h"
 #include "game/object_messages.h"
 #include "logging/logging.h"
@@ -116,7 +117,7 @@ void push_value(lua_State* L, const sim::Value& value) {
 
 struct World {
     explicit World(const std::vector<world::Piece>& ground)
-        : simulation(ground, {}, {}, game::load_kinds()) {}
+        : simulation(ground, {}, {}, check::load_kinds()) {}
 
     void send(const game::PartitionMessage& message) {
         simulation.send_to_partition(message.at, message.name, message.values);
@@ -444,7 +445,7 @@ void push_dungeon(lua_State* L, dungeon::GeneratedDungeon made, world::Cell size
 int make_dungeon(lua_State* L) {
     const std::string kind = luaL_checkstring(L, 1);
     const auto seed = static_cast<std::uint64_t>(luaL_checknumber(L, 2));
-    world::Box envelope = dungeon::make_envelope(kind, kMiddle);
+    world::Box envelope = dungeon::make_envelope(check::get_scripts(), kind, kMiddle);
     if (!lua_isnoneornil(L, 3)) {
         const world::Vec3 shape = get_vector(L, 3);
         envelope.size = {
@@ -453,14 +454,15 @@ int make_dungeon(lua_State* L) {
             static_cast<std::int32_t>(shape.z) * dungeon::kColumnCells,
         };
     }
-    push_dungeon(L, dungeon::generate_dungeon(kind, seed, envelope), envelope.size);
+    push_dungeon(L, dungeon::generate_dungeon(check::get_scripts(), kind, seed, envelope),
+                 envelope.size);
     return 1;
 }
 
 int make_room_samples(lua_State* L) {
     lua_newtable(L);
     int count = 0;
-    for (dungeon::RoomSample& sample : dungeon::make_room_samples(kMiddle)) {
+    for (dungeon::RoomSample& sample : dungeon::make_room_samples(check::get_scripts(), kMiddle)) {
         dungeon::GeneratedDungeon made;
         made.level = std::move(sample.level);
         push_dungeon(L, std::move(made), {});
@@ -501,17 +503,18 @@ std::size_t run_scripts(const std::filesystem::path& checks, const char* types,
     std::vector<std::filesystem::path> files;
     for (const auto& entry : std::filesystem::directory_iterator(checks)) {
         if (entry.path().extension() == ".luau" && (only.empty() || entry.path().stem() == only)) {
-            files.push_back(std::filesystem::absolute(entry.path()).replace_extension());
+            files.push_back(entry.path().lexically_relative(checks.parent_path()));
         }
     }
     std::ranges::sort(files);
     Made made;
-    const std::filesystem::path game =
-        std::filesystem::absolute(assets::find("kinds")).parent_path();
-    const script::Machine machine(kLog, game, types);
+    script::Scripts scripts = *check::get_scripts();
+    script::add_scripts(scripts, checks);
+    const script::Machine machine(kLog, std::make_shared<const script::Scripts>(std::move(scripts)),
+                                  types);
     lua_State* L = machine.get_state();
-    for (const std::filesystem::path& file : files) {
-        machine.run(file.lexically_relative(game).generic_string());
+    for (std::filesystem::path& file : files) {
+        machine.run(file.replace_extension().generic_string());
         push_check(L, made);
         machine.call(1, 0);
         made = {};

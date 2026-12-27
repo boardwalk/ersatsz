@@ -1,6 +1,5 @@
 #include "dungeon/interior.h"
 
-#include "assets/assets.h"
 #include "chance/chance.h"
 #include "logging/logging.h"
 #include "lua.h"
@@ -236,7 +235,8 @@ private:
 
 class Generator {
 public:
-    Generator() : machine_(kLog, assets::find("dungeon").parent_path(), "@dungeon") {
+    explicit Generator(script::SharedScripts scripts)
+        : machine_(kLog, std::move(scripts), "@dungeon") {
         lua_State* L = machine_.get_state();
         lua_createtable(L, 0, 1);
         lua_createtable(L, 0, 1);
@@ -250,6 +250,10 @@ public:
         }
         main_ref_ = lua_ref(L, -1);
         lua_pop(L, 1);
+    }
+
+    [[nodiscard]] const script::SharedScripts& get_scripts() const {
+        return machine_.get_scripts();
     }
 
     [[nodiscard]] std::optional<Interior> generate(const Request& request) const {
@@ -306,24 +310,27 @@ private:
 };
 
 // Threads cannot share the state of the scripts, so each has its own.
-const Generator& get_generator() {
-    thread_local const Generator generator;
-    return generator;
+const Generator& get_generator(const script::SharedScripts& scripts) {
+    thread_local std::optional<Generator> generator;
+    if (!generator || generator->get_scripts() != scripts) {
+        generator.emplace(scripts);
+    }
+    return *generator;
 }
 
 } // namespace
 
-const std::vector<Kind>& get_kinds() {
-    static const std::vector<Kind> kinds = get_generator().read_kinds();
-    return kinds;
+std::vector<Kind> get_kinds(const script::SharedScripts& scripts) {
+    return get_generator(scripts).read_kinds();
 }
 
-std::optional<Interior> make_interior(const Request& request) {
-    return get_generator().generate(request);
+std::optional<Interior> make_interior(const script::SharedScripts& scripts,
+                                      const Request& request) {
+    return get_generator(scripts).generate(request);
 }
 
-std::vector<Interior> make_samples() {
-    return get_generator().make_samples();
+std::vector<Interior> make_samples(const script::SharedScripts& scripts) {
+    return get_generator(scripts).make_samples();
 }
 
 std::string_view get_script_types() {

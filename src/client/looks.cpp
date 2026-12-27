@@ -2,6 +2,7 @@
 
 #include "client/stage_state.h"
 #include "game/object_messages.h"
+#include "sim/scripts.h"
 
 #include <algorithm>
 #include <cmath>
@@ -44,7 +45,9 @@ sim::Values describe_motion(const sim::CharacterView& body, float speed, double 
 
 } // namespace
 
-Looks::Looks() : kinds_(game::load_kinds()) {}
+void Looks::use_scripts(const script::SharedScripts& scripts) {
+    kinds_ = sim::load_kinds(scripts);
+}
 
 void Looks::update(const sim::Simulation& simulation) {
     std::map<sim::ObjectId, Movement> movements;

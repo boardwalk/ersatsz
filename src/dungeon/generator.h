@@ -1,5 +1,6 @@
 #pragma once
 
+#include "script/scripts.h"
 #include "world/level.h"
 #include "world/position.h"
 
@@ -16,8 +17,8 @@ namespace dungeon {
 constexpr std::int32_t kColumnCells = 40;
 constexpr std::int32_t kFloorCells = 8;
 
-[[nodiscard]] std::vector<std::string> get_kind_names();
-[[nodiscard]] bool has_kind(std::string_view name);
+[[nodiscard]] std::vector<std::string> get_kind_names(const script::SharedScripts& scripts);
+[[nodiscard]] bool has_kind(const script::SharedScripts& scripts, std::string_view name);
 
 struct GeneratedDungeon {
     world::Level level;
@@ -30,13 +31,15 @@ struct GeneratedDungeon {
 };
 
 // Throws if there is no such kind, here and below.
-[[nodiscard]] world::Box make_envelope(std::string_view kind, world::Cell low);
+[[nodiscard]] world::Box make_envelope(const script::SharedScripts& scripts, std::string_view kind,
+                                       world::Cell low);
 
 constexpr std::int32_t kMaxEnvelopeFloors = 31;
 constexpr std::int32_t kMaxEnvelopeColumns = 8;
 
 // Puts a field over the dungeon. Throws if the size is unsuitable.
-[[nodiscard]] GeneratedDungeon generate_dungeon(std::string_view kind, std::uint64_t seed,
+[[nodiscard]] GeneratedDungeon generate_dungeon(const script::SharedScripts& scripts,
+                                                std::string_view kind, std::uint64_t seed,
                                                 const world::Box& envelope);
 
 constexpr std::int32_t kCuttingStep = 8;
@@ -61,7 +64,8 @@ struct Cutting {
 [[nodiscard]] world::Box get_cutting_air(const world::Box& envelope, const Cutting& cutting);
 
 // Puts a cutting beside the dungeon. Throws if it is too steep or too low.
-[[nodiscard]] GeneratedDungeon generate_dungeon(std::string_view kind, std::uint64_t seed,
+[[nodiscard]] GeneratedDungeon generate_dungeon(const script::SharedScripts& scripts,
+                                                std::string_view kind, std::uint64_t seed,
                                                 const world::Box& envelope, const Cutting& cutting,
                                                 std::uint32_t first_attempt = 0);
 
@@ -76,6 +80,7 @@ struct RoomSample {
     std::string name;
     world::Level level;
 };
-[[nodiscard]] std::vector<RoomSample> make_room_samples(world::Cell low);
+[[nodiscard]] std::vector<RoomSample> make_room_samples(const script::SharedScripts& scripts,
+                                                        world::Cell low);
 
 } // namespace dungeon

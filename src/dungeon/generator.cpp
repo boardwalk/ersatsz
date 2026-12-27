@@ -272,9 +272,10 @@ void add_cutting_exterior(LevelBuilder& builder, const world::Box& envelope, con
     builder.add_walk_outside({cutting.approach}, builder.get_position(destination));
 }
 
-GeneratedDungeon generate(std::string_view kind, std::uint64_t seed, std::uint32_t first_attempt,
+GeneratedDungeon generate(const script::SharedScripts& scripts, std::string_view kind,
+                          std::uint64_t seed, std::uint32_t first_attempt,
                           const world::Box& envelope, const std::optional<Cutting>& cutting) {
-    if (!has_kind(kind)) {
+    if (!has_kind(scripts, kind)) {
         throw std::invalid_argument("there is no such kind of dungeon");
     }
     const std::int32_t east = envelope.size.x / kColumnCells;
@@ -284,13 +285,14 @@ GeneratedDungeon generate(std::string_view kind, std::uint64_t seed, std::uint32
         east > kMaxEnvelopeColumns || south > kMaxEnvelopeColumns) {
         throw std::invalid_argument("an envelope is too small or too big for a dungeon");
     }
-    const std::optional<Interior> interior = make_interior({
-        .kind = kind,
-        .seed = seed,
-        .size = envelope.size,
-        .entrance = get_entrance_cell(envelope),
-        .first_attempt = first_attempt,
-    });
+    const std::optional<Interior> interior =
+        make_interior(scripts, {
+                                   .kind = kind,
+                                   .seed = seed,
+                                   .size = envelope.size,
+                                   .entrance = get_entrance_cell(envelope),
+                                   .first_attempt = first_attempt,
+                               });
     if (!interior || !interior->exit) {
         throw std::runtime_error("no attempt at a dungeon works out");
     }
@@ -334,17 +336,19 @@ world::Box get_cutting_air(const world::Box& envelope, const Cutting& cutting) {
     };
 }
 
-std::vector<std::string> get_kind_names() {
-    return get_kinds() | std::views::transform(&Kind::name) | std::ranges::to<std::vector>();
+std::vector<std::string> get_kind_names(const script::SharedScripts& scripts) {
+    return get_kinds(scripts) | std::views::transform(&Kind::name) | std::ranges::to<std::vector>();
 }
 
-bool has_kind(std::string_view name) {
-    return std::ranges::contains(get_kinds(), name, &Kind::name);
+bool has_kind(const script::SharedScripts& scripts, std::string_view name) {
+    return std::ranges::contains(get_kinds(scripts), name, &Kind::name);
 }
 
-world::Box make_envelope(std::string_view kind, world::Cell low) {
-    const auto found = std::ranges::find(get_kinds(), kind, &Kind::name);
-    if (found == get_kinds().end()) {
+world::Box make_envelope(const script::SharedScripts& scripts, std::string_view kind,
+                         world::Cell low) {
+    const std::vector<Kind> kinds = get_kinds(scripts);
+    const auto found = std::ranges::find(kinds, kind, &Kind::name);
+    if (found == kinds.end()) {
         throw std::invalid_argument("there is no such kind of dungeon");
     }
     const world::Cell shape = found->shape;
@@ -354,16 +358,16 @@ world::Box make_envelope(std::string_view kind, world::Cell low) {
     };
 }
 
-GeneratedDungeon generate_dungeon(std::string_view kind, std::uint64_t seed,
-                                  const world::Box& envelope) {
-    return generate(kind, seed, 0, envelope, std::nullopt);
+GeneratedDungeon generate_dungeon(const script::SharedScripts& scripts, std::string_view kind,
+                                  std::uint64_t seed, const world::Box& envelope) {
+    return generate(scripts, kind, seed, 0, envelope, std::nullopt);
 }
 
-GeneratedDungeon generate_dungeon(std::string_view kind, std::uint64_t seed,
-                                  const world::Box& envelope, const Cutting& cutting,
-                                  std::uint32_t first_attempt) {
+GeneratedDungeon generate_dungeon(const script::SharedScripts& scripts, std::string_view kind,
+                                  std::uint64_t seed, const world::Box& envelope,
+                                  const Cutting& cutting, std::uint32_t first_attempt) {
     check_cutting(envelope, cutting);
-    return generate(kind, seed, first_attempt, envelope, cutting);
+    return generate(scripts, kind, seed, first_attempt, envelope, cutting);
 }
 
 world::Level make_exterior(const world::Box& envelope, const Cutting& cutting) {
@@ -397,9 +401,9 @@ RoomSample make_sample(const Interior& interior, world::Cell low) {
 
 } // namespace
 
-std::vector<RoomSample> make_room_samples(world::Cell low) {
+std::vector<RoomSample> make_room_samples(const script::SharedScripts& scripts, world::Cell low) {
     std::vector<RoomSample> samples;
-    for (const Interior& interior : make_samples()) {
+    for (const Interior& interior : make_samples(scripts)) {
         samples.push_back(make_sample(interior, low));
     }
     return samples;

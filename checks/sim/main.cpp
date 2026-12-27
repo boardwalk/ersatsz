@@ -9,6 +9,7 @@
 #include "answer_checks.h"
 #include "assets/assets.h"
 #include "common/check.h"
+#include "common/scripts.h"
 #include "decay_checks.h"
 #include "dungeon/first.h"
 #include "dungeon/generator.h"
@@ -89,7 +90,7 @@ std::size_t count_held_by(const sim::Snapshot& snapshot, sim::ObjectId holder) {
 constexpr sim::CharacterId kWho = 1;
 
 sim::Simulation make_simulation(const Site& site) {
-    sim::Simulation simulation(site.level.pieces, site.ground, site.nearby, game::load_kinds());
+    sim::Simulation simulation(site.level.pieces, site.ground, site.nearby, check::load_kinds());
     send_objects(simulation, site.level);
     simulation.add_character(kWho, site.level.start);
     sim::CharacterId next = kWho;
@@ -455,7 +456,7 @@ bool check_standing_on_turned() {
         };
         const world::Position top =
             world::add_offset(slab.position, world::rotate(slab.rotation, {3.0F, 1.0F, 3.0F}));
-        sim::Simulation simulation({slab}, {}, {}, game::load_kinds());
+        sim::Simulation simulation({slab}, {}, {}, check::load_kinds());
         simulation.add_character(kWho, world::add_offset(top, {0.0F, 1.5F, 0.0F}));
         for (int tick = 0; tick < 180; ++tick) {
             simulation.step({});

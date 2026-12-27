@@ -5,6 +5,7 @@
 #include "client/hosts.h"
 #include "dungeon/interior.h"
 #include "logging/logging.h"
+#include "script/scripts.h"
 #include "session/transport.h"
 #include "sim/sim.h"
 #include "world/position.h"
@@ -197,7 +198,7 @@ PlayerSetup make_player_setup(const Options& options) {
 }
 
 std::string get_dungeon_kind(const Options& options) {
-    return options.dungeon.value_or(dungeon::get_kinds().front().name);
+    return options.dungeon.value_or(dungeon::get_kinds(script::read_scripts()).front().name);
 }
 
 std::unique_ptr<Stage> create_stage(const Options& options, render::Renderer& renderer,

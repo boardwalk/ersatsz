@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/renderer.h"
+#include "script/scripts.h"
 #include "sim/answers.h"
 #include "sim/object.h"
 #include "sim/sim.h"
@@ -14,11 +15,11 @@ namespace client {
 
 struct StageState;
 
-// Asks the scripts of kinds how to draw their objects. It has its own copy of
-// the scripts, so drawing cannot change the simulation.
+// Asks the scripts of kinds how to draw their objects. It runs them apart from the
+// simulation, so drawing cannot change it.
 class Looks {
 public:
-    Looks();
+    void use_scripts(const script::SharedScripts& scripts);
 
     // Call after every tick.
     void update(const sim::Simulation& simulation);

@@ -25,14 +25,16 @@ bool is_between(std::int64_t given, std::int64_t least, std::int64_t most) {
     return given >= least && given <= most;
 }
 
-std::optional<Level> make_generated_dungeon(const Recipe& recipe) {
-    if (recipe.parameters.size() != 1 || !dungeon::has_kind(recipe.dungeon)) {
+std::optional<Level> make_generated_dungeon(const Recipe& recipe,
+                                            const script::SharedScripts& scripts) {
+    if (recipe.parameters.size() != 1 || !dungeon::has_kind(scripts, recipe.dungeon)) {
         return std::nullopt;
     }
     const auto seed = std::bit_cast<std::uint64_t>(recipe.parameters[0]);
-    const world::Box envelope = dungeon::make_envelope(recipe.dungeon, dungeon::kFirstDungeonBase);
+    const world::Box envelope =
+        dungeon::make_envelope(scripts, recipe.dungeon, dungeon::kFirstDungeonBase);
     return Level{
-        .level = dungeon::generate_dungeon(recipe.dungeon, seed, envelope).level,
+        .level = dungeon::generate_dungeon(scripts, recipe.dungeon, seed, envelope).level,
         .map = nullptr,
     };
 }
@@ -92,7 +94,8 @@ Recipe make_world_recipe(bool level, world::Cell start, int block, int levels) {
     };
 }
 
-std::optional<Level> make_level(const Recipe& recipe, const std::string& map_path) {
+std::optional<Level> make_level(const Recipe& recipe, const std::string& map_path,
+                                const script::SharedScripts& scripts) {
     if (recipe.kind == kFirstDungeon && recipe.parameters.empty()) {
         return Level{
             .level = dungeon::make_first_dungeon(dungeon::kFirstDungeonBase),
@@ -100,7 +103,7 @@ std::optional<Level> make_level(const Recipe& recipe, const std::string& map_pat
         };
     }
     if (recipe.kind == kGeneratedDungeon) {
-        return make_generated_dungeon(recipe);
+        return make_generated_dungeon(recipe, scripts);
     }
     if (recipe.kind == kTrialLand && recipe.parameters.size() == 1 &&
         is_between(recipe.parameters[0], 1, land::kMaxLandLevels)) {

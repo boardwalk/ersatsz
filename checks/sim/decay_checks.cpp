@@ -1,4 +1,5 @@
 #include "decay_checks.h"
+#include "common/scripts.h"
 
 #include "expect.h"
 #include "game/object_messages.h"
@@ -26,7 +27,7 @@ constexpr std::uint64_t kMinute = 60 * kSecond;
 class Yard {
 public:
     Yard(std::string_view kind, sim::Values values)
-        : simulation_(make_floor(), {}, {}, game::load_kinds()) {
+        : simulation_(make_floor(), {}, {}, check::load_kinds()) {
         simulation_.add_character(kWho, start_);
         add_object(kind, 0.0F, std::move(values));
         add_object("bell", 6.0F, {});

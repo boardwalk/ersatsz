@@ -3,6 +3,7 @@
 #include "files/files.h"
 #include "logging/logging.h"
 #include "net/udp.h"
+#include "script/scripts.h"
 #include "session/transport.h"
 #include "settings/settings.h"
 #include "timing/tick_rate.h"
@@ -56,18 +57,20 @@ timing::TickRate choose_tick_rate() {
 } // namespace
 
 std::unique_ptr<session::Server> create_level_host(const game::Recipe& recipe, bool bot) {
-    std::optional<game::Level> made = game::make_level(recipe, {});
+    const script::SharedScripts scripts = script::read_scripts();
+    std::optional<game::Level> made = game::make_level(recipe, {}, scripts);
     if (!made) {
         return nullptr;
     }
     return std::make_unique<session::Server>(game::create_host(
-        std::move(made->level), std::nullopt, nullptr, bot, recipe, choose_tick_rate()));
+        std::move(made->level), std::nullopt, nullptr, bot, recipe, choose_tick_rate(), scripts));
 }
 
 std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool* already_open) {
     const game::Recipe recipe = game::make_world_recipe(
         setup.flat, setup.start.value_or(game::kWorldStart), land::kLandBlock, setup.levels);
-    std::optional<game::Level> made = game::make_level(recipe, setup.map);
+    const script::SharedScripts scripts = script::read_scripts();
+    std::optional<game::Level> made = game::make_level(recipe, setup.map, scripts);
     if (!made) {
         logging::log_error(kLog, "could not make a world from the map at {}", setup.map);
         return nullptr;
@@ -86,7 +89,7 @@ std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool
     // Use the level as the recipe makes it, as clients do.
     return std::make_unique<session::Server>(
         game::create_host(std::move(made->level), std::move(opened->state), std::move(made->map),
-                          false, recipe, choose_tick_rate()));
+                          false, recipe, choose_tick_rate(), scripts));
 }
 
 net::KeyPair load_or_create_keys(const std::optional<std::filesystem::path>& file) {

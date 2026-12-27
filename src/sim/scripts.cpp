@@ -20,7 +20,6 @@
 #include <optional>
 #include <ranges>
 #include <string>
-#include <system_error>
 #include <utility>
 
 namespace sim {
@@ -33,8 +32,8 @@ struct ValueReader;
 
 // The scripts that all kinds share, and the turn being taken.
 struct ScriptState {
-    explicit ScriptState(std::filesystem::path game)
-        : machine(kLog, std::move(game), "@sim"), state(machine.get_state()) {}
+    explicit ScriptState(script::SharedScripts scripts)
+        : machine(kLog, std::move(scripts), "@sim"), state(machine.get_state()) {}
 
     script::Machine machine;
     lua_State* state;
@@ -466,7 +465,7 @@ std::map<std::string, ValueType, std::less<>> read_value_types(const script::Mac
     return types;
 }
 
-// Loads and runs the script of a kind. `path` is from the game's folder.
+// Loads and runs the script of a kind.
 Functions load_functions(const script::Machine& machine, const std::string& path) {
     const std::string script = path + ".luau";
     lua_State* L = machine.get_state();
@@ -694,28 +693,20 @@ return nil
     return types;
 }
 
-Kinds load_kinds(const std::filesystem::path& folder) {
+Kinds load_kinds(const script::SharedScripts& scripts) {
+    constexpr std::string_view kFolder = "kinds/";
     Kinds kinds;
-    std::error_code error;
-    std::vector<std::filesystem::path> files;
-    for (std::filesystem::directory_iterator file(folder, error);
-         !error && file != std::filesystem::directory_iterator(); file.increment(error)) {
-        if (file->path().extension() == ".luau") {
-            files.push_back(file->path());
+    const std::shared_ptr<ScriptState> vm = std::make_shared<ScriptState>(scripts);
+    add_functions(*vm);
+    for (const std::string& path : *scripts | std::views::keys) {
+        // The folders in it have what the kinds share.
+        if (path.starts_with(kFolder) && path.rfind('/') + 1 == kFolder.size()) {
+            kinds.emplace(path.substr(kFolder.size()),
+                          std::make_unique<ScriptedKind>(vm, load_functions(vm->machine, path)));
         }
     }
-    if (files.empty()) {
-        logging::log_warning(kLog, "no kinds of object found in {}, so objects will do nothing",
-                             folder.string());
-        return kinds;
-    }
-    std::ranges::sort(files);
-    const std::shared_ptr<ScriptState> vm = std::make_shared<ScriptState>(folder.parent_path());
-    add_functions(*vm);
-    for (const std::filesystem::path& file : files) {
-        const std::string path = (folder.filename() / file.stem()).generic_string();
-        kinds.emplace(file.stem().string(),
-                      std::make_unique<ScriptedKind>(vm, load_functions(vm->machine, path)));
+    if (kinds.empty()) {
+        logging::log_warning(kLog, "there are no kinds of object, so objects will do nothing");
     }
     return kinds;
 }

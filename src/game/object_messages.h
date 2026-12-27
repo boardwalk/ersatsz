@@ -1,11 +1,9 @@
 #pragma once
 
-#include "assets/assets.h"
 #include "game/simulation_types.h"
 #include "land/land.h"
 #include "places/places.h"
 #include "sim/object.h"
-#include "sim/scripts.h"
 #include "world/level.h"
 #include "world/position.h"
 
@@ -20,10 +18,6 @@
 // was placed or removed. The partition's script decides what to make of them. Everything is in this
 // header so that programs without a host can use it.
 namespace game {
-
-[[nodiscard]] inline sim::Kinds load_kinds() {
-    return sim::load_kinds(assets::find("kinds"));
-}
 
 [[nodiscard]] inline PartitionMessage
 make_object_message(std::string kind, const world::Position& at, sim::Values values) {

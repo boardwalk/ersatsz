@@ -1,11 +1,9 @@
 #include "script/machine.h"
 
-#include "files/files.h"
 #include "lualib.h"
 
 #include <algorithm>
 #include <cstdlib>
-#include <optional>
 #include <utility>
 
 namespace script {
@@ -30,8 +28,8 @@ const Machine& get_machine(lua_State* L) {
 
 } // namespace
 
-Machine::Machine(const logging::Tag& tag, std::filesystem::path game, std::string types)
-    : tag_(tag), game_(std::move(game)), types_(std::move(types)), state_(make_lua_state()),
+Machine::Machine(const logging::Tag& tag, SharedScripts scripts, std::string types)
+    : tag_(tag), scripts_(std::move(scripts)), types_(std::move(types)), state_(make_lua_state()),
       math_(state_) {
     lua_State* L = state_;
     lua_pushlightuserdata(L, this);
@@ -93,14 +91,13 @@ int Machine::print(lua_State* L) {
 }
 
 bool Machine::load(lua_State* L, const std::string& path) const {
-    const std::filesystem::path file = game_ / (path + ".luau");
-    const std::optional<std::string> source = files::read(file);
-    if (!source) {
-        lua_pushfstring(L, "%s does not exist", file.string().c_str());
+    const auto script = scripts_->find(path);
+    if (script == scripts_->end()) {
+        lua_pushfstring(L, "there is no script %s", path.c_str());
         return false;
     }
-    const std::string chunk_name = "=" + file.filename().string();
-    const ApprovedMath::Bytecode code = math_.make_bytecode(*source);
+    const std::string chunk_name = "=" + path.substr(path.rfind('/') + 1) + ".luau";
+    const ApprovedMath::Bytecode code = math_.make_bytecode(script->second);
     return luau_load(L, chunk_name.c_str(), code.bytes.get(), code.size, 0) == 0;
 }
 

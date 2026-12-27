@@ -1,5 +1,6 @@
 #include "answer_checks.h"
 
+#include "common/scripts.h"
 #include "expect.h"
 #include "game/object_messages.h"
 #include "sim/answers.h"
@@ -76,7 +77,7 @@ bool check_answers() {
     static_cast<void>(animations.ask(7, mover, {}, {{"rise", 5.0}, {"speed", 2.0}}));
     expect(mover.get_times() == 2, "a kind is not asked again when a motion that it read changes");
     // A script tells which values it read by reading them.
-    const sim::Kinds kinds = game::load_kinds();
+    const sim::Kinds kinds = check::load_kinds();
     const world::Vec3 box(1.0F, 3.0F, 2.0F);
     const sim::Answer<std::optional<sim::Look>> gate =
         kinds.find("gate")->second->get_look({{"box", box}, {"site", 1.0}});

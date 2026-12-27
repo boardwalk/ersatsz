@@ -4,13 +4,13 @@
 #include "places/site.h"
 #include "places/spots.h"
 #include "places/trail.h"
+#include "script/scripts.h"
 #include "timing/tick_rate.h"
 #include "work/work.h"
 #include "world/level.h"
 #include "world/position.h"
 
 #include <cstdint>
-#include <filesystem>
 #include <map>
 #include <memory>
 #include <optional>
@@ -20,7 +20,7 @@
 
 struct lua_State;
 
-// Runs the host's assets/planner.luau, which places things near players. Turns
+// Runs the host's script `planner`, which places things near players. Turns
 // run one at a time, but slow searches run in the background.
 namespace game {
 
@@ -54,8 +54,7 @@ public:
     };
 
     // If the script cannot run, this logs an error and never places anything.
-    Planner(WorldAccess& access, const std::filesystem::path& file,
-            timing::TickRate tick_rate = {});
+    Planner(WorldAccess& access, script::SharedScripts scripts, timing::TickRate tick_rate = {});
     ~Planner();
     Planner(const Planner&) = delete;
     Planner& operator=(const Planner&) = delete;
@@ -92,7 +91,7 @@ private:
     };
     struct ScriptApi;
 
-    void load_script(const std::filesystem::path& file);
+    void load_script();
     void start_turn(std::uint64_t player);
     [[nodiscard]] bool is_ready() const;
     void continue_turn();
@@ -102,6 +101,7 @@ private:
     std::optional<std::uint32_t> fill_spot(SpotState& held);
 
     WorldAccess& access_;
+    script::SharedScripts scripts_;
     lua_State* state_;
     int step_ref_ = 0;
     int world_ref_ = 0;

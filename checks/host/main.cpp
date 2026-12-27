@@ -7,6 +7,7 @@
 #include "assets/assets.h"
 #include "chance/chance.h"
 #include "common/check.h"
+#include "common/scripts.h"
 #include "crash_checks.h"
 #include "dungeon/generator.h"
 #include "far.h"
@@ -571,7 +572,7 @@ void check_camera_guesses() {
 // The client makes the dungeon for itself, from the host's recipe.
 void check_messages_as_bytes() {
     const game::Recipe recipe = game::make_first_dungeon_recipe();
-    std::optional<game::Level> made = game::make_level(recipe, {});
+    std::optional<game::Level> made = game::make_level(recipe, {}, check::get_scripts());
     expect(made.has_value(), "the first dungeon is generated");
     if (!made) {
         return;
@@ -671,7 +672,7 @@ struct Elsewhere {
 
 void check_transport() {
     const game::Recipe recipe = game::make_first_dungeon_recipe();
-    std::optional<game::Level> made = game::make_level(recipe, {});
+    std::optional<game::Level> made = game::make_level(recipe, {}, check::get_scripts());
     if (!made) {
         expect(false, "the first dungeon is generated, for clients on other machines");
         return;
@@ -1340,7 +1341,7 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
 // A recipe comes from another machine, which could send anything.
 void check_recipes() {
     const auto made = [](const game::Recipe& recipe) {
-        return game::make_level(recipe, "").has_value();
+        return game::make_level(recipe, "", check::get_scripts()).has_value();
     };
     const auto world = [](std::int64_t east, std::int64_t block, std::int64_t levels) {
         game::Recipe recipe = game::make_world_recipe(true, game::kWorldStart, 4, 11);
@@ -1362,7 +1363,7 @@ void check_recipes() {
 void check_site_validation(const places::Placement& placed) {
     const auto refused = [](const places::Placement& placement) {
         try {
-            static_cast<void>(places::make_placed_site(1, placement));
+            static_cast<void>(places::make_placed_site(check::get_scripts(), 1, placement));
         } catch (const std::exception&) {
             return true;
         }
@@ -1680,8 +1681,7 @@ private:
     world::Position at_;
 };
 
-void check_planner(const std::shared_ptr<const land::MapLand>& map,
-                   const std::filesystem::path& folder) {
+void check_planner(const std::shared_ptr<const land::MapLand>& map) {
     const std::optional<game::OpenedWorld> opened = game::open_world(
         *map, {.start = std::nullopt, .save_folder = std::nullopt, .block = 4, .levels = 11});
     if (!opened || !opened->level.land) {
@@ -1689,10 +1689,11 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map,
         return;
     }
     const world::Land& land = *opened->level.land;
-    const auto script = [&](std::string_view step) {
-        std::filesystem::path file = folder / "planner.luau";
-        std::ofstream(file) << "return { step = function(player, world)\n" << step << "\nend }\n";
-        return file;
+    const auto script = [](std::string_view step) {
+        script::Scripts scripts = *check::get_scripts();
+        scripts["planner"] =
+            std::format("return {{ step = function(player, world)\n{}\nend }}", step);
+        return std::make_shared<const script::Scripts>(std::move(scripts));
     };
     // Tries every spot twice. Most overlap a site that has just been placed.
     Stood greedy(land, opened->level.start);
@@ -1717,7 +1718,7 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map,
     // One script raises an error, and the other does not exist.
     Stood failing(land, opened->level.start);
     game::Planner fails(failing, script("world:find({ 'castle' }, player.at, 400, 550)"));
-    game::Planner none(failing, folder / "not_there.luau");
+    game::Planner none(failing, std::make_shared<const script::Scripts>());
     for (int tick = 0; tick < 700; ++tick) {
         fails.run_tick();
         none.run_tick();
@@ -1958,7 +1959,7 @@ int run(const char* map_path) {
     keep.clear();
     check_unsaved_world(map, keep.get_path());
     keep.clear();
-    check_planner(map, keep.get_path());
+    check_planner(map);
     keep.clear();
     hostcheck::check_saving(map, keep.get_path());
     keep.clear();

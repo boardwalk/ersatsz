@@ -1,6 +1,5 @@
 #include "game/host.h"
 
-#include "assets/assets.h"
 #include "chance/chance.h"
 #include "game/object_messages.h"
 #include "game/world_time.h"
@@ -11,6 +10,7 @@
 #include "record/fields.h"
 #include "record/value.h"
 #include "sim/encoding.h"
+#include "sim/scripts.h"
 
 #include <algorithm>
 #include <charconv>
@@ -375,16 +375,16 @@ private:
 
 Host::Host(world::Level level, std::optional<WorldState> world,
            std::shared_ptr<const land::MapLand> map, bool bot, Recipe recipe,
-           timing::TickRate tick_rate)
+           timing::TickRate tick_rate, script::SharedScripts scripts)
     : map_(std::move(map)), level_(std::move(level)), recipe_(std::move(recipe)),
-      world_(std::move(world)), bot_(bot) {
+      scripts_(std::move(scripts)), world_(std::move(world)), bot_(bot), site_maker_(scripts_) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? game::make_land_ground(*level_.land)
                                          : sim::GroundSource();
     simulation_ = std::make_unique<sim::Simulation>(level_.pieces, ground,
                                                     world_ ? game::make_site_lookup(*world_->places)
                                                            : sim::PlacedSource(),
-                                                    load_kinds(), tick_rate);
+                                                    sim::load_kinds(scripts_), tick_rate);
     // Followers need to know what each column wakes with.
     columns_ = std::make_unique<ColumnStore>(
         world_ && world_->store ? world_->store.get() : nullptr, world_ ? world_->time : 0.0,
@@ -415,8 +415,7 @@ Host::Host(world::Level level, std::optional<WorldState> world,
             absent_trails_ = load_trails(*world_->store);
         }
         planner_world_ = std::make_unique<PlannerWorld>(*this, *level_.land, *world_->places);
-        planner_ =
-            std::make_unique<Planner>(*planner_world_, assets::find("planner.luau"), tick_rate);
+        planner_ = std::make_unique<Planner>(*planner_world_, scripts_, tick_rate);
     }
 }
 
@@ -429,6 +428,7 @@ void Host::add_client(session::ClientId client) {
     WorldInfo info{
         .recipe = recipe_,
         .level = level_,
+        .scripts = scripts_,
         .ticks_per_second = simulation_->get_tick_rate().get_per_second(),
     };
     if (info.level.land) {
@@ -1153,9 +1153,10 @@ void Host::update_trail(ActivePlayer& active) {
 
 std::unique_ptr<session::Game> create_host(world::Level level, std::optional<WorldState> world,
                                            std::shared_ptr<const land::MapLand> map, bool bot,
-                                           Recipe recipe, timing::TickRate tick_rate) {
+                                           Recipe recipe, timing::TickRate tick_rate,
+                                           script::SharedScripts scripts) {
     return std::make_unique<Host>(std::move(level), std::move(world), std::move(map), bot,
-                                  std::move(recipe), tick_rate);
+                                  std::move(recipe), tick_rate, std::move(scripts));
 }
 
 } // namespace game
