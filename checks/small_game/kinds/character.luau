@@ -47,14 +47,14 @@ local function fly(self: Self, sim: types.Sim, push: vector)
     local up = (if sim:is_held(self, "jump") then 1 else 0) - (if sim:is_held(self, "down") then 1 else 0)
     local velocity = (push + UP * up) * FLY_SPEED
     if place then
-        sim:set_place(self, sim:add_offset(place, velocity * sim.tick_seconds))
+        sim:set_place(self, sim:add_offset(place, velocity * sim.turn_seconds))
     end
     sim:set_velocity(self, velocity)
 end
 
 local function run(self: Self, sim: types.Sim, push: vector)
     local along = push * RUN_SPEED
-    local fall = GRAVITY * sim.tick_seconds
+    local fall = GRAVITY * sim.turn_seconds
     if sim:is_on_ground(self) and not sim:is_pressed(self, "jump") then
         -- Along the slope, and pressed onto it.
         local normal = sim:get_ground_normal(self)

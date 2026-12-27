@@ -15,7 +15,7 @@ local arrow: types.Kind<Arrow> = {
         if not place or not sim:has_ground(self) then
             return
         end
-        local offset = self.motion * sim.tick_seconds
+        local offset = self.motion * sim.turn_seconds
         if sim:find_path_hit(self, place, offset, 0.1, 0.2) then
             sim:destroy(self)
         else

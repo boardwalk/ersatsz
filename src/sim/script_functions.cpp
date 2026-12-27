@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <ranges>
@@ -388,6 +389,13 @@ int get_world_time(lua_State* L) {
     return 1;
 }
 
+// sim:get_seconds_since(moment)
+int get_seconds_since(lua_State* L) {
+    const double now = static_cast<double>(get_turn(L).get_tick()) / double{kTicksPerSecond};
+    lua_pushnumber(L, std::round((now - luaL_checknumber(L, 2)) * 1.0e6) / 1.0e6);
+    return 1;
+}
+
 // sim:find_ground(self, place, reach)
 int find_ground(lua_State* L) {
     const std::optional<world::Position> ground =
@@ -493,7 +501,7 @@ int destroy_object(lua_State* L) {
     return 0;
 }
 
-constexpr std::array<ScriptFunction, 33> kFunctions = {
+constexpr std::array<ScriptFunction, 34> kFunctions = {
     ScriptFunction{
         .name = "find_near",
         .function = find_near,
@@ -665,6 +673,15 @@ constexpr std::array<ScriptFunction, 33> kFunctions = {
         .type = "(self: Sim) -> number",
         .about = "Returns the world's time in seconds, which goes on while this object sleeps and\n"
                  "while the world is closed.",
+    },
+    ScriptFunction{
+        .name = "get_seconds_since",
+        .function = get_seconds_since,
+        .type = "(self: Sim, moment: number) -> number",
+        .about =
+            "Returns the seconds since a world time, or less than zero if it is still to come.\n"
+            "Use this to measure short times, because 0.3 seconds are exactly 0.3 here, and\n"
+            "subtracting world times leaves an error that can cost a turn.",
     },
     ScriptFunction{
         .name = "get_place_offset",

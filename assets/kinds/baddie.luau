@@ -62,9 +62,9 @@ local function is_target(other: types.Object): boolean
 end
 
 local STRIKE: melee_attack.Style = {
-    ticks = 60,
-    first = 25,
-    last = 30,
+    lasts = 1,
+    hits_from = 0.4,
+    hits_until = 0.49,
     side = 0,
     length = 1.3,
     radius = 0.3,
@@ -249,14 +249,15 @@ local baddie: types.Kind<Baddie> = {
         end
         local push = NO_PUSH
         -- It stands still until the strike is over, and keeps facing the same way.
-        if (self.melee_attack or STRIKE.last) >= STRIKE.last then
+        local began_at = self.melee_attack_at
+        if not began_at or sim:get_seconds_since(began_at) > STRIKE.hits_until then
             push = if way then get_push(way, CLOSE) else get_push(-from_home, AT_HOME)
             push = keep_off_edges(self, sim, place, push)
         end
         local near = target ~= nil
             and get_ground_distance(target) <= STRIKE_REACH
             and math.abs(target.y) <= STRIKE_HEIGHT
-        if target and near and not self.melee_attack then
+        if target and near and not began_at then
             local distance = get_ground_distance(target)
             if distance > 0 then
                 self.facing = vector.create(target.x / distance, 0, target.z / distance)
@@ -300,8 +301,8 @@ local baddie: types.Kind<Baddie> = {
             return { animations.DEATH }
         end
         local playing: { types.Animation } = { animations.get_moving(motion) }
-        if self.melee_attack then
-            table.insert(playing, animations.get_melee_attack(motion, self.melee_attack, STRIKE))
+        if self.melee_attack_at then
+            table.insert(playing, animations.get_melee_attack(motion, self.melee_attack_at, STRIKE))
         end
         return playing
     end,

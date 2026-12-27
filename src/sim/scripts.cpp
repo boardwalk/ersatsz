@@ -409,7 +409,7 @@ void add_functions(ScriptState& vm) {
         lua_setfield(L, -2, function.name);
     }
     lua_pushnumber(L, 1.0 / kTicksPerSecond);
-    lua_setfield(L, -2, "tick_seconds");
+    lua_setfield(L, -2, "turn_seconds");
     lua_setreadonly(L, -1, 1);
     vm.sim_ref = lua_ref(L, -1);
     lua_pop(L, 1);
@@ -585,7 +585,7 @@ export type Clip = {
     -- It stays at its end, instead of starting again. An object that is first seen
     -- with it is at the end already.
     once: boolean?,
-    -- The second of the clip where it is in this tick, to keep time with something.
+    -- The second of the clip where it is now, to keep time with something.
     -- If this goes back, the clip starts again.
     at: number?,
     -- The name of a bone. Only this one and all that hang from it are moved.
@@ -610,14 +610,16 @@ export type Motion = {
     read on_ground: boolean,
     -- How long it has been off the ground.
     read air_seconds: number,
+    -- The world time of the object's last turn, to show how far something has gone.
+    read world_time: number,
 }
 
 -- The simulation. A turn sees its own object's values and motion as they are
 -- now, and all else as it was when the tick began. What it changes is applied
 -- together when the tick ends, or not at all, but its body moves at once.
 export type Sim = {
-    -- The length of a tick, in seconds.
-    read tick_seconds: number,
+    -- The time that this turn covers, in seconds: since the object's last one.
+    read turn_seconds: number,
 )";
     for (const ScriptFunction& function : get_script_functions()) {
         types += "    -- ";

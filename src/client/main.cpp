@@ -52,7 +52,8 @@ namespace {
 
 const logging::Tag kLog("client");
 
-constexpr timing::Duration kTickLength = timing::Duration(std::chrono::seconds(1)) / 60;
+constexpr timing::Duration kTickLength =
+    timing::Duration(std::chrono::seconds(1)) / sim::kTicksPerSecond;
 // FSR 3 gathers the picture over several frames, so a headless run draws the
 // last few. Its jitter pattern repeats after this many at full size.
 constexpr Uint64 kHeadlessFramesDrawn = 8;

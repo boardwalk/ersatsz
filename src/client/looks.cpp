@@ -30,12 +30,14 @@ float measure_speed(const std::optional<world::Position>& from, const sim::Chara
 }
 
 // As the type Motion in the scripts, in order of name.
-sim::Values describe_motion(const sim::CharacterView& body, float speed, int air_ticks) {
+sim::Values describe_motion(const sim::CharacterView& body, float speed, int air_ticks,
+                            double world_time) {
     return {
         {"air_seconds", static_cast<double>(air_ticks) / sim::kTicksPerSecond},
         {"on_ground", body.on_ground},
         {"rise", static_cast<double>(body.velocity.y)},
         {"speed", static_cast<double>(speed)},
+        {"world_time", world_time},
     };
 }
 
@@ -45,6 +47,8 @@ Looks::Looks() : kinds_(game::load_kinds()) {}
 
 void Looks::update(const sim::Simulation& simulation) {
     std::map<sim::ObjectId, Movement> movements;
+    const double last_turn =
+        (static_cast<double>(simulation.get_tick()) - 1.0) / double{sim::kTicksPerSecond};
     for (const sim::ObjectInfo& object : simulation.get_objects()) {
         const auto kind = kinds_.find(object.kind);
         const sim::Values* values = simulation.get_values(object.id);
@@ -61,8 +65,9 @@ void Looks::update(const sim::Simulation& simulation) {
                     .air_ticks = body.on_ground ? 0 : (is_known ? before->second.air_ticks : 0) + 1,
                 };
                 movements.emplace(object.id, now);
-                static_cast<void>(animations_.ask(object.id, *kind->second, *values,
-                                                  describe_motion(body, now.speed, now.air_ticks)));
+                static_cast<void>(
+                    animations_.ask(object.id, *kind->second, *values,
+                                    describe_motion(body, now.speed, now.air_ticks, last_turn)));
             }
         }
     }

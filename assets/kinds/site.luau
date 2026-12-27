@@ -10,7 +10,7 @@ type Site = {
     size: vector,
     -- The exit's position, from this object.
     exit: vector,
-    -- The ids of the characters inside last tick, separated by commas.
+    -- The ids of the characters inside last turn, separated by commas.
     characters_inside: string?,
 }
 

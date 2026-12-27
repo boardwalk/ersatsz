@@ -15,8 +15,8 @@ local ranged_attack = require("@game/kinds/shared/ranged_attack")
 type Character = movement.Moving & melee_attack.Attacking & ranged_attack.Attacking & health.Living & {
     -- The object that `use` would use now, for the client to show.
     usable: types.Object?,
-    -- Ticks until health comes back, while some is missing.
-    heal_in: number?,
+    -- The world time when health comes back, while some is missing.
+    heals_at: number?,
     -- The place it goes back to when its health runs out: where it started, or
     -- where it last used a bind point.
     bind_place: types.Place?,
@@ -30,8 +30,9 @@ type Character = movement.Moving & melee_attack.Attacking & ranged_attack.Attack
     steer_way: number?,
     steer_turned: number?,
     steer_angle: number?,
-    -- Ticks left at rest before the sprint ends, while it sprints.
-    sprint_left: number?,
+    sprinting: boolean?,
+    -- The world time when the stick came to rest, while it still sprints.
+    sprint_rests_at: number?,
 }
 type Self = types.Self<Character>
 
@@ -44,7 +45,7 @@ local STEER_AGAIN = math.rad(25)
 
 -- A stick that is flicked round is at rest for a moment, which does not end a
 -- sprint.
-local SPRINT_REST = 9 -- ticks: 0.15 seconds
+local SPRINT_REST = 0.13 -- seconds
 
 -- Distances to objects are from this far above the feet, in metres.
 local USE_FROM = 0.8
@@ -64,15 +65,15 @@ local DROP_STEP = 1.0
 
 local MAX_HEALTH = 50
 -- Health comes back a point at a time, once this long has passed without harm.
-local HEAL_AFTER = 300 -- ticks: 5 seconds
-local HEAL_EACH = 12 -- ticks: 5 points a second
+local HEAL_AFTER = 5 -- seconds
+local HEAL_EACH = 0.2 -- seconds
 -- The death animation takes 3.4 of these.
 local DEAD_FOR = 4 -- seconds
 
 local MELEE: melee_attack.Style = {
-    ticks = 18, -- 0.3 seconds
-    first = 3,
-    last = 10,
+    lasts = 0.3,
+    hits_from = 0.03,
+    hits_until = 0.15,
     side = math.rad(60),
     length = 1.8,
     radius = 0.35,
@@ -84,8 +85,8 @@ local MELEE: melee_attack.Style = {
 local WEAPON = 1.1 -- metres
 
 local RANGED: ranged_attack.Style = {
-    ticks = 48, -- 0.8 seconds
-    leaves = 9, -- 0.15 seconds
+    lasts = 0.8,
+    leaves_after = 0.13,
     lift = math.rad(14),
     speed = 35,
     gravity = 10,
@@ -143,21 +144,32 @@ local function get_push(self: Self, sim: types.Sim): vector
     return vector.create(-math.sin(heading), 0, -math.cos(heading)) * math.min(length, 1)
 end
 
+local function set_sprint(self: Self, sprinting: boolean, rests_at: number?)
+    local value = if sprinting then true else nil
+    if self.sprinting ~= value then
+        self.sprinting = value
+    end
+    local rests = if sprinting then rests_at else nil
+    if self.sprint_rests_at ~= rests then
+        self.sprint_rests_at = rests
+    end
+end
+
 -- Returns whether it sprints. The button starts and ends it, or is held when a push
 -- begins. Letting go of the stick ends it too.
 local function update_sprint(self: Self, sim: types.Sim, pushing: boolean, was_resting: boolean): boolean
-    local left = self.sprint_left
+    local sprinting = self.sprinting == true
+    local rests_at: number? = nil
     if sim:is_pressed(self, "sprint") then
-        left = if pushing and not left then SPRINT_REST else nil
-    elseif pushing and (left or was_resting and sim:is_held(self, "sprint")) then
-        left = SPRINT_REST
-    elseif left then
-        left = if left > 1 then left - 1 else nil
+        sprinting = pushing and not sprinting
+    elseif pushing then
+        sprinting = sprinting or was_resting and sim:is_held(self, "sprint")
+    elseif sprinting then
+        rests_at = self.sprint_rests_at or sim:get_world_time()
+        sprinting = sim:get_seconds_since(rests_at) < SPRINT_REST
     end
-    if self.sprint_left ~= left then
-        self.sprint_left = left
-    end
-    return left ~= nil
+    set_sprint(self, sprinting, rests_at)
+    return sprinting
 end
 
 -- Returns the offset from the point that the character reaches from to the
@@ -267,9 +279,9 @@ local function step_dead(self: Self, sim: types.Sim)
     local returns_at = self.returns_at
     if not returns_at then
         self.returns_at = now + DEAD_FOR
-        self.heal_in = nil
+        self.heals_at = nil
         self.usable = nil
-        self.sprint_left = nil
+        set_sprint(self, false)
         forget_steering(self)
         melee_attack.stop(self)
         ranged_attack.stop(self)
@@ -286,7 +298,7 @@ local function step_dead(self: Self, sim: types.Sim)
     movement.step(self, sim, { push = NO_PUSH, jump = false, jump_pressed = false, down = false })
 end
 
--- Takes the harm of this tick, or heals.
+-- Takes the harm of this turn, or heals.
 local function step_health(self: Self, sim: types.Sim)
     local damage = health.take_damage(self, sim, MAX_HEALTH)
     local left = self.health or MAX_HEALTH
@@ -294,15 +306,10 @@ local function step_health(self: Self, sim: types.Sim)
         return
     end
     if damage > 0 then
-        self.heal_in = HEAL_AFTER
-    elseif self.heal_in then
-        local heal_in = self.heal_in - 1
-        if heal_in > 0 then
-            self.heal_in = heal_in
-        else
-            self.health = math.min(left + 1, MAX_HEALTH)
-            self.heal_in = if left + 1 < MAX_HEALTH then HEAL_EACH else nil
-        end
+        self.heals_at = sim:get_world_time() + HEAL_AFTER
+    elseif self.heals_at and sim:get_seconds_since(self.heals_at) >= 0 then
+        self.health = math.min(left + 1, MAX_HEALTH)
+        self.heals_at = if left + 1 < MAX_HEALTH then sim:get_world_time() + HEAL_EACH else nil
     end
 end
 
@@ -349,14 +356,14 @@ local character: types.Kind<Character> = {
         })
         -- One attack at a time, but a melee attack can start once the projectile
         -- has left.
-        local is_preparing = ranged_attack.is_preparing(self, RANGED)
+        local is_preparing = ranged_attack.is_preparing(self)
         melee_attack.step(self, sim, MELEE, sim:is_pressed(self, "slot_1") and not is_preparing)
         local yaw, pitch = get_camera_angles(self, sim)
-        local wants_ranged = sim:is_pressed(self, "slot_2") and not self.melee_attack
+        local wants_ranged = sim:is_pressed(self, "slot_2") and not self.melee_attack_at
         ranged_attack.step(self, sim, RANGED, wants_ranged, yaw, pitch)
-        if self.melee_attack and self.ranged_attack then
+        if self.melee_attack_at and self.ranged_attack_at then
             self.ranged_attack_covered = true
-        elseif self.ranged_attack_covered and not self.ranged_attack then
+        elseif self.ranged_attack_covered and not self.ranged_attack_at then
             self.ranged_attack_covered = nil
         end
     end,
@@ -368,10 +375,10 @@ local character: types.Kind<Character> = {
             return { animations.DEATH }
         end
         local playing: { types.Animation } = { animations.get_moving(motion) }
-        if self.melee_attack then
-            table.insert(playing, animations.get_melee_attack(motion, self.melee_attack, MELEE))
-        elseif self.ranged_attack and not self.ranged_attack_covered then
-            table.insert(playing, animations.get_ranged_attack(self.ranged_attack, RANGED))
+        if self.melee_attack_at then
+            table.insert(playing, animations.get_melee_attack(motion, self.melee_attack_at, MELEE))
+        elseif self.ranged_attack_at and not self.ranged_attack_covered then
+            table.insert(playing, animations.get_ranged_attack(motion, self.ranged_attack_at, RANGED))
         end
         return playing
     end,

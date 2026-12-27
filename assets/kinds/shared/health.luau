@@ -52,7 +52,7 @@ function health.remove_lying_shape(self: types.Self<Living>)
     self.body_radius = nil
 end
 
--- Takes the damage of this tick from the health, which starts at `max`. Returns
+-- Takes the damage of this turn from the health, which starts at `max`. Returns
 -- the damage.
 function health.take_damage(self: types.Self<Living>, sim: types.Sim, max: number): number
     if self.max_health ~= max then
@@ -71,7 +71,7 @@ function health.take_damage(self: types.Self<Living>, sim: types.Sim, max: numbe
     return damage
 end
 
--- Returns whoever hurt the object in this tick, or one of them.
+-- Returns whoever hurt the object in this turn, or one of them.
 function health.find_attacker(self: types.Handle, sim: types.Sim): types.Object?
     for _, message in sim:get_messages(self) do
         local attacker: types.Object? = message.attacker

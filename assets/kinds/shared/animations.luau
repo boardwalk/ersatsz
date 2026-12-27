@@ -29,11 +29,9 @@ local CUT_TO = 0.47
 -- In `Spell_Simple_Enter`, the arm starts to go up here, and is up here.
 local RAISE_FROM = 0.1
 local RAISE_TO = 0.47
-local LOWER_TICKS = 26 -- for the arm to go down again
+local LOWER = 0.44 -- seconds for the arm to go down again
 -- An attack is fast, so it has to show at once.
 local ATTACK_FADE = 0.05
-
-local TICKS_PER_SECOND = 60
 
 -- The bone above the hips. Attacks on the move leave the legs alone.
 local UPPER_BODY = "spine_01"
@@ -55,20 +53,22 @@ function animations.get_moving(motion: types.Motion): types.Animation
     return if motion.speed > STAND_SPEED then STEP else STAND
 end
 
--- For a tick of a melee attack, with its style. The blade cuts across while the hit shape is out.
+-- For a melee attack that began at a world time, with its style. The blade cuts across
+-- while the hit shape is out.
 function animations.get_melee_attack(
     motion: types.Motion,
-    tick: number,
-    style: { first: number, last: number }
+    began_at: number,
+    style: { hits_from: number, hits_until: number }
 ): types.Clip
+    local seconds = motion.world_time - began_at
     local at: number
-    if tick < style.first then
-        at = math.max(CUT_FROM - (style.first - tick) / TICKS_PER_SECOND, 0)
-    elseif tick <= style.last then
-        local done = (tick - style.first) / (style.last - style.first)
+    if seconds < style.hits_from then
+        at = math.max(CUT_FROM - (style.hits_from - seconds), 0)
+    elseif seconds <= style.hits_until then
+        local done = (seconds - style.hits_from) / (style.hits_until - style.hits_from)
         at = CUT_FROM + (CUT_TO - CUT_FROM) * done
     else
-        at = CUT_TO + (tick - style.last) / TICKS_PER_SECOND
+        at = CUT_TO + (seconds - style.hits_until)
     end
     return {
         clip = "Sword_Attack",
@@ -78,20 +78,23 @@ function animations.get_melee_attack(
     }
 end
 
--- For a tick of a ranged attack, with its style. The arm is up when the projectile leaves.
+-- For a ranged attack that began at a world time, with its style. The arm is up when the
+-- projectile leaves.
 function animations.get_ranged_attack(
-    tick: number,
-    style: { ticks: number, leaves: number }
+    motion: types.Motion,
+    began_at: number,
+    style: { lasts: number, leaves_after: number }
 ): types.Clip
-    local lower = style.ticks - LOWER_TICKS
-    if tick <= style.leaves then
-        local at = RAISE_FROM + (RAISE_TO - RAISE_FROM) * tick / style.leaves
+    local seconds = motion.world_time - began_at
+    local lower = style.lasts - LOWER
+    if seconds <= style.leaves_after then
+        local at = RAISE_FROM + (RAISE_TO - RAISE_FROM) * seconds / style.leaves_after
         return { clip = "Spell_Simple_Enter", at = at, above = UPPER_BODY, fade = ATTACK_FADE }
-    elseif tick <= lower then
-        local at = (tick - style.leaves) / TICKS_PER_SECOND
+    elseif seconds <= lower then
+        local at = seconds - style.leaves_after
         return { clip = "Spell_Simple_Shoot", at = at, above = UPPER_BODY, fade = ATTACK_FADE }
     end
-    return { clip = "Spell_Simple_Exit", at = (tick - lower) / TICKS_PER_SECOND, above = UPPER_BODY }
+    return { clip = "Spell_Simple_Exit", at = seconds - lower, above = UPPER_BODY }
 end
 
 -- Slower than in the file, which gives it more weight. It takes 3.4 seconds.

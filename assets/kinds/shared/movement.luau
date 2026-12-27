@@ -8,14 +8,14 @@ local types = require("@sim")
 export type Moving = {
     -- The way it faces along the ground, of length 1.
     facing: vector?,
-    -- Ticks left in which a jump is still allowed after leaving the ground.
-    late_jump: number?,
-    -- Ticks left in which a press of jump still counts.
-    early_jump: number?,
+    -- The world times when it last came to the ground and ran off it. Each is only set
+    -- while that is where it is, and a jump clears both.
+    landed_at: number?,
+    left_ground_at: number?,
+    -- The world time of the last press of jump that has not made it jump.
+    jump_pressed_at: number?,
     -- Rising from a jump that is still held.
     jumping: boolean?,
-    -- Ticks on the ground in a row, up to SAFE_TICKS.
-    ticks_on_ground: number?,
     -- The place its feet go back to after falling out of the world.
     safe_place: types.Place?,
     -- The count of travels when safe_place was last set.
@@ -29,13 +29,13 @@ export type Moving = {
     flying: boolean?,
 }
 
--- The moves asked for in one tick.
+-- The moves asked for in one turn.
 export type Wish = {
     -- Along the ground: east and south, up to length 1.
     push: vector,
     -- Held, which also flies up.
     jump: boolean,
-    -- First held in this tick.
+    -- First held in this turn.
     jump_pressed: boolean,
     -- Held, to fly down.
     down: boolean,
@@ -58,15 +58,15 @@ local FALL_GRAVITY = 40
 local FALL_SPEED_LIMIT = 30 -- metres a second
 -- Releasing jump while rising slows the rise to this, so a tap is a hop.
 local SHORT_HOP_SPEED = 4
--- A jump still works this many ticks after running off an edge.
-local LATE_JUMP_TICKS = 6
--- A press this many ticks before landing jumps on landing.
-local EARLY_JUMP_TICKS = 8
+-- A jump still works for this long after running off an edge.
+local LATE_JUMP = 0.08 -- seconds
+-- A press this long before landing jumps on landing.
+local EARLY_JUMP = 0.13 -- seconds
 -- Standing this long on solid ground makes it a safe place.
-local SAFE_TICKS = 20
+local SAFE_AFTER = 0.31 -- seconds
 -- Ledges up to this high are walked up without a jump: a cell and a bit.
 local STEP_UP = 0.55 -- metres
--- Ground that drops by up to this in a tick is followed down, as on a ramp.
+-- Ground that drops by up to this in a turn is followed down, as on a ramp.
 local STICK_DOWN = 0.3 -- metres
 
 local NO_PUSH = vector.create(0, 0, 0)
@@ -104,16 +104,16 @@ local function fly(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
     local speed = vector.create(push.x, up, push.z) * FLY_SPEED
     local place = sim:get_place(self)
     if place then
-        sim:set_place(self, sim:add_offset(place, speed * sim.tick_seconds))
+        sim:set_place(self, sim:add_offset(place, speed * sim.turn_seconds))
     end
     sim:set_velocity(self, speed)
     keep(self, "jumping", nil)
-    keep(self, "ticks_on_ground", 0)
-    keep(self, "late_jump", 0)
-    keep(self, "early_jump", 0)
+    keep(self, "landed_at", nil)
+    keep(self, "left_ground_at", nil)
+    keep(self, "jump_pressed_at", nil)
 end
 
--- Moves the body of `self` for one tick. Call it every tick, with no push to
+-- Moves the body of `self` for one turn. Call it every turn, with no push to
 -- stand still, or the body hangs in the air.
 function movement.step(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
     local place = sim:get_place(self)
@@ -124,11 +124,11 @@ function movement.step(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
         fly(self, sim, wish)
         return
     end
-    local seconds = sim.tick_seconds
+    local seconds = sim.turn_seconds
     local grounded = sim:is_on_ground(self)
-    local ticks_on_ground = self.ticks_on_ground or 0
-    local late_jump = self.late_jump or 0
-    local early_jump = self.early_jump or 0
+    local landed_at = self.landed_at
+    local left_ground_at = self.left_ground_at
+    local jump_pressed_at = self.jump_pressed_at
     local jumping = self.jumping == true
     -- The place where it arrives is the new safe place.
     local safe_place: types.Place = self.safe_place or place
@@ -138,7 +138,7 @@ function movement.step(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
         self.safe_travels = self.travels
     end
     -- Left the ground without jumping.
-    local stepped_off = not grounded and ticks_on_ground > 0
+    local stepped_off = not grounded and landed_at ~= nil
 
     local push, asking = take_push(self, wish.push)
     local change = if grounded then GROUND_BRAKE else AIR_BRAKE
@@ -150,18 +150,24 @@ function movement.step(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
     local along = approach(vector.create(before.x, 0, before.z), push * speed, change * seconds)
 
     if grounded then
-        ticks_on_ground = math.min(ticks_on_ground + 1, SAFE_TICKS)
-        late_jump = LATE_JUMP_TICKS
-    else
-        ticks_on_ground = 0
-        late_jump = math.max(late_jump - 1, 0)
+        landed_at = landed_at or sim:get_world_time()
+        left_ground_at = nil
+    elseif stepped_off then
+        landed_at = nil
+        left_ground_at = sim:get_world_time()
     end
-    early_jump = if wish.jump_pressed then EARLY_JUMP_TICKS else math.max(early_jump - 1, 0)
-    local jump = early_jump > 0 and late_jump > 0
+    if wish.jump_pressed then
+        jump_pressed_at = sim:get_world_time()
+    end
+    local can_jump = grounded
+        or left_ground_at ~= nil and sim:get_seconds_since(left_ground_at) < LATE_JUMP
+    local jump = can_jump
+        and jump_pressed_at ~= nil
+        and sim:get_seconds_since(jump_pressed_at) < EARLY_JUMP
     if jump then
-        early_jump = 0
-        late_jump = 0
-        ticks_on_ground = 0
+        landed_at = nil
+        left_ground_at = nil
+        jump_pressed_at = nil
         jumping = true
     end
 
@@ -221,20 +227,21 @@ function movement.step(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
         sim:set_place(self, safe_place)
         sim:set_velocity(self, NO_PUSH)
         self.falls = (self.falls or 0) + 1
-        ticks_on_ground = 0
-        late_jump = 0
-        early_jump = 0
+        landed_at = nil
+        left_ground_at = nil
+        jump_pressed_at = nil
         jumping = false
     elseif
-        ticks_on_ground >= SAFE_TICKS
+        landed_at
+        and sim:get_seconds_since(landed_at) >= SAFE_AFTER
         and vector.magnitude(sim:get_place_offset(safe_place, now)) > 0
         and sim:find_ground(self, sim:add_offset(now, vector.create(0, 0.25, 0)), 0.75)
     then
         self.safe_place = now
     end
-    keep(self, "ticks_on_ground", ticks_on_ground)
-    keep(self, "late_jump", late_jump)
-    keep(self, "early_jump", early_jump)
+    keep(self, "landed_at", landed_at)
+    keep(self, "left_ground_at", left_ground_at)
+    keep(self, "jump_pressed_at", jump_pressed_at)
     keep(self, "jumping", if jumping then true else nil)
 end
 

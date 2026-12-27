@@ -93,7 +93,7 @@ export type Clip = {
     -- It stays at its end, instead of starting again. An object that is first seen
     -- with it is at the end already.
     once: boolean?,
-    -- The second of the clip where it is in this tick, to keep time with something.
+    -- The second of the clip where it is now, to keep time with something.
     -- If this goes back, the clip starts again.
     at: number?,
     -- The name of a bone. Only this one and all that hang from it are moved.
@@ -118,14 +118,16 @@ export type Motion = {
     read on_ground: boolean,
     -- How long it has been off the ground.
     read air_seconds: number,
+    -- The world time of the object's last turn, to show how far something has gone.
+    read world_time: number,
 }
 
 -- The simulation. A turn sees its own object's values and motion as they are
 -- now, and all else as it was when the tick began. What it changes is applied
 -- together when the tick ends, or not at all, but its body moves at once.
 export type Sim = {
-    -- The length of a tick, in seconds.
-    read tick_seconds: number,
+    -- The time that this turn covers, in seconds: since the object's last one.
+    read turn_seconds: number,
     -- Returns the characters, and the objects on the ground, within a distance of
     -- this one, lowest id first. A partition gets everything in it.
     read find_near: (self: Sim, me: Handle, metres: number) -> { Object },
@@ -195,6 +197,10 @@ export type Sim = {
     -- Returns the world's time in seconds, which goes on while this object sleeps and
     -- while the world is closed.
     read get_world_time: (self: Sim) -> number,
+    -- Returns the seconds since a world time, or less than zero if it is still to come.
+    -- Use this to measure short times, because 0.3 seconds are exactly 0.3 here, and
+    -- subtracting world times leaves an error that can cost a turn.
+    read get_seconds_since: (self: Sim, moment: number) -> number,
     -- Returns the offset in metres from one place to another.
     read get_place_offset: (self: Sim, from: Place, to: Place) -> vector,
     -- Returns how far away the object can be used from, in metres, or nil if it cannot

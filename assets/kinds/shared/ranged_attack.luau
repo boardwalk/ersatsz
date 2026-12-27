@@ -5,16 +5,18 @@ local types = require("@sim")
 
 -- The values that this script keeps on the attacker.
 export type Attacking = {
-    -- The tick of the attack, from 1, until the next one may start.
-    ranged_attack: number?,
+    -- The world time when the attack began, until the next one may start.
+    ranged_attack_at: number?,
+    -- True once its projectile has left.
+    ranged_attack_left: boolean?,
     facing: vector?,
 }
 
 export type Style = {
-    -- From the start of one attack to the start of the next.
-    ticks: number,
-    -- The projectile leaves at this tick of the attack.
-    leaves: number,
+    -- From the start of one attack to the start of the next, in seconds.
+    lasts: number,
+    -- The projectile leaves this long after the start, in seconds.
+    leaves_after: number,
     -- The camera looks down on the character, so projectiles go up from its
     -- direction by this much, in radians.
     lift: number,
@@ -33,14 +35,15 @@ local ranged_attack = {}
 local HEIGHT = 1.2
 
 -- Returns true from the start of an attack until its projectile leaves.
-function ranged_attack.is_preparing(self: types.Self<Attacking>, style: Style): boolean
-    return self.ranged_attack ~= nil and self.ranged_attack < style.leaves
+function ranged_attack.is_preparing(self: types.Self<Attacking>): boolean
+    return self.ranged_attack_at ~= nil and not self.ranged_attack_left
 end
 
 -- Ends the attack, if there is one.
 function ranged_attack.stop(self: types.Self<Attacking>)
-    if self.ranged_attack then
-        self.ranged_attack = nil
+    if self.ranged_attack_at then
+        self.ranged_attack_at = nil
+        self.ranged_attack_left = nil
     end
 end
 
@@ -60,7 +63,7 @@ local function make_projectile(self: types.Self<Attacking>, sim: types.Sim, styl
 end
 
 -- Goes on with an attack, or starts one if `wanted`. The yaw and pitch are the camera's,
--- in radians. Call it every tick, after moving, because it sets `facing`.
+-- in radians. Call it every turn, after moving, because it sets `facing`.
 function ranged_attack.step(
     self: types.Self<Attacking>,
     sim: types.Sim,
@@ -69,23 +72,27 @@ function ranged_attack.step(
     yaw: number,
     pitch: number
 )
-    if not self.ranged_attack and not wanted then
+    local began_at = self.ranged_attack_at or if wanted then sim:get_world_time() else nil
+    if not began_at then
         return
     end
-    local tick = (self.ranged_attack or 0) + 1
-    if tick > style.ticks then
+    if self.ranged_attack_at ~= began_at then
+        self.ranged_attack_at = began_at
+    end
+    local seconds = sim:get_seconds_since(began_at)
+    if seconds >= style.lasts then
         ranged_attack.stop(self)
         return
     end
-    self.ranged_attack = tick
-    if tick > style.leaves then
+    if self.ranged_attack_left then
         return
     end
     local way = vector.create(-math.sin(yaw), 0, -math.cos(yaw))
     if self.facing ~= way then
         self.facing = way
     end
-    if tick == style.leaves then
+    if seconds >= style.leaves_after then
+        self.ranged_attack_left = true
         make_projectile(self, sim, style, way, style.lift - pitch)
     end
 end

@@ -5,8 +5,8 @@ local types = require("@sim")
 
 -- The values that this script keeps on the attacker.
 export type Attacking = {
-    -- The tick of the attack that it is in, from 1, while it attacks.
-    melee_attack: number?,
+    -- The world time when the attack that it is in began.
+    melee_attack_at: number?,
     -- The ids that this attack has hurt, with a space before and after each.
     melee_attack_hurt: string?,
     facing: vector?,
@@ -17,10 +17,11 @@ export type Attacking = {
 }
 
 export type Style = {
-    ticks: number,
-    -- The hit shape is out from this tick of the attack to this one.
-    first: number,
-    last: number,
+    -- From the start of one attack to the start of the next, in seconds.
+    lasts: number,
+    -- The hit shape is out between these, in seconds from the start.
+    hits_from: number,
+    hits_until: number,
     -- It sweeps from this angle on the right of the front to the same on the left,
     -- in radians. 0 is straight ahead.
     side: number,
@@ -41,14 +42,14 @@ local START = 0.3
 -- attacker, who can stand against one.
 local CLEAR = 0.2
 
--- Moves the hit shape to its place for a tick of the attack, along the ground and
--- no further than the first wall.
-local function move_hit_shape(self: types.Self<Attacking>, sim: types.Sim, style: Style, tick: number)
+-- Moves the hit shape to its place for this far into the attack, in seconds. It stays
+-- along the ground, and goes no further than the first wall.
+local function move_hit_shape(self: types.Self<Attacking>, sim: types.Sim, style: Style, seconds: number)
     local feet = sim:get_place(self)
     if not feet then
         return
     end
-    local done = (tick - style.first) / (style.last - style.first)
+    local done = (seconds - style.hits_from) / (style.hits_until - style.hits_from)
     local angle = (1 - 2 * done) * style.side
     local facing = self.facing or EAST
     local cos, sin = math.cos(angle), math.sin(angle)
@@ -85,35 +86,31 @@ end
 
 -- Ends the attack, if there is one.
 function melee_attack.stop(self: types.Self<Attacking>)
-    if self.melee_attack then
-        self.melee_attack = nil
+    if self.melee_attack_at then
+        self.melee_attack_at = nil
         self.melee_attack_hurt = nil
         remove_hit_shape(self)
     end
 end
 
--- Goes on with an attack, or starts one if `wanted`. Call it every tick, after
+-- Goes on with an attack, or starts one if `wanted`. Call it every turn, after
 -- moving, because the hit shape starts from the new place.
 function melee_attack.step(self: types.Self<Attacking>, sim: types.Sim, style: Style, wanted: boolean)
-    local before = self.melee_attack
-    if before == nil then
+    if not self.melee_attack_at then
         if wanted then
-            self.melee_attack = 1
+            self.melee_attack_at = sim:get_world_time()
         end
         return
     end
     send_hurt_to_touched(self, sim, style)
-    local tick = before + 1
-    if tick > style.ticks then
+    local seconds = sim:get_seconds_since(self.melee_attack_at)
+    if seconds >= style.lasts then
         melee_attack.stop(self)
-        return
-    end
-    if tick >= style.first and tick <= style.last then
-        move_hit_shape(self, sim, style, tick)
+    elseif seconds >= style.hits_from and seconds <= style.hits_until then
+        move_hit_shape(self, sim, style, seconds)
     else
         remove_hit_shape(self)
     end
-    self.melee_attack = tick
 end
 
 return melee_attack
