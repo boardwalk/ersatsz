@@ -695,6 +695,7 @@ function ui.picker(props: PickerProps?): Node
     local node = make_node("picker", props)
     local on_change = if props then props.on_change else nil
     local on_enter = if props then props.on_enter else nil
+    local on_end = if props then props.on_end else nil
     local function choose(index: number)
         local choice = (node.choices or {})[index]
         if choice ~= nil and index ~= node.selected and on_change then
@@ -709,7 +710,12 @@ function ui.picker(props: PickerProps?): Node
         local name = if e.kind == "key_down" then e.name elseif e.kind == "pad_down" then e.name else ""
         local step = PICKER_STEPS[name]
         if step then
-            choose((node.selected or 1) + step)
+            local index = (node.selected or 1) + step
+            if on_end and (index < 1 or index > #(node.choices or {})) then
+                on_end(step)
+            else
+                choose(index)
+            end
             return true
         elseif PICKER_ENTERS[name] and on_enter then
             on_enter()

@@ -440,6 +440,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
         .layer = "world",
         .name = "jump",
         .title = "Jump",
+        .help = "Jump, or fly up",
         .bound = "Cross",
         .changed = false,
         .shared = true,

@@ -115,6 +115,7 @@ struct Control {
     std::string layer;
     std::string name;
     std::string title;
+    std::string help;
     std::string bound;
     bool changed = false;
     bool shared = false;
@@ -123,6 +124,7 @@ template <typename Fields> void describe(Fields& fields, Control& control) {
     fields("layer", control.layer);
     fields("name", control.name);
     fields("title", control.title);
+    fields("help", control.help);
     fields("bound", control.bound);
     fields("changed", control.changed);
     fields("shared", control.shared);
@@ -131,10 +133,12 @@ template <typename Fields> void describe(Fields& fields, Control& control) {
 struct ControlGroup {
     static constexpr std::string_view kType = "ControlGroup";
     std::string name;
+    std::string help;
     std::vector<Control> controls;
 };
 template <typename Fields> void describe(Fields& fields, ControlGroup& group) {
     fields("name", group.name);
+    fields("help", group.help);
     fields("controls", group.controls);
 }
 

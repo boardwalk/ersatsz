@@ -162,12 +162,17 @@ std::optional<interface::Controls> Editor::describe_controls(timing::Time now) c
     controls.device = shown_ == DeviceKind::Gamepad ? "gamepad" : "keyboard";
     controls.told = message_;
     for (const Layer* layer : layers_) {
-        interface::ControlGroup group{.name = make_sentence(layer->get_name()), .controls = {}};
+        interface::ControlGroup group{
+            .name = make_sentence(layer->get_name()),
+            .help = layer->get_help(),
+            .controls = {},
+        };
         for (const Action* action : layer->get_actions()) {
             interface::Control control{
                 .layer = layer->get_name(),
                 .name = action->get_key(),
                 .title = make_sentence(action->get_key()),
+                .help = make_sentence(action->get_help()),
                 .bound = {},
                 .changed = is_changed(*action),
                 .shared = false,

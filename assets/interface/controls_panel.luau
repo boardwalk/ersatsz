@@ -5,14 +5,15 @@
 local host = require("@host")
 local settings = require("@settings")
 local ui = require("@game/interface/ui")
+local sections = require("@game/interface/sections")
 
 local panel = {}
 
 -- Called when the player goes back from the window.
 panel.on_back = function() end
 
-local WIDTH = 560
-local NAME_WIDTH = 200
+local TITLE_WIDTH = 130
+local BOUND_WIDTH = 260
 local SMALL = 12
 local WARNING: ui.Color = { 0.95, 0.7, 0.4 }
 
@@ -22,7 +23,19 @@ local WAY_NAMES = { "press", "tap", "hold" }
 
 local current: host.Controls? = nil
 
+-- The row of the action that was edited last, to go back to.
+local chosen: string? = nil
+
 local window: ui.Window
+
+-- Lower than the settings' list, so that both windows are about as high.
+local layout = sections.make_layout({
+    title_width = TITLE_WIDTH,
+    list_height = 10 * sections.ROW_HEIGHT,
+    on_end = function(step: number)
+        window:focus_first(if step < 0 then "device" else "reset")
+    end,
+})
 
 -- Reads the setting that turns looking up and down round.
 local function is_inverted(): boolean
@@ -38,30 +51,50 @@ local function is_inverted(): boolean
     return false
 end
 
-local function make_control_row(control: host.Control): ui.Node
-    return ui.row({
-        gap = 8,
-        key = `{control.layer}.{control.name}`,
-        ui.text({ if control.changed then `{control.title} *` else control.title, width = NAME_WIDTH }),
-        ui.button({
-            if control.bound == "" then "Nothing" else control.bound,
-            key = "bound",
-            width = WIDTH - NAME_WIDTH - 60,
-            color = if control.shared then WARNING else nil,
-            on_click = function()
-                host.request({ what = "edit_control", layer = control.layer, name = control.name })
-            end,
-        }),
-    })
+local function make_rows(group: host.ControlGroup): { sections.Row }
+    local rows: { sections.Row } = {}
+    for _, control in group.controls do
+        local key = `{control.layer}.{control.name}`
+        table.insert(rows, {
+            key = key,
+            title = control.title,
+            help = control.help,
+            changed = control.changed,
+            control = ui.button({
+                if control.bound == "" then "Nothing" else control.bound,
+                key = key,
+                width = BOUND_WIDTH,
+                color = if control.shared then WARNING else nil,
+                on_click = function()
+                    chosen = key
+                    host.request({ what = "edit_control", layer = control.layer, name = control.name })
+                end,
+            }),
+        })
+    end
+    return rows
+end
+
+local function is_any_changed(group: host.ControlGroup): boolean
+    for _, control in group.controls do
+        if control.changed then
+            return true
+        end
+    end
+    return false
 end
 
 local function make_list_page(controls: host.Controls): { ui.Node }
-    local rows: ui.ListProps = { key = "all", max_height = 400, gap = 4 }
+    local list: { sections.Section } = {}
     for _, group in controls.groups do
-        table.insert(rows, ui.text({ group.name, key = group.name, color = ui.theme.dim }))
-        for _, control in group.controls do
-            table.insert(rows, make_control_row(control))
-        end
+        table.insert(list, {
+            title = group.name,
+            help = group.help,
+            changed = is_any_changed(group),
+            make_rows = function()
+                return make_rows(group)
+            end,
+        })
     end
     local gamepad = controls.device == "gamepad"
     local nodes: { ui.Node } = {
@@ -75,7 +108,7 @@ local function make_list_page(controls: host.Controls): { ui.Node }
                 host.request({ what = "controls_device", device = if index == 2 then "gamepad" else "keyboard" })
             end,
         }),
-        ui.list(rows),
+        layout.make_view(list),
     }
     local buttons: ui.GroupProps = {
         key = "buttons",
@@ -212,7 +245,7 @@ local function make_waiting_page(edited: host.EditedControl): { ui.Node }
 end
 
 local function make_view(): ui.Node
-    local column: ui.GroupProps = { gap = 10 }
+    local column: ui.GroupProps = { gap = 10, width = sections.WIDTH }
     local controls = current
     if controls == nil then
         return ui.column(column)
@@ -234,8 +267,10 @@ end
 local function go_back()
     local edited = if current then current.editing else nil
     if edited == nil then
-        panel.close()
-        panel.on_back()
+        if not layout.go_back() then
+            panel.close()
+            panel.on_back()
+        end
     elseif edited.asked ~= "" then
         host.request({ what = "stop_binding" })
     else
@@ -245,7 +280,6 @@ end
 
 window = ui.window({
     title = "Controls",
-    width = WIDTH,
     modal = true,
     level = 20,
     view = make_view,
@@ -254,6 +288,7 @@ window = ui.window({
     end,
     on_back = go_back,
 })
+layout.window = window
 
 -- Asks the game, which then gives this window its controls.
 function panel.open()
@@ -290,7 +325,8 @@ function panel.update(controls: host.Controls?)
         return
     end
     local was = current
-    if was ~= nil and ui.is_equal(controls, was) then
+    local moved = controls.editing == nil and window:is_open() and layout.update()
+    if was ~= nil and not moved and ui.is_equal(controls, was) then
         return
     end
     current = controls
@@ -301,8 +337,14 @@ function panel.update(controls: host.Controls?)
     else
         window:open()
     end
-    if was == nil or get_page_key(was) ~= get_page_key(controls) then
-        window:focus_first()
+    if was == nil then
+        layout.focus()
+    elseif get_page_key(was) ~= get_page_key(controls) then
+        if edited then
+            window:focus_first()
+        else
+            layout.focus(chosen)
+        end
     end
 end
 

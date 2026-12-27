@@ -59,12 +59,14 @@ export type Control = {
     layer: string,
     name: string,
     title: string,
+    help: string,
     bound: string,
     changed: boolean,
     shared: boolean,
 }
 export type ControlGroup = {
     name: string,
+    help: string,
     controls: { Control },
 }
 export type Bound = {

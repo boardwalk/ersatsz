@@ -230,6 +230,7 @@ export type PickerProps = {
     color: Color?,
     on_change: ((number, string) -> ())?,
     on_enter: (() -> ())?,
+    on_end: ((number) -> ())?,
 }
 export type FieldProps = {
     key: Key?,
