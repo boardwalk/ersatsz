@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -20,7 +21,7 @@ namespace client {
 
 // A site with its dungeon, and the meshes to draw it with.
 struct MadeSite {
-    places::PlacedSite site;
+    std::shared_ptr<const places::PlacedSite> site;
     view::SiteMeshes meshes;
 };
 
@@ -50,7 +51,7 @@ private:
     };
 
     struct ShownSite {
-        places::PlacedSite site;
+        std::shared_ptr<const places::PlacedSite> site;
         world::Cell origin;
         std::vector<render::MeshId> pieces;
         std::vector<render::MeshId> places;

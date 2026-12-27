@@ -3,6 +3,7 @@
 #include "logging/logging.h"
 
 #include <exception>
+#include <mutex>
 #include <utility>
 
 namespace game {
@@ -31,6 +32,32 @@ std::shared_ptr<const places::PlacedSite> make_site(const dungeon::Generator& du
 
 } // namespace
 
+std::shared_ptr<const places::PlacedSite> SharedSites::make(std::uint32_t number,
+                                                            const places::Placement& placement) {
+    std::shared_ptr<Entry> entry;
+    {
+        const std::scoped_lock lock(mutex_);
+        // Nobody else can have an entry that only the map holds.
+        std::erase_if(entries_, [](const auto& each) {
+            return each.second.use_count() == 1 && each.second->made.expired();
+        });
+        std::shared_ptr<Entry>& known = entries_[number];
+        if (!known) {
+            known = std::make_shared<Entry>();
+        }
+        entry = known;
+    }
+    const std::scoped_lock lock(entry->mutex);
+    if (std::shared_ptr<const places::PlacedSite> made = entry->made.lock();
+        made && is_same_dungeon(entry->placement, placement)) {
+        return made;
+    }
+    std::shared_ptr<const places::PlacedSite> made = make_site(*dungeons_, number, placement);
+    entry->placement = placement;
+    entry->made = made;
+    return made;
+}
+
 void SiteMaker::start(std::uint32_t number, const places::Placement& placement) {
     if (const auto job = jobs_.find(number);
         job != jobs_.end() && is_same_dungeon(job->second.placement, placement)) {
@@ -39,8 +66,8 @@ void SiteMaker::start(std::uint32_t number, const places::Placement& placement) 
     jobs_.insert_or_assign(
         number, Job{
                     .placement = placement,
-                    .task = work::start_task([dungeons = dungeons_, number, placement = placement] {
-                        return make_site(*dungeons, number, placement);
+                    .task = work::start_task([sites = sites_, number, placement = placement] {
+                        return sites->make(number, placement);
                     }),
                 });
 }
@@ -49,7 +76,7 @@ std::shared_ptr<const places::PlacedSite> SiteMaker::finish(std::uint32_t number
                                                             const places::Placement& placement) {
     const auto job = jobs_.extract(number);
     if (job.empty() || !is_same_dungeon(job.mapped().placement, placement)) {
-        return make_site(*dungeons_, number, placement);
+        return sites_->make(number, placement);
     }
     return job.mapped().task.take();
 }

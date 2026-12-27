@@ -3,6 +3,7 @@
 #include "account/account.h"
 #include "game/level.h"
 #include "game/simulation_types.h"
+#include "game/site_maker.h"
 #include "places/places.h"
 #include "record/value.h"
 #include "script/scripts.h"
@@ -11,6 +12,7 @@
 #include "world/position.h"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -95,6 +97,8 @@ struct WorldInfo {
     world::Level level;
     script::SharedScripts scripts;
     std::uint32_t scripts_version = 0;
+    // Not sent. The simulation and the view both take their sites from here.
+    std::shared_ptr<SharedSites> sites;
 };
 
 // The scripts that a ScriptsSwitched will soon change to.

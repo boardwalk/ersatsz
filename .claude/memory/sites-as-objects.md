@@ -16,3 +16,10 @@ metadata:
 - **For huge things, only when something needs them:** a coarser grid to find them by, like the rings of the land; and objects that bring other objects, whose simple outside is seen from afar and whose parts take over up close (one dungeon is about 100 MB of mesh, its outside 5 MB). The user: "I wouldn't necessarily expect to be placing a site that is the size of a mountain. But it might not be impossible."
 
 **How to apply:** design it with the user after step 3 of [[live-scripts]]. Step 4 there, switching dungeons live, should then mostly follow from it, so do not build special code for sites first. See [[placements]], [[game-planner]], [[things-and-partitions]].
+
+**The design, agreed 2026-12-27:** an object of a kind such as `crypt`, with `get_outside` (cheap, seen from afar) and `get_inside` (slow, in the background) in its script. The object comes first, its ground about a second later at a tick the host picks. An object with ground never moves, and its ground goes with it. The host keeps a list by the columns covered, a copy saved with the object. Clients get the same short record and make each dungeon once. The object has `decays_at` forever.
+- **Only the seed is saved, not the shape of the way down** (user): it is worked out from the land each time.
+- **Space is first come, first served** (user): "the first object that gets created claims that volume in space". So the claimed box is saved too, and scripts must stay inside it, or a changed script could make two overlap.
+- **Whoever is inside a dungeon that changes goes back to its entrance** (user): "the simplest robust option", because being in bounds could still mean behind a locked door, and a bind point may be gone.
+- **The planner stays as it is** and only makes objects instead; a general script for the whole world waits until there is a second one.
+- **Steps:** (1) make each dungeon once on a client; (2) the saved site becomes an object, its id in place of the number; (3) tower, way down and choice of spots into scripts; (4) reload dungeon scripts live.

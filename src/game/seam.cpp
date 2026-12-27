@@ -9,9 +9,7 @@ namespace game {
 
 std::unique_ptr<FollowerWorld> create_follower_world(const session::HostMessage& message) {
     const auto* world = std::get_if<WorldInfo>(&message);
-    return world != nullptr ? std::make_unique<FollowerWorld>(world->level, world->scripts,
-                                                              world->scripts_version)
-                            : nullptr;
+    return world != nullptr ? std::make_unique<FollowerWorld>(*world) : nullptr;
 }
 
 void prepare_follower_world(FollowerWorld& world, const session::HostMessage& message) {
@@ -35,6 +33,8 @@ bool MessageRestorer::restore(session::HostMessage& message) {
         }
         map_ = std::move(level->map);
         world->level = std::move(level->level);
+        world->sites = std::make_shared<SharedSites>(
+            std::make_shared<const dungeon::Generator>(world->scripts));
     } else if (const auto* shown = std::get_if<SiteShown>(&message)) {
         return places::is_valid(shown->placement.site);
     }

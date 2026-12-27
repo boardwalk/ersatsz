@@ -252,6 +252,7 @@ private:
     bool bot_;
     // Sites that are placed at a later tick, with that tick.
     std::map<std::uint32_t, std::uint64_t> coming_sites_;
+    std::shared_ptr<SharedSites> shared_sites_;
     SiteMaker site_maker_;
     // Raised whenever there are more sites, or one is made.
     std::uint64_t sites_version_ = 0;

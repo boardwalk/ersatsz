@@ -36,15 +36,14 @@ sim::GroundSource make_land_ground(const world::Land& land) {
     };
 }
 
-FollowerWorld::FollowerWorld(world::Level level, const script::SharedScripts& scripts,
-                             std::uint32_t scripts_version)
-    : level_(std::move(level)), site_maker_(std::make_shared<const dungeon::Generator>(scripts)) {
+FollowerWorld::FollowerWorld(const WorldInfo& world)
+    : level_(world.level), site_maker_(world.sites) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? make_land_ground(*level_.land)
                                          : sim::GroundSource();
     simulation_ =
         std::make_unique<Simulation>(level_.pieces, ground, make_site_lookup(placed_sites_),
-                                     sim::load_kinds(scripts, scripts_version));
+                                     sim::load_kinds(world.scripts, world.scripts_version));
     // The host sends what a column contains as it wakes, and the ids it may
     // use.
     simulation_->set_storage(sim::get_empty_storage());

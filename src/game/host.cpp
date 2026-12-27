@@ -375,7 +375,8 @@ Host::Host(world::Level level, std::optional<WorldState> world,
       scripts_(std::move(scripts)), client_scripts_(choose_client_scripts(*scripts_)),
       script_source_(std::move(script_source)),
       dungeons_(std::make_shared<const dungeon::Generator>(scripts_)), world_(std::move(world)),
-      bot_(bot), site_maker_(dungeons_) {
+      bot_(bot), shared_sites_(std::make_shared<SharedSites>(dungeons_)),
+      site_maker_(shared_sites_) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? game::make_land_ground(*level_.land)
                                          : sim::GroundSource();
@@ -428,6 +429,7 @@ void Host::add_client(session::ClientId client) {
         .level = level_,
         .scripts = client_scripts_,
         .scripts_version = simulation_->get_kinds()->version,
+        .sites = shared_sites_,
     };
     if (info.level.land) {
         info.level.land->holes.clear();

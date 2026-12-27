@@ -7,14 +7,39 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <utility>
 
 namespace game {
 
-// Makes sites with their dungeons in the background, before they are needed.
+// Makes sites with their dungeons, each only once for as long as somebody uses it.
+// Every thread can use it.
+class SharedSites {
+public:
+    explicit SharedSites(dungeon::SharedGenerator dungeons) : dungeons_(std::move(dungeons)) {}
+
+    // Waits if another thread is making the same one. Returns null if the dungeon
+    // cannot be made there.
+    [[nodiscard]] std::shared_ptr<const places::PlacedSite>
+    make(std::uint32_t number, const places::Placement& placement);
+
+private:
+    struct Entry {
+        std::mutex mutex;
+        places::Placement placement;
+        std::weak_ptr<const places::PlacedSite> made;
+    };
+
+    dungeon::SharedGenerator dungeons_;
+    // Held only to find an entry, and never while a dungeon is made.
+    std::mutex mutex_;
+    std::map<std::uint32_t, std::shared_ptr<Entry>> entries_;
+};
+
+// Makes sites in the background, before they are needed.
 class SiteMaker {
 public:
-    explicit SiteMaker(dungeon::SharedGenerator dungeons) : dungeons_(std::move(dungeons)) {}
+    explicit SiteMaker(std::shared_ptr<SharedSites> sites) : sites_(std::move(sites)) {}
 
     // Does nothing if that dungeon has been started already.
     void start(std::uint32_t number, const places::Placement& placement);
@@ -27,7 +52,7 @@ public:
     void cancel(std::uint32_t number);
 
 private:
-    dungeon::SharedGenerator dungeons_;
+    std::shared_ptr<SharedSites> sites_;
     struct Job {
         places::Placement placement;
         work::Task<std::shared_ptr<const places::PlacedSite>> task;

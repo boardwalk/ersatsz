@@ -5,6 +5,7 @@
 #include "client/host_connection.h"
 #include "client/looks.h"
 #include "client/lying_objects.h"
+#include "game/site_maker.h"
 #include "render/renderer.h"
 #include "sim/sim.h"
 #include "view/level_view.h"
@@ -33,9 +34,9 @@ struct StageState {
     // Declared first so it is destroyed last: other threads may still be
     // building land from the host's map.
     std::unique_ptr<HostConnection> connection;
-    // These two are the host's.
+    // These two come from the host.
     world::Level level;
-    dungeon::SharedGenerator dungeons;
+    std::shared_ptr<game::SharedSites> made_sites;
     std::vector<world::Portal> portals;
     view::LevelMeshes level_meshes;
     std::shared_ptr<view::LandPool> land_pool;
