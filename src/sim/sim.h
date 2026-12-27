@@ -181,6 +181,10 @@ public:
     // Returns what the physics engine holds now, to draw it.
     [[nodiscard]] Collisions get_collisions() const;
 
+    // Call between ticks. Every machine must change them at the same tick.
+    void use_kinds(SharedKinds kinds);
+    [[nodiscard]] const SharedKinds& get_kinds() const;
+
     [[nodiscard]] Snapshot save() const;
 
     // Returns false if the physics engine rejects the snapshot.

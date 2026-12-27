@@ -693,19 +693,21 @@ return nil
     return types;
 }
 
-Kinds load_kinds(const script::SharedScripts& scripts) {
+Kinds load_kinds(const script::SharedScripts& scripts, std::uint32_t version) {
     constexpr std::string_view kFolder = "kinds/";
     Kinds kinds;
+    kinds.version = version;
     const std::shared_ptr<ScriptState> vm = std::make_shared<ScriptState>(scripts);
     add_functions(*vm);
     for (const std::string& path : *scripts | std::views::keys) {
         // The folders in it have what the kinds share.
         if (path.starts_with(kFolder) && path.rfind('/') + 1 == kFolder.size()) {
-            kinds.emplace(path.substr(kFolder.size()),
-                          std::make_unique<ScriptedKind>(vm, load_functions(vm->machine, path)));
+            kinds.by_name.emplace(
+                path.substr(kFolder.size()),
+                std::make_unique<ScriptedKind>(vm, load_functions(vm->machine, path)));
         }
     }
-    if (kinds.empty()) {
+    if (kinds.by_name.empty()) {
         logging::log_warning(kLog, "there are no kinds of object, so objects will do nothing");
     }
     return kinds;

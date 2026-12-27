@@ -22,8 +22,15 @@ bool Replica::start(const FollowStarted& message) {
     return started_;
 }
 
+void Replica::prepare(const HostMessage& message) {
+    game::prepare_follower_world(*world_, message);
+}
+
 bool Replica::can_apply(const TickUpdate& update) const {
-    return started_ && update.tick == world_->get_simulation().get_tick() + 1;
+    return started_ && update.tick == world_->get_simulation().get_tick() + 1 &&
+           std::ranges::all_of(update.changes, [this](const game::Change& each) {
+               return world_->has_scripts_for(each);
+           });
 }
 
 bool Replica::apply_change(const game::Change& change) {

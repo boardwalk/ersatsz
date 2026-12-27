@@ -778,10 +778,6 @@ public:
         return user != partitions_.end() ? user->second.get() : nullptr;
     }
 
-    bool send_request(CharacterId id, std::string name, Values values) {
-        return objects_.send_request(id, std::move(name), std::move(values));
-    }
-
     [[nodiscard]] bool is_flying(ObjectId id) const {
         const Value* flying = objects_.get_value(id, kFlyingName);
         const bool* on = flying != nullptr ? std::get_if<bool>(flying) : nullptr;
@@ -808,10 +804,6 @@ public:
         return view;
     }
 
-    void send_to_partition(const world::Position& position, std::string name, Values values) {
-        objects_.send_to_partition(position, std::move(name), std::move(values));
-    }
-
     void restore_objects(const ObjectsState& state) {
         objects_.restore(state);
         update_surroundings();
@@ -827,6 +819,9 @@ public:
     }
 
     [[nodiscard]] const Objects& get_objects() const {
+        return objects_;
+    }
+    [[nodiscard]] Objects& get_objects() {
         return objects_;
     }
 
@@ -1261,12 +1256,12 @@ std::vector<ColumnContents> Simulation::get_column_contents() const {
 }
 
 bool Simulation::send_request(CharacterId id, std::string name, Values values) {
-    return state_->send_request(id, std::move(name), std::move(values));
+    return state_->get_objects().send_request(id, std::move(name), std::move(values));
 }
 
 void Simulation::send_to_partition(const world::Position& position, std::string name,
                                    Values values) {
-    state_->send_to_partition(position, std::move(name), std::move(values));
+    state_->get_objects().send_to_partition(position, std::move(name), std::move(values));
 }
 
 void Simulation::add_character(CharacterId id, const world::Position& position) {
@@ -1375,6 +1370,14 @@ std::optional<float> Simulation::measure_ground_below(CharacterId id, const worl
 float Simulation::measure_clear_distance(CharacterId id, const world::Position& from,
                                          world::Vec3 offset, float radius) const {
     return state_->get_partition_of(id).measure_clear_distance(from, offset, radius);
+}
+
+void Simulation::use_kinds(SharedKinds kinds) {
+    state_->get_objects().use_kinds(std::move(kinds));
+}
+
+const SharedKinds& Simulation::get_kinds() const {
+    return state_->get_objects().get_kinds();
 }
 
 Snapshot Simulation::save() const {

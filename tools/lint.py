@@ -34,7 +34,7 @@ SEAM_NAMES = {
     "Input", "Inputs", "Rules", "Snapshot", "Entity", "Simulation", "Runtime",
     "PartId", "Part", "get_part", "merge_inputs", "predict_input", "make_sample_input", "Change", "Look",
     "FollowerWorld",
-    "create_follower_world", "can_encode", "MessageRestorer", "encode", "decode",
+    "create_follower_world", "prepare_follower_world", "can_encode", "MessageRestorer", "encode", "decode",
 }  # fmt: skip
 GAME_NAMESPACES = ("sim", "world", "land", "dungeon", "places", "account", "store", "bot", "physics", "view", "render")
 

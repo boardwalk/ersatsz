@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -41,6 +42,9 @@ namespace game {
 
 // The host saves at least this often while there are players.
 constexpr double kSaveSeconds = 60.0;
+
+// The host asks this once a second for new scripts. Null means that there are none.
+using ScriptSource = std::function<script::SharedScripts()>;
 
 // The state of the world besides its level.
 struct WorldState {
@@ -86,7 +90,7 @@ public:
     // a level of its own. Remote clients build the level from `recipe`.
     Host(world::Level level, std::optional<WorldState> world,
          std::shared_ptr<const land::MapLand> map, script::SharedScripts scripts, bool bot,
-         Recipe recipe, timing::TickRate tick_rate);
+         Recipe recipe, timing::TickRate tick_rate, ScriptSource script_source);
     ~Host() override;
     Host(const Host&) = delete;
     Host& operator=(const Host&) = delete;
@@ -197,6 +201,19 @@ private:
     // were forgotten.
     void fill_bare_columns();
     [[nodiscard]] bool fill_column(world::Sector column);
+    // Loaded and sent to all clients, but not used before the tick `due`.
+    struct ComingScripts {
+        script::SharedScripts scripts;
+        script::SharedScripts client_scripts;
+        sim::SharedKinds kinds;
+        std::unique_ptr<Planner> planner;
+        std::uint64_t due = 0;
+    };
+    [[nodiscard]] static script::SharedScripts choose_client_scripts(script::Scripts scripts);
+    void check_for_scripts();
+    void prepare_scripts(script::Scripts scripts);
+    void send_coming_scripts(session::ClientId client);
+    void replace_scripts(ComingScripts coming);
     // Sends each client the sites that its players can see.
     void send_sites();
     void send_sites_to(session::ClientId client, ClientSites& sites);
@@ -213,6 +230,7 @@ private:
     Recipe recipe_;
     script::SharedScripts scripts_;
     script::SharedScripts client_scripts_;
+    ScriptSource script_source_;
     dungeon::SharedGenerator dungeons_;
     std::optional<WorldState> world_;
     session::Server* server_ = nullptr;
@@ -251,13 +269,14 @@ private:
     // Declared last so that it is destroyed first: its background work reads
     // the land.
     class PlannerWorld;
-    std::unique_ptr<PlannerWorld> planner_world_;
+    std::unique_ptr<Planner::WorldAccess> planner_world_;
     std::unique_ptr<Planner> planner_;
+    std::optional<ComingScripts> coming_scripts_;
 };
 
 [[nodiscard]] std::unique_ptr<session::Game>
 create_host(world::Level level, std::optional<WorldState> world,
             std::shared_ptr<const land::MapLand> map, script::SharedScripts scripts, bool bot,
-            Recipe recipe = {}, timing::TickRate tick_rate = {});
+            Recipe recipe = {}, timing::TickRate tick_rate = {}, ScriptSource script_source = {});
 
 } // namespace game

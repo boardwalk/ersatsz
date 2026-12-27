@@ -9,14 +9,38 @@
 
 namespace game {
 
-record::Value encode(const WorldInfo& world) {
-    record::Map scripts;
-    for (const auto& [name, text] : *world.scripts) {
-        scripts.set(name, record::Value(text));
+namespace {
+
+record::Value encode_scripts(const script::Scripts& scripts) {
+    record::Map map;
+    for (const auto& [name, text] : scripts) {
+        map.set(name, record::Value(text));
     }
+    return record::Value(std::move(map));
+}
+
+// Returns null if they cannot be read.
+script::SharedScripts decode_scripts(const record::Value* value) {
+    const auto* texts = value != nullptr ? value->get_if<record::Map>() : nullptr;
+    if (texts == nullptr) {
+        return nullptr;
+    }
+    script::Scripts scripts;
+    for (const auto& [name, text] : texts->get_fields()) {
+        if (!record::read_value(text, scripts[name])) {
+            return nullptr;
+        }
+    }
+    return std::make_shared<const script::Scripts>(std::move(scripts));
+}
+
+} // namespace
+
+record::Value encode(const WorldInfo& world) {
     record::Map map;
     map.set("recipe", record::make_value(world.recipe));
-    map.set("scripts", record::Value(std::move(scripts)));
+    map.set("scripts", encode_scripts(*world.scripts));
+    map.set("scripts_version", record::make_value(world.scripts_version));
     map.set("ticks_per_second", record::make_value(world.ticks_per_second));
     return record::Value(std::move(map));
 }
@@ -24,22 +48,28 @@ record::Value encode(const WorldInfo& world) {
 bool decode(const record::Value& value, WorldInfo& world) {
     const auto* map = value.get_if<record::Map>();
     const record::Value* recipe = map != nullptr ? map->find("recipe") : nullptr;
-    const record::Value* scripts = map != nullptr ? map->find("scripts") : nullptr;
+    const record::Value* version = map != nullptr ? map->find("scripts_version") : nullptr;
     const record::Value* rate = map != nullptr ? map->find("ticks_per_second") : nullptr;
-    const auto* texts = scripts != nullptr ? scripts->get_if<record::Map>() : nullptr;
-    if (recipe == nullptr || texts == nullptr || rate == nullptr ||
-        !record::read_value(*recipe, world.recipe) ||
-        !record::read_value(*rate, world.ticks_per_second)) {
-        return false;
-    }
-    script::Scripts read;
-    for (const auto& [name, text] : texts->get_fields()) {
-        if (!record::read_value(text, read[name])) {
-            return false;
-        }
-    }
-    world.scripts = std::make_shared<const script::Scripts>(std::move(read));
-    return true;
+    world.scripts = decode_scripts(map != nullptr ? map->find("scripts") : nullptr);
+    return world.scripts != nullptr && recipe != nullptr && version != nullptr && rate != nullptr &&
+           record::read_value(*recipe, world.recipe) &&
+           record::read_value(*version, world.scripts_version) &&
+           record::read_value(*rate, world.ticks_per_second);
+}
+
+record::Value encode(const ScriptsComing& coming) {
+    record::Map map;
+    map.set("version", record::make_value(coming.version));
+    map.set("scripts", encode_scripts(*coming.scripts));
+    return record::Value(std::move(map));
+}
+
+bool decode(const record::Value& value, ScriptsComing& coming) {
+    const auto* map = value.get_if<record::Map>();
+    const record::Value* version = map != nullptr ? map->find("version") : nullptr;
+    coming.scripts = decode_scripts(map != nullptr ? map->find("scripts") : nullptr);
+    return coming.scripts != nullptr && version != nullptr &&
+           record::read_value(*version, coming.version);
 }
 
 record::Value encode(const AccountsInfo& accounts) {

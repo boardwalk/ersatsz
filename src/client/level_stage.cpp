@@ -110,7 +110,6 @@ public:
         auto world = std::get<game::WorldInfo>(std::move(messages_.front()));
         state_.level = std::move(world.level);
         state_.dungeons = std::make_shared<const dungeon::Generator>(world.scripts);
-        state_.looks.use_scripts(world.scripts);
         messages_.erase(messages_.begin());
         state_.level_meshes = view::add_piece_meshes(renderer, state_.level);
         sites_.set_base_level();

@@ -2,7 +2,6 @@
 
 #include "client/stage_state.h"
 #include "game/object_messages.h"
-#include "sim/scripts.h"
 
 #include <algorithm>
 #include <cmath>
@@ -45,19 +44,16 @@ sim::Values describe_motion(const sim::CharacterView& body, float speed, double 
 
 } // namespace
 
-void Looks::use_scripts(const script::SharedScripts& scripts) {
-    kinds_ = sim::load_kinds(scripts);
-}
-
 void Looks::update(const sim::Simulation& simulation) {
+    kinds_ = simulation.get_kinds();
     std::map<sim::ObjectId, Movement> movements;
     const timing::TickRate tick_rate = simulation.get_tick_rate();
     const double last_turn = simulation.get_world_time() - tick_rate.get_seconds();
     for (const sim::ObjectInfo& object : simulation.get_objects()) {
-        const auto kind = kinds_.find(object.kind);
+        const auto kind = kinds_->by_name.find(object.kind);
         const sim::Values* values = simulation.get_values(object.id);
-        if (object.owner == 0 && kind != kinds_.end() && values != nullptr) {
-            static_cast<void>(looks_.ask(object.id, *kind->second, *values));
+        if (object.owner == 0 && kind != kinds_->by_name.end() && values != nullptr) {
+            static_cast<void>(kinds_->looks.ask(object.id, *kind->second, *values));
             if (simulation.has_character(object.id)) {
                 const sim::CharacterView body = simulation.get_character(object.id);
                 const auto before = movements_.find(object.id);
@@ -71,7 +67,7 @@ void Looks::update(const sim::Simulation& simulation) {
                         body.on_ground ? 0 : (is_known ? before->second.air_ticks : 0U) + 1,
                 };
                 movements.emplace(object.id, now);
-                static_cast<void>(animations_.ask(
+                static_cast<void>(kinds_->animations.ask(
                     object.id, *kind->second, *values,
                     describe_motion(body, now.speed, tick_rate.convert_to_seconds(now.air_ticks),
                                     last_turn)));
@@ -79,8 +75,8 @@ void Looks::update(const sim::Simulation& simulation) {
         }
     }
     movements_ = std::move(movements);
-    looks_.forget_unasked();
-    animations_.forget_unasked();
+    kinds_->looks.forget_unasked();
+    kinds_->animations.forget_unasked();
 }
 
 float Looks::find_speed(sim::ObjectId object) const {
@@ -89,11 +85,11 @@ float Looks::find_speed(sim::ObjectId object) const {
 }
 
 const std::vector<sim::Animation>* Looks::find_animations(sim::ObjectId object) const {
-    return animations_.find(object);
+    return kinds_ ? kinds_->animations.find(object) : nullptr;
 }
 
 const sim::Look* Looks::find_look(sim::ObjectId object) const {
-    const std::optional<sim::Look>* const look = looks_.find(object);
+    const std::optional<sim::Look>* const look = kinds_ ? kinds_->looks.find(object) : nullptr;
     return look != nullptr && *look ? &**look : nullptr;
 }
 

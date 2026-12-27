@@ -90,9 +90,9 @@ public:
 
 bool check_competing_turns(const std::vector<world::Piece>& floor, const world::Position& at) {
     sim::Kinds kinds;
-    kinds.emplace("partition", std::make_unique<Setting>());
-    kinds.emplace("pile", std::make_unique<Pile>());
-    kinds.emplace("grabber", std::make_unique<Grabber>());
+    kinds.by_name.emplace("partition", std::make_unique<Setting>());
+    kinds.by_name.emplace("pile", std::make_unique<Pile>());
+    kinds.by_name.emplace("grabber", std::make_unique<Grabber>());
     sim::Simulation simulation(floor, {}, {}, std::move(kinds));
     simulation.send_to_partition(at, "set", {{"at", at}});
     simulation.add_character(kWho, at);
@@ -117,7 +117,7 @@ bool check_competing_turns(const std::vector<world::Piece>& floor, const world::
 
 bool check_character_object(const std::vector<world::Piece>& floor, const world::Position& at) {
     sim::Kinds kinds = check::load_kinds();
-    kinds.emplace("meddler", std::make_unique<Meddler>());
+    kinds.by_name.emplace("meddler", std::make_unique<Meddler>());
     sim::Simulation simulation(floor, {}, {}, std::move(kinds));
     simulation.add_character(kWho, at);
     const world::Position beside = world::normalize(world::add_offset(at, {1.5F, 0.0F, 0.0F}));

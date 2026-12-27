@@ -373,21 +373,12 @@ private:
     places::PlacedSites& placed_sites_;
 };
 
-namespace {
-
-// Clients never run the planner, so they are not sent it.
-script::SharedScripts choose_client_scripts(script::Scripts scripts) {
-    scripts.erase(std::string(Planner::kScript));
-    return std::make_shared<const script::Scripts>(std::move(scripts));
-}
-
-} // namespace
-
 Host::Host(world::Level level, std::optional<WorldState> world,
            std::shared_ptr<const land::MapLand> map, script::SharedScripts scripts, bool bot,
-           Recipe recipe, timing::TickRate tick_rate)
+           Recipe recipe, timing::TickRate tick_rate, ScriptSource script_source)
     : map_(std::move(map)), level_(std::move(level)), recipe_(std::move(recipe)),
       scripts_(std::move(scripts)), client_scripts_(choose_client_scripts(*scripts_)),
+      script_source_(std::move(script_source)),
       dungeons_(std::make_shared<const dungeon::Generator>(scripts_)), world_(std::move(world)),
       bot_(bot), site_maker_(dungeons_) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
@@ -441,6 +432,7 @@ void Host::add_client(session::ClientId client) {
         .recipe = recipe_,
         .level = level_,
         .scripts = client_scripts_,
+        .scripts_version = simulation_->get_kinds()->version,
         .ticks_per_second = simulation_->get_tick_rate().get_per_second(),
     };
     if (info.level.land) {
@@ -452,6 +444,7 @@ void Host::add_client(session::ClientId client) {
                               .realm = world_ ? world_->realm : account::Realm(),
                           });
     client_sites_[client];
+    send_coming_scripts(client);
 }
 
 void Host::remove_client(session::ClientId client) {
@@ -483,6 +476,7 @@ Rules Host::get_rules() const {
 // Players' trails are updated once a second.
 void Host::finish_tick() {
     handle_rule_messages();
+    check_for_scripts();
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
         if (!active->out_of_world) {
             update_trail(*active);
@@ -1166,9 +1160,10 @@ void Host::update_trail(ActivePlayer& active) {
 std::unique_ptr<session::Game> create_host(world::Level level, std::optional<WorldState> world,
                                            std::shared_ptr<const land::MapLand> map,
                                            script::SharedScripts scripts, bool bot, Recipe recipe,
-                                           timing::TickRate tick_rate) {
+                                           timing::TickRate tick_rate, ScriptSource script_source) {
     return std::make_unique<Host>(std::move(level), std::move(world), std::move(map),
-                                  std::move(scripts), bot, std::move(recipe), tick_rate);
+                                  std::move(scripts), bot, std::move(recipe), tick_rate,
+                                  std::move(script_source));
 }
 
 } // namespace game

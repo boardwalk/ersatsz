@@ -18,6 +18,10 @@ public:
         return started_;
     }
 
+    // Call for every message from the host, in case a later tick needs it.
+    void prepare(const HostMessage& message);
+
+    // Only the next tick can be, and only once it has what it needs.
     [[nodiscard]] bool can_apply(const TickUpdate& update) const;
 
     // Returns false if the result differs from the host's, which is always a

@@ -20,6 +20,8 @@ namespace game {
 // The receiver builds the level from its recipe (MessageRestorer).
 [[nodiscard]] record::Value encode(const WorldInfo& world);
 [[nodiscard]] bool decode(const record::Value& value, WorldInfo& world);
+[[nodiscard]] record::Value encode(const ScriptsComing& coming);
+[[nodiscard]] bool decode(const record::Value& value, ScriptsComing& coming);
 [[nodiscard]] record::Value encode(const AccountsInfo& accounts);
 [[nodiscard]] bool decode(const record::Value& value, AccountsInfo& accounts);
 [[nodiscard]] record::Value encode(const Login& login);
@@ -148,6 +150,9 @@ template <typename Fields> void describe(Fields& fields, SiteRemoved& removed) {
     fields("number", removed.number);
 }
 
+template <typename Fields> void describe(Fields& fields, ScriptsSwitched& switched) {
+    fields("version", switched.version);
+}
 template <typename Fields> void describe(Fields& fields, SiteComing& coming) {
     fields("number", coming.number);
     fields("placement", coming.placement);

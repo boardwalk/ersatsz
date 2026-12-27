@@ -132,6 +132,12 @@ struct IdsGranted {
     world::Sector column;
     sim::IdRange range;
 };
+// From the next tick on, everyone runs the scripts of this version. A follower that
+// does not have them yet has to wait for them.
+struct ScriptsSwitched {
+    static constexpr std::string_view kName = "scripts_switched";
+    std::uint32_t version = 0;
+};
 
 // Replaces all of the character's modes.
 struct ModesSet {
@@ -139,7 +145,8 @@ struct ModesSet {
     sim::CharacterId character = 0;
     std::uint8_t modes = 0;
 };
-using Change = std::variant<CharacterAdded, CharacterRemoved, ColumnWoken, PartitionMessage,
-                            RequestMade, SiteComing, SiteAdded, SiteRemoved, ModesSet, IdsGranted>;
+using Change =
+    std::variant<CharacterAdded, CharacterRemoved, ColumnWoken, PartitionMessage, RequestMade,
+                 SiteComing, SiteAdded, SiteRemoved, ModesSet, IdsGranted, ScriptsSwitched>;
 
 } // namespace game

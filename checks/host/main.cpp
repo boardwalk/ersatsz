@@ -1938,6 +1938,8 @@ int run(const char* map_path) {
     check_looks();
     check_recipes();
     hostcheck::check_scripts_sent();
+    hostcheck::check_scripts_switched();
+    hostcheck::check_waiting_for_scripts();
     check_resent_ticks();
     check_shared_level();
     check_used_once();

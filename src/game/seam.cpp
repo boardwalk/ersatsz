@@ -11,8 +11,15 @@ std::unique_ptr<FollowerWorld> create_follower_world(const session::HostMessage&
     const auto* world = std::get_if<WorldInfo>(&message);
     return world != nullptr
                ? std::make_unique<FollowerWorld>(world->level, world->scripts,
+                                                 world->scripts_version,
                                                  timing::TickRate(world->ticks_per_second))
                : nullptr;
+}
+
+void prepare_follower_world(FollowerWorld& world, const session::HostMessage& message) {
+    if (const auto* coming = std::get_if<ScriptsComing>(&message)) {
+        world.add_scripts(coming->version, coming->scripts);
+    }
 }
 
 bool can_encode(const session::HostMessage& message) {

@@ -100,6 +100,10 @@ std::vector<Change> Host::collect_follower_changes(session::ClientId client,
     sites.followed_parts = parts;
     auto [wanted, coming] = find_follower_sites(parts);
     std::vector<Change> changes;
+    // It may have been told of a switch since its world, or have missed one.
+    if (all) {
+        changes.emplace_back(ScriptsSwitched{.version = simulation_->get_kinds()->version});
+    }
     for (const std::uint32_t number : sites.followed) {
         if (!wanted.contains(number)) {
             changes.emplace_back(SiteRemoved{.number = number});

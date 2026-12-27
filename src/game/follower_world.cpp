@@ -1,5 +1,6 @@
 #include "game/follower_world.h"
 
+#include "logging/logging.h"
 #include "sim/scripts.h"
 
 #include <algorithm>
@@ -7,6 +8,12 @@
 #include <variant>
 
 namespace game {
+
+namespace {
+
+const logging::Tag kLog("game.scripts");
+
+} // namespace
 
 sim::PlacedSource make_site_lookup(const places::PlacedSites& places) {
     return [&places](world::Cell low, world::Cell high) {
@@ -30,14 +37,14 @@ sim::GroundSource make_land_ground(const world::Land& land) {
 }
 
 FollowerWorld::FollowerWorld(world::Level level, const script::SharedScripts& scripts,
-                             timing::TickRate tick_rate)
+                             std::uint32_t scripts_version, timing::TickRate tick_rate)
     : level_(std::move(level)), site_maker_(std::make_shared<const dungeon::Generator>(scripts)) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? make_land_ground(*level_.land)
                                          : sim::GroundSource();
     simulation_ =
         std::make_unique<Simulation>(level_.pieces, ground, make_site_lookup(placed_sites_),
-                                     sim::load_kinds(scripts), tick_rate);
+                                     sim::load_kinds(scripts, scripts_version), tick_rate);
     // The host sends what a column contains as it wakes, and the ids it may
     // use.
     simulation_->set_storage(sim::get_empty_storage());
@@ -70,6 +77,30 @@ bool FollowerWorld::put_site(const SiteAdded& sited) {
     return true;
 }
 
+void FollowerWorld::add_scripts(std::uint32_t version, const script::SharedScripts& scripts) {
+    coming_kinds_[version] = std::make_shared<sim::Kinds>(sim::load_kinds(scripts, version));
+}
+
+bool FollowerWorld::has_scripts_for(const Change& change) const {
+    const auto* switched = std::get_if<ScriptsSwitched>(&change);
+    return switched == nullptr || switched->version == simulation_->get_kinds()->version ||
+           coming_kinds_.contains(switched->version);
+}
+
+bool FollowerWorld::replace_scripts(std::uint32_t version) {
+    if (version == simulation_->get_kinds()->version) {
+        return true;
+    }
+    const auto coming = coming_kinds_.find(version);
+    if (coming == coming_kinds_.end()) {
+        return false;
+    }
+    simulation_->use_kinds(coming->second);
+    logging::log_info(kLog, "now using version {} of the host's scripts", version);
+    coming_kinds_.erase(coming_kinds_.begin(), coming_kinds_.upper_bound(version));
+    return true;
+}
+
 bool FollowerWorld::apply_change(const Change& change) {
     if (const auto* added = std::get_if<CharacterAdded>(&change)) {
         const sim::CharacterId id = added->added.character.id;
@@ -98,6 +129,8 @@ bool FollowerWorld::apply_change(const Change& change) {
         simulation_->set_modes(modes->character, modes->modes);
     } else if (const auto* ids = std::get_if<IdsGranted>(&change)) {
         simulation_->grant_ids(ids->column, ids->range);
+    } else if (const auto* switched = std::get_if<ScriptsSwitched>(&change)) {
+        return replace_scripts(switched->version);
     } else if (const auto* site = std::get_if<SiteAdded>(&change)) {
         return put_site(*site);
     } else if (const auto* coming = std::get_if<SiteComing>(&change)) {
@@ -157,6 +190,7 @@ bool FollowerWorld::copy_from(const FollowerWorld& other) {
     if (changed) {
         update_sites();
     }
+    simulation_->use_kinds(other.simulation_->get_kinds());
     return simulation_->restore(other.simulation_->save());
 }
 

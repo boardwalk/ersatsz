@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sim/answers.h"
+#include "sim/kinds.h"
 #include "sim/object.h"
 #include "timing/tick_rate.h"
 #include "world/level.h"
@@ -125,6 +125,13 @@ public:
 
     [[nodiscard]] timing::TickRate get_tick_rate() const {
         return tick_rate_;
+    }
+    // Call between ticks. The next turns are those of the new kinds.
+    void use_kinds(SharedKinds kinds) {
+        kinds_ = std::move(kinds);
+    }
+    [[nodiscard]] const SharedKinds& get_kinds() const {
+        return kinds_;
     }
     ~Objects();
     Objects(const Objects&) = delete;
@@ -283,8 +290,7 @@ private:
     [[nodiscard]] ColumnContents copy_contents(world::Sector column) const;
     void unload_column(world::Sector column);
 
-    Kinds kinds_;
-    Answers<std::optional<float>> use_reaches_{&Kind::get_use_reach};
+    SharedKinds kinds_;
     // Used until set_storage is called.
     std::unique_ptr<ColumnStorage> own_storage_;
     ColumnStorage* storage_;

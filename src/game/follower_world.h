@@ -7,6 +7,8 @@
 #include "script/scripts.h"
 #include "world/level.h"
 
+#include <cstdint>
+#include <map>
 #include <memory>
 
 namespace game {
@@ -22,7 +24,13 @@ sim::PlacedSource make_site_lookup(const places::PlacedSites& places);
 class FollowerWorld {
 public:
     FollowerWorld(world::Level level, const script::SharedScripts& scripts,
-                  timing::TickRate tick_rate);
+                  std::uint32_t scripts_version, timing::TickRate tick_rate);
+
+    // Loads them, so that a later change can switch to them.
+    void add_scripts(std::uint32_t version, const script::SharedScripts& scripts);
+
+    // False while the scripts that it switches to have not come.
+    [[nodiscard]] bool has_scripts_for(const Change& change) const;
 
     // Returns false if the change does not fit this world.
     [[nodiscard]] bool apply_change(const Change& change);
@@ -49,10 +57,12 @@ public:
 private:
     [[nodiscard]] bool put_site(const SiteAdded& sited);
     void update_sites();
+    [[nodiscard]] bool replace_scripts(std::uint32_t version);
 
     world::Level level_;
     places::PlacedSites placed_sites_;
     SiteMaker site_maker_;
+    std::map<std::uint32_t, sim::SharedKinds> coming_kinds_;
     std::unique_ptr<Simulation> simulation_;
 };
 

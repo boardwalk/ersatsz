@@ -1,8 +1,7 @@
 #pragma once
 
 #include "render/renderer.h"
-#include "script/scripts.h"
-#include "sim/answers.h"
+#include "sim/kinds.h"
 #include "sim/object.h"
 #include "sim/sim.h"
 
@@ -15,12 +14,9 @@ namespace client {
 
 struct StageState;
 
-// Asks the scripts of kinds how to draw their objects. It runs them apart from the
-// simulation, so drawing cannot change it.
+// Asks the scripts of kinds how to draw their objects.
 class Looks {
 public:
-    void use_scripts(const script::SharedScripts& scripts);
-
     // Call after every tick.
     void update(const sim::Simulation& simulation);
 
@@ -33,9 +29,8 @@ public:
     [[nodiscard]] const std::vector<sim::Animation>* find_animations(sim::ObjectId object) const;
 
 private:
-    sim::Kinds kinds_;
-    sim::Answers<std::optional<sim::Look>> looks_{&sim::Kind::get_look};
-    sim::Answers<std::vector<sim::Animation>, sim::Values> animations_{&sim::Kind::get_animations};
+    // Those of the simulation at the last update. Null before the first.
+    sim::SharedKinds kinds_;
     struct Movement {
         world::Position feet;
         float speed = 0.0F;

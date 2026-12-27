@@ -83,6 +83,7 @@ std::vector<HostMessage> Predictor::receive_messages() {
         } else if (const auto* cleared = std::get_if<SeatCleared>(&message)) {
             std::erase_if(seats_, [&](const auto& seat) { return seat.second == cleared->seat; });
         }
+        confirmed_->prepare(message);
         others.push_back(std::move(message));
     }
     if (get_simulation() != nullptr) {

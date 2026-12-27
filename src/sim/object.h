@@ -229,8 +229,6 @@ public:
     }
 };
 
-using Kinds = std::map<std::string, std::unique_ptr<Kind>, std::less<>>;
-
 // An object with this value is solid: a box of this size in metres, from its
 // position as the lowest corner.
 inline constexpr std::string_view kBox = "box";

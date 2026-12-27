@@ -85,7 +85,15 @@ struct WorldInfo {
     Recipe recipe;
     world::Level level;
     script::SharedScripts scripts;
+    std::uint32_t scripts_version = 0;
     std::uint32_t ticks_per_second = timing::TickRate::kDefault;
+};
+
+// The scripts that a ScriptsSwitched will soon change to.
+struct ScriptsComing {
+    static constexpr std::string_view kName = "scripts_coming";
+    std::uint32_t version = 0;
+    script::SharedScripts scripts = std::make_shared<const script::Scripts>();
 };
 
 // Always the second message.

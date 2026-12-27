@@ -25,7 +25,7 @@ using HostMessage =
     std::variant<FollowStarted, TickUpdate, FollowStopped, SeatAssigned, SeatCleared,
                  game::WorldInfo, game::AccountsInfo, game::LoginAccepted, game::LoginDenied,
                  game::CharacterList, game::Welcome, game::JoinRefused, game::SiteShown,
-                 game::SiteHidden>;
+                 game::SiteHidden, game::ScriptsComing>;
 
 } // namespace session
 
@@ -34,6 +34,10 @@ namespace game {
 // Returns nothing unless `message` is a WorldInfo.
 [[nodiscard]] std::unique_ptr<FollowerWorld>
 create_follower_world(const session::HostMessage& message);
+
+// Gives the follower what a later change needs, such as scripts. Ignores all other
+// messages.
+void prepare_follower_world(FollowerWorld& world, const session::HostMessage& message);
 
 // False for a level that has no recipe.
 [[nodiscard]] bool can_encode(const session::HostMessage& message);

@@ -2,16 +2,24 @@
 
 #include "common/check.h"
 #include "common/scripts.h"
+#include "far.h"
 #include "game/host.h"
 #include "game/level.h"
 #include "game/messages.h"
+#include "game/seam.h"
+#include "session/lag.h"
+#include "session/replica.h"
 #include "session/server.h"
 #include "session/wire.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <variant>
 
 namespace hostcheck {
 
@@ -37,6 +45,108 @@ void check_scripts_sent() {
     scripts.erase("planner");
     expect(world != nullptr && *world->scripts == scripts,
            "a client is sent all scripts of the host, except the planner");
+}
+
+namespace {
+
+// The same scripts, but characters run at half the speed.
+script::SharedScripts make_slower_scripts() {
+    constexpr std::string_view kSpeed = "RUN_SPEED = 6";
+    script::Scripts scripts = *check::get_scripts();
+    std::string& character = scripts.at("kinds/character");
+    const std::size_t at = character.find(kSpeed);
+    expect(at != std::string::npos, "the character of the checks has a speed to change");
+    if (at != std::string::npos) {
+        character.replace(at, kSpeed.size(), "RUN_SPEED = 3");
+    }
+    return std::make_shared<const script::Scripts>(std::move(scripts));
+}
+
+// Gets a host with the first dungeon, which finds `found` as soon as it looks.
+std::unique_ptr<session::Server> create_switching_host(script::SharedScripts found) {
+    const game::Recipe recipe = game::make_first_dungeon_recipe();
+    std::optional<game::Level> made = game::make_level(recipe, {}, check::get_scripts());
+    if (!made) {
+        return nullptr;
+    }
+    return std::make_unique<session::Server>(game::create_host(
+        std::move(made->level), std::nullopt, nullptr, check::get_scripts(), false, recipe, {},
+        [found = std::move(found)] mutable { return std::exchange(found, nullptr); }));
+}
+
+} // namespace
+
+// The scripts change while a character runs, and one client joins between the news of it
+// and the change.
+void check_scripts_switched() {
+    const std::unique_ptr<session::Server> host = create_switching_host(make_slower_scripts());
+    if (!host) {
+        expect(false, "the first dungeon is generated, to change scripts in");
+        return;
+    }
+    const auto make_far = [&](std::uint64_t seed) {
+        return std::make_unique<Far>(
+            *host, session::LagOptions{.delay = 3, .jitter = 1, .loss = 0.1F, .seed = seed},
+            std::make_unique<session::MessageReader>(""));
+    };
+    const std::unique_ptr<Far> far = make_far(5);
+    far->lag.get_link()->to_host.emplace_back(
+        game::Join{.seat = 1, .character = std::nullopt, .name = {}});
+    std::unique_ptr<Far> late;
+    std::uint64_t switched_at = 0;
+    for (int tick = 0; tick < 260; ++tick) {
+        if (tick == 90) {
+            late = make_far(6);
+        }
+        if (late) {
+            late->run_tick();
+        }
+        far->run_both(*host, {{1, walk_square(tick, 25)}});
+        if (switched_at == 0 && host->get_simulation().get_kinds()->version == 1) {
+            switched_at = host->get_simulation().get_tick();
+        }
+    }
+    expect(switched_at == 120, "a host uses new scripts a second after it finds them");
+    for (const Far* each : {far.get(), late.get()}) {
+        const session::PredictionStats stats = each->ahead.get_stats();
+        expect(stats.mismatches == 0 && stats.confirmed > 200 &&
+                   each->ahead.get_simulation()->get_kinds()->version == 1,
+               "clients change to the host's new scripts at the same tick as the host");
+    }
+}
+
+void check_waiting_for_scripts() {
+    const std::unique_ptr<session::Server> host = create_switching_host(make_slower_scripts());
+    if (!host) {
+        return;
+    }
+    const std::shared_ptr<session::Link> link = host->connect();
+    link->to_host.emplace_back(session::Follow{});
+    std::unique_ptr<session::Replica> replica;
+    std::optional<session::HostMessage> coming;
+    bool has_waited = false;
+    bool good = true;
+    for (int tick = 0; tick < 130; ++tick) {
+        host->run_tick();
+        for (; !link->to_client.empty(); link->to_client.pop_front()) {
+            const session::HostMessage& each = link->to_client.front();
+            if (std::unique_ptr<game::FollowerWorld> world = game::create_follower_world(each)) {
+                replica = std::make_unique<session::Replica>(std::move(world));
+            } else if (const auto* started = std::get_if<session::FollowStarted>(&each)) {
+                good = replica->start(*started) && good;
+            } else if (std::holds_alternative<game::ScriptsComing>(each)) {
+                coming = each;
+            } else if (const auto* update = std::get_if<session::TickUpdate>(&each)) {
+                if (coming && !replica->can_apply(*update)) {
+                    has_waited = true;
+                    replica->prepare(*std::exchange(coming, std::nullopt));
+                }
+                good = replica->apply_tick(*update) && good;
+            }
+        }
+    }
+    expect(good && has_waited,
+           "a client that lacks the new scripts waits with the change until it has them");
 }
 
 } // namespace hostcheck

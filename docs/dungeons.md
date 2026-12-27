@@ -16,7 +16,7 @@ There are two kinds of dungeon, listed in `kinds.luau` with the size of the enve
 - Every machine has to make the same dungeon. So the scripts get their random numbers from the request, and can only use the same approved functions as the simulation's scripts (see [simulation.md](simulation.md)).
 - `dungeon::Generator` runs them. It is made from one set of scripts, and any thread can use it: it has a Lua state for each thread that uses it at the same time, and a dungeon may be made in any of them. So a script must not remember anything from one dungeon to the next.
 - An error in a script ends the program, because a dungeon that is missing on one machine cannot be played.
-- The host reads them once, when it makes its world, so a change to them needs a restart.
+- The host reads them once, when it makes its world, so a change to them needs a restart, even if other scripts are replaced while it runs.
 
 ## When a dungeon is made
 

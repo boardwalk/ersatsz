@@ -40,6 +40,20 @@ Logs go to `logs` in the user's folder, one file per run, and the newest 20 are 
 
 Lines reach the file a little later, except errors, which are written at once. After a crash, the log ends with what failed and a stack trace, which `tools/symbolize.py` turns into functions and lines.
 
+## Changing scripts while a world runs
+
+Change the scripts of kinds or the planner in `assets`, and when all of them are in place:
+
+```
+touch assets/reload
+```
+
+Whoever runs the world, a server or a game that is not joined to one, looks for this file once a second, next to the scripts that it uses. It reads all of the scripts at once and deletes the file. A second later it and everyone who has joined change to them at the same tick. The log says when.
+
+- A mistake in a script ends the program, as it always does.
+- The scripts of dungeons need a restart. The log warns if they have changed too.
+- Those of the interface are not part of this. Each game reloads its own when they change.
+
 ## Recordings
 
 Every session in a window is recorded to `recordings` in the user's folder, and the newest 20 are kept. A recording holds the messages from the host, with its scripts, and the timing of each frame, but no input, interface, options or settings. So changing a script does not change old recordings. A recording may not play back correctly in a build with another simulation or other messages.

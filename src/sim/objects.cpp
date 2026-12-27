@@ -160,7 +160,7 @@ public:
     [[nodiscard]] std::optional<float> get_use_reach(ObjectId id) const override {
         const Object* object = find_visible(id);
         const Kind* kind = object != nullptr ? objects_.find_kind(*object) : nullptr;
-        return kind != nullptr ? objects_.use_reaches_.ask(id, *kind, object->values)
+        return kind != nullptr ? objects_.kinds_->use_reaches.ask(id, *kind, object->values)
                                : std::nullopt;
     }
 
@@ -185,7 +185,7 @@ public:
     }
 
     ObjectId make(std::string_view kind, const Destination& destination, Values values) override {
-        if (!objects_.kinds_.contains(kind)) {
+        if (!objects_.kinds_->by_name.contains(kind)) {
             return 0;
         }
         const ObjectId id = objects_.columns_[column_].ids.take();
@@ -281,8 +281,8 @@ ObjectsState unload_columns(ObjectsState state) {
 }
 
 Objects::Objects(Kinds kinds, timing::TickRate tick_rate)
-    : kinds_(std::move(kinds)), own_storage_(make_memory_storage()), storage_(own_storage_.get()),
-      tick_rate_(tick_rate) {}
+    : kinds_(std::make_shared<Kinds>(std::move(kinds))), own_storage_(make_memory_storage()),
+      storage_(own_storage_.get()), tick_rate_(tick_rate) {}
 
 Objects::~Objects() = default;
 
@@ -701,8 +701,8 @@ Object* Objects::find_object(ObjectId id) {
 }
 
 const Kind* Objects::find_kind(const Object& object) const {
-    const auto found = kinds_.find(object.kind);
-    return found != kinds_.end() ? found->second.get() : nullptr;
+    const auto found = kinds_->by_name.find(object.kind);
+    return found != kinds_->by_name.end() ? found->second.get() : nullptr;
 }
 
 const Object* Objects::find_character(ObjectId id) const {
@@ -944,9 +944,9 @@ void Objects::begin_tick() {
 void Objects::take_turns(std::uint64_t tick, std::map<ObjectId, Controls> controls) {
     tick_ = tick;
     controls_ = std::move(controls);
-    const auto partition_kind = kinds_.find(kPartitionKind);
+    const auto partition_kind = kinds_->by_name.find(kPartitionKind);
     for (const world::Sector column : awake_) {
-        if (partition_kind != kinds_.end()) {
+        if (partition_kind != kinds_->by_name.end()) {
             ObjectTurn turn(*this, column, nullptr, nullptr);
             partition_kind->second->step(turn);
         }
@@ -997,7 +997,7 @@ void Objects::end_tick() {
     request_inboxes_.clear();
     partition_inboxes_.clear();
     controls_.clear();
-    use_reaches_.forget_unasked();
+    kinds_->use_reaches.forget_unasked();
 }
 
 std::vector<std::pair<ObjectId, world::Position>>
