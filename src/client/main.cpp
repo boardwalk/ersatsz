@@ -536,7 +536,7 @@ bool play_stage(const client::Options& options, render::Renderer& renderer, clie
             &client::kWindowLayer,
             &client::kMenuLayer,
         },
-        client::kWindowLayer, {&client::kShowMenu, &client::kBack});
+        client::kWindowLayer, {&client::kShowMenu, &client::kSelect, &client::kGoBack});
     // Work spread over frames uses the time each frame leaves spare.
     FrameMeasure measure = start_measuring(options.headless ? nullptr : window, began);
     while (running) {

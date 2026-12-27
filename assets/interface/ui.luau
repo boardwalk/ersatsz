@@ -678,14 +678,7 @@ drawers.menu = function(node: Node)
 end
 
 local PICKER_STEPS: { [string]: number } = { up = -1, dpad_up = -1, down = 1, dpad_down = 1 }
-local PICKER_ENTERS: { [string]: boolean } = {
-    right = true,
-    dpad_right = true,
-    ["return"] = true,
-    space = true,
-    keypad_enter = true,
-    south = true,
-}
+local PICKER_ENTERS: { [string]: boolean } = { right = true, dpad_right = true, select = true }
 
 local function get_picker_index(node: Node, y: number): number
     return math.floor((y - node.y) / ui.theme.control.height) + 1
@@ -707,7 +700,7 @@ function ui.picker(props: PickerProps?): Node
         choose(get_picker_index(node, y))
     end
     node.handle_key = function(_: Node, e: host.Event): boolean
-        local name = if e.kind == "key_down" then e.name elseif e.kind == "pad_down" then e.name else ""
+        local name = if e.kind == "key_down" or e.kind == "pad_down" or e.kind == "action" then e.name else ""
         local step = PICKER_STEPS[name]
         if step then
             local index = (node.selected or 1) + step
@@ -1395,7 +1388,6 @@ local PAD_MOVES: { [string]: { number } } = {
     dpad_left = { -1, 0 },
     dpad_right = { 1, 0 },
 }
-local KEY_CLICKS: { [string]: boolean } = { ["return"] = true, space = true, keypad_enter = true }
 
 local function handle_command(win: Window, e: host.Event)
     local node = find_focus_in(win)
@@ -1408,16 +1400,14 @@ local function handle_command(win: Window, e: host.Event)
             move_focus(win, if e.shift then -1 else 1)
         elseif way then
             move_focus_toward(win, way[1], way[2])
-        elseif KEY_CLICKS[e.name] and not e.repeated then
-            call_on_click(node)
         end
     elseif e.kind == "pad_down" then
         local way = PAD_MOVES[e.name]
         if way then
             move_focus_toward(win, way[1], way[2])
-        elseif e.name == "south" then
-            call_on_click(node)
         end
+    elseif e.kind == "action" and e.name == "select" then
+        call_on_click(node)
     end
 end
 
@@ -1574,7 +1564,9 @@ end
 
 function ui.handle_event(e: host.Event): boolean
     if e.kind == "action" then
-        return e.name == "back" and go_back()
+        if e.name ~= "select" then
+            return e.name == "go_back" and go_back()
+        end
     elseif e.kind == "mouse_move" then
         return handle_mouse_move(e)
     elseif e.kind == "mouse_down" then
@@ -1596,6 +1588,9 @@ function ui.handle_event(e: host.Event): boolean
             return true
         elseif e.kind == "key_up" then
             return true
+        elseif e.kind == "action" then
+            -- The field gets the key itself, and Return commits its text.
+            return false
         end
     end
     if e.kind == "text" then
@@ -1605,7 +1600,7 @@ function ui.handle_event(e: host.Event): boolean
     if win == nil then
         return false
     end
-    if e.kind == "key_down" or e.kind == "pad_down" then
+    if e.kind == "key_down" or e.kind == "pad_down" or e.kind == "action" then
         focus_shown = true
         pointing = false
     end

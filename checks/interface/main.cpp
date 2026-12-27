@@ -400,14 +400,14 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
         static_cast<void>(main.handle_event({.kind = "action", .name = "show_menu", .text = ""}));
     };
     const auto go_back = [&] {
-        static_cast<void>(main.handle_event({.kind = "action", .name = "back", .text = ""}));
+        static_cast<void>(main.handle_event({.kind = "action", .name = "go_back", .text = ""}));
     };
     show_menu();
     const auto key = [&](const char* name) {
         static_cast<void>(main.handle_event({.kind = "key_down", .name = name, .text = ""}));
     };
-    const auto press = [&](const char* button) {
-        return main.handle_event({.kind = "pad_down", .name = button, .text = ""});
+    const auto select = [&] {
+        return main.handle_event({.kind = "action", .name = "select", .text = ""});
     };
     const auto type = [&](const char* text) {
         static_cast<void>(main.handle_event({.kind = "text", .name = "", .text = text}));
@@ -418,7 +418,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     show_menu();
     static_cast<void>(draw_frame(main, roomy));
     key("down");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     std::vector<interface::Request> added = main.take_requests();
     expect(main.get_error().empty() && get_only_request<interface::AddPlayer>(added) != nullptr,
            "the menu can add another player when there is room");
@@ -448,7 +448,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     expect(draw_frame(main, controls).size() > readout + 20 && main.get_error().empty(),
            "main.luau shows the controls");
     key("tab");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     std::vector<interface::Request> changing = main.take_requests();
     const auto* chosen = get_only_request<interface::EditControl>(changing);
     expect(chosen != nullptr && chosen->layer == "world" && chosen->name == "jump",
@@ -459,7 +459,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
         {.label = "Cross", .way = "press", .shared = "Fly", .needed = false},
     };
     static_cast<void>(draw_frame(main, controls));
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     changing = main.take_requests();
     expect(get_only_request<interface::Bind>(changing) != nullptr &&
                get_only_request<interface::Bind>(changing)->which == 1,
@@ -490,7 +490,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     const std::size_t choosing = drawn.size();
     expect(main.get_error().empty() && choosing > readout + 20,
            "main.luau lists the saved accounts for a player who is joining");
-    expect(press("south"), "the window takes the gamepad button");
+    expect(select(), "the window takes the gamepad button");
     std::vector<interface::Request> requests = main.take_requests();
     expect(get_only_request<interface::LoginSaved>(requests) != nullptr &&
                get_only_request<interface::LoginSaved>(requests)->name == "ann",
@@ -507,7 +507,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     const std::size_t more = count(draw_frame(main, joining), render::Quad::Kind::Glyph);
     key("tab");
     key("tab");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     requests = main.take_requests();
     const auto* login = get_only_request<interface::Login>(requests);
     expect(main.get_error().empty() && more == typed + 1 && login != nullptr &&
@@ -521,21 +521,21 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     type("again");
     key("tab");
     const std::size_t clear = draw_frame(main, joining).size();
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     const std::size_t ticked = draw_frame(main, joining).size();
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     expect(ticked > clear && draw_frame(main, joining).size() == clear,
            "the box for saving the login shows its tick, and can be cleared");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     key("tab");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     requests = main.take_requests();
     login = get_only_request<interface::Login>(requests);
     expect(main.get_error().empty() && login != nullptr && login->password == "again" &&
                login->remember,
            "logging in with the box ticked saves the login");
     drawn = at_page("login", "", true, "", "ann");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     go_back();
     expect(main.get_error().empty() && main.take_requests().empty(),
            "nothing more is requested while the game is busy");
@@ -544,20 +544,20 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
         {.number = 4, .name = "Bea of Dale", .done = 0, .played = 3725, .playing = false},
     };
     drawn = at_page("characters", "", false, "ann", "");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     requests = main.take_requests();
     expect(main.get_error().empty() && get_only_request<interface::Join>(requests) != nullptr &&
                get_only_request<interface::Join>(requests)->character == 4,
            "the characters page chooses the first character that nobody is playing");
     key("tab");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     requests = main.take_requests();
     expect(get_only_request<interface::NamePage>(requests) != nullptr,
            "a new character can be started from the characters page");
     drawn = at_page("name", "", false, "ann", "");
     type("Cy");
     key("tab");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     requests = main.take_requests();
     expect(main.get_error().empty() && get_only_request<interface::JoinNew>(requests) != nullptr &&
                get_only_request<interface::JoinNew>(requests)->name == "Cy",
@@ -569,18 +569,18 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     at_menu.menu = interface::Menu{.told = "", .busy = false, .address = "somewhere:7"};
     drawn = draw_frame(main, at_menu);
     const std::size_t choices = drawn.size();
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     requests = main.take_requests();
     expect(main.get_error().empty() && choices > readout + 20 &&
                get_only_request<interface::Play>(requests) != nullptr,
            "main.luau shows the main menu, with playing as the first choice");
     key("tab");
     key("tab");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     drawn = draw_frame(main, at_menu);
     key("tab");
     key("tab");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     requests = main.take_requests();
     expect(main.get_error().empty() && get_only_request<interface::Connect>(requests) != nullptr &&
                get_only_request<interface::Connect>(requests)->address == "somewhere:7",
@@ -588,7 +588,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     at_menu.menu = interface::Menu{.told = "Connecting...", .busy = true, .address = "somewhere:7"};
     drawn = draw_frame(main, at_menu);
     key("tab");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     requests = main.take_requests();
     expect(main.get_error().empty() && get_only_request<interface::Cancel>(requests) != nullptr,
            "while connecting, the only choice is to cancel");
@@ -614,20 +614,20 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
         static_cast<void>(main.handle_event({.kind = "action", .name = "show_menu", .text = ""}));
     };
     const auto go_back = [&] {
-        static_cast<void>(main.handle_event({.kind = "action", .name = "back", .text = ""}));
+        static_cast<void>(main.handle_event({.kind = "action", .name = "go_back", .text = ""}));
     };
     const auto key = [&](const char* name) {
         static_cast<void>(main.handle_event({.kind = "key_down", .name = name, .text = ""}));
     };
-    const auto press = [&](const char* button) {
-        return main.handle_event({.kind = "pad_down", .name = button, .text = ""});
+    const auto select = [&] {
+        return main.handle_event({.kind = "action", .name = "select", .text = ""});
     };
     const std::size_t closed = draw_frame(main, untimed).size();
     show_menu();
     const std::size_t menu = draw_frame(main, untimed).size();
     key("down");
     key("down");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     static_cast<void>(draw_frame(main, untimed));
     const std::size_t panel = draw_frame(main, untimed).size();
     go_back();
@@ -635,12 +635,12 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
                draw_frame(main, untimed).size() == menu,
            "the main menu opens the settings, and comes back from them");
     key("down");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     const std::vector<interface::Request> quitting = main.take_requests();
     expect(get_only_request<interface::Quit>(quitting) != nullptr,
            "the main menu can quit the game");
     key("up");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     static_cast<void>(draw_frame(main, untimed));
     show_menu();
     expect(draw_frame(main, untimed).size() == closed,
@@ -652,7 +652,7 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
     key("down");
     key("down");
     key("down");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     const std::vector<interface::Request> leaving = main.take_requests();
     expect(get_only_request<interface::MainMenu>(leaving) != nullptr,
            "the game's menu can go back to the main menu, if the game started there");
@@ -667,7 +667,7 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
     key("down");
     key("down");
     key("down");
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     static_cast<void>(draw_frame(main, at_menu));
     const std::size_t set = draw_frame(main, at_menu).size();
     go_back();
@@ -682,6 +682,9 @@ void check_inventory(text::Fonts& fonts, text::FaceId face) {
     interface::Facts untimed;
     untimed.frame = 12;
     const std::size_t readout = draw_frame(main, untimed).size();
+    const auto select = [&] {
+        return main.handle_event({.kind = "action", .name = "select", .text = ""});
+    };
     const auto press = [&](const char* button) {
         return main.handle_event({.kind = "pad_down", .name = button, .text = ""});
     };
@@ -698,13 +701,13 @@ void check_inventory(text::Fonts& fonts, text::FaceId face) {
            "the inventory lists each object, with its values");
     static_cast<void>(main.take_requests());
     static_cast<void>(press("dpad_down"));
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     std::vector<interface::Request> handling = main.take_requests();
     const auto* used = get_only_request<interface::UseObject>(handling);
     expect(used != nullptr && used->id == 70, "the first object can be used");
     static_cast<void>(press("dpad_right"));
     static_cast<void>(press("dpad_down"));
-    static_cast<void>(press("south"));
+    static_cast<void>(select());
     handling = main.take_requests();
     const auto* put_down = get_only_request<interface::DropObject>(handling);
     expect(put_down != nullptr && put_down->id == 71, "another object can be put down");

@@ -20,13 +20,13 @@ using bindings::Device;
 using bindings::get_device;
 using bindings::kKeyboard;
 
-// The buttons that go back do not claim a device.
+// A button that goes back does not claim its device.
 bool can_claim_device(const SDL_Event& event) {
     bindings::Player player;
     player.set_layers({&kMenuLayer});
     return ((event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) ||
             event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) &&
-           player.handle(event).empty();
+           !std::ranges::contains(player.handle(event), &kGoBack, &bindings::Press::action);
 }
 
 std::string_view get_device_name(std::optional<Device> device) {

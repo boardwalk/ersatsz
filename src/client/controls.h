@@ -68,8 +68,9 @@ inline const bindings::Action kDown(kWorldLayer, "down", bindings::Kind::Button,
 inline const bindings::Action kFly(kWorldLayer, "fly", bindings::Kind::Button,
                                    {"pad:north", "key:f"},
                                    "start or stop flying, if you are allowed to");
-inline const bindings::Action kGoBack(kWorldLayer, "go_back", bindings::Kind::Button, {"key:r"},
-                                      "go back to the start, if you are allowed to");
+inline const bindings::Action kReturnToStart(kWorldLayer, "return_to_start", bindings::Kind::Button,
+                                             {"key:r"},
+                                             "return to the start, if you are allowed to");
 inline const bindings::Action kLeave(kWorldLayer, "leave", bindings::Kind::Button,
                                      {"pad:back (hold 1)", "key:backspace (hold 1)"},
                                      "leave the game while the others keep playing");
@@ -85,7 +86,15 @@ inline const std::array<const bindings::Action*, 12> kCharacterButtons = {
 
 // Goes before all others, but only while a window of the interface is open.
 inline const bindings::Layer kMenuLayer("menus", "In menus and other windows.");
-inline const bindings::Action kBack(kMenuLayer, "back", bindings::Kind::Button,
-                                    {"pad:east", "key:escape"}, "go back");
+inline const bindings::Action kSelect(kMenuLayer, "select", bindings::Kind::Button,
+                                      {
+                                          "pad:south",
+                                          "key:return",
+                                          "key:space",
+                                          "key:keypad_enter",
+                                      },
+                                      "select the highlighted item");
+inline const bindings::Action kGoBack(kMenuLayer, "go_back", bindings::Kind::Button,
+                                      {"pad:east", "key:escape"}, "go back one step");
 
 } // namespace client
