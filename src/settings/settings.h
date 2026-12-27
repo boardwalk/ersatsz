@@ -22,6 +22,9 @@ namespace settings {
 // AtStart settings ignore changes until the client starts again.
 enum class Reload : std::uint8_t { Live, AtStart };
 
+// Whole numbers are rounded.
+enum class Digits : std::uint8_t { Any, Whole };
+
 // Settings have no locks.
 inline void require_main_thread() {
     ERSATSZ_ASSERT(fault::is_on_main_thread(), "settings can only be read on the main thread");
@@ -122,6 +125,7 @@ struct Description {
     Kind kind = Kind::Number;
     float min = 0.0F;
     float max = 0.0F;
+    bool whole = false;
     std::vector<std::string> names;
 };
 
@@ -178,7 +182,7 @@ private:
 class Number final : public Setting {
 public:
     Number(const Section& section, const char* key, float default_value, float min, float max,
-           const char* help, Reload reload = Reload::Live) noexcept;
+           const char* help, Reload reload = Reload::Live, Digits digits = Digits::Any) noexcept;
 
     [[nodiscard]] float get() const {
         require_main_thread();
@@ -209,7 +213,13 @@ public:
         return convert_to_value(prepared_);
     }
     [[nodiscard]] Description describe() const override {
-        return {.kind = Description::Kind::Number, .min = min_, .max = max_, .names = {}};
+        return {
+            .kind = Description::Kind::Number,
+            .min = min_,
+            .max = max_,
+            .whole = digits_ == Digits::Whole,
+            .names = {},
+        };
     }
 
 private:
@@ -219,6 +229,7 @@ private:
     float default_;
     float min_;
     float max_;
+    Digits digits_;
     mutable float value_;
     mutable float prepared_;
 };

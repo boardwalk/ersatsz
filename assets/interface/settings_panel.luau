@@ -1,7 +1,7 @@
 -- The window that shows and changes the client's settings: the sections on the
 -- left, and the settings of one of them on the right. A change takes effect at
 -- once, unless the setting is only read at the start, and is saved. A slider's
--- is saved when it is released.
+-- is saved when it is released, and its number can be typed instead.
 
 local ui = require("@game/interface/ui")
 local settings = require("@settings")
@@ -13,7 +13,11 @@ panel.on_back = function() end
 
 local LABEL_WIDTH = 190
 local CONTROL_WIDTH = 200
-local VALUE_WIDTH = 56
+local VALUE_WIDTH = 64
+-- At most this many steps from one end of a slider to the other, dragging it or with
+-- the keys. Typing the number reaches the values between.
+local SLIDER_STEPS = 125
+local KEY_STEPS = 25
 local ROW_HEIGHT = 32
 local LIST_HEIGHT = 12 * ROW_HEIGHT
 local SECTIONS_WIDTH = 150
@@ -57,7 +61,21 @@ local function format_section(section: settings.Section): string
 end
 
 local function format_number(value: number): string
-    return string.format("%.3g", value)
+    return string.format("%.7g", value)
+end
+
+-- The lowest of 1, 2, 5, 10, 20 and so on, or 0.5, 0.2 and so on, that divides the
+-- range into `count` steps at most.
+local function choose_step(setting: settings.NumberSetting, count: number): number
+    local least = (setting.max - setting.min) / count
+    local power = 10 ^ math.floor(math.log10(least))
+    local step = 10 * power
+    for _, times in { 5, 2, 1 } do
+        if times * power >= least then
+            step = times * power
+        end
+    end
+    return if setting.whole then math.max(step, 1) else step
 end
 
 local function find_index(list: { string }, value: string?): number
@@ -73,6 +91,14 @@ local function make_control(section: string, setting: settings.Setting): ui.Node
         refresh()
     end
     if setting.kind == "number" then
+        local function commit(text: string)
+            local typed = tonumber(text)
+            if typed and text ~= format_number(setting.value) then
+                set(math.clamp(typed, setting.min, setting.max), true)
+            else
+                refresh()
+            end
+        end
         return ui.row({
             gap = 8,
             ui.slider({
@@ -80,6 +106,8 @@ local function make_control(section: string, setting: settings.Setting): ui.Node
                 value = setting.value,
                 min = setting.min,
                 max = setting.max,
+                step = choose_step(setting, SLIDER_STEPS),
+                key_step = choose_step(setting, KEY_STEPS),
                 width = CONTROL_WIDTH - VALUE_WIDTH - 8,
                 on_change = function(value: number)
                     set(value, false)
@@ -88,7 +116,13 @@ local function make_control(section: string, setting: settings.Setting): ui.Node
                     set(value, true)
                 end,
             }),
-            ui.text({ format_number(setting.value), width = VALUE_WIDTH, align = "right" }),
+            ui.field({
+                key = "value",
+                text = format_number(setting.value),
+                width = VALUE_WIDTH,
+                select_all = true,
+                on_commit = commit,
+            }),
         })
     elseif setting.kind == "boolean" then
         return ui.checkbox({

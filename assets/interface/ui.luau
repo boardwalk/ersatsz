@@ -41,7 +41,7 @@ ui.theme = {
     checkbox = { box = 16, gap = 8 },
     slider = { width = 160, track = 4, thumb = 12 },
     menu = { least = 120, arrow = 22 },
-    field = { width = 180, ground = { 0.04, 0.05, 0.06 }, cursor = 1 },
+    field = { width = 180, ground = { 0.04, 0.05, 0.06 }, cursor = 1, selected = { 0.2, 0.36, 0.6 } },
     -- The scroll bar is drawn `bar` wide, and takes the mouse `grab` wide.
     list = {
         height = 160,
@@ -542,16 +542,20 @@ drawers.checkbox = function(node: Node)
     end
 end
 
+-- Rounded to a multiple of `step`, within the slider's ends.
+local function limit_value(node: Node, value: number, step: number): number
+    local least, most = node.min or 0, node.max or 1
+    if step > 0 then
+        value = math.round(value / step) * step
+    end
+    return math.clamp(value, math.min(least, most), math.max(least, most))
+end
+
 local function get_slider_value(node: Node, x: number): number
     local theme = ui.theme.slider
     local least, most = node.min or 0, node.max or 1
     local along = math.clamp((x - node.x - theme.thumb / 2) / math.max(1, node.w - theme.thumb), 0, 1)
-    local value = least + (most - least) * along
-    local step = node.step or 0
-    if step > 0 then
-        value = least + math.round((value - least) / step) * step
-    end
-    return math.clamp(value, math.min(least, most), math.max(least, most))
+    return limit_value(node, least + (most - least) * along, node.step or 0)
 end
 
 function ui.slider(props: SliderProps?): Node
@@ -590,9 +594,9 @@ function ui.slider(props: SliderProps?): Node
             return false
         end
         local least, most = node.min or 0, node.max or 1
-        local given = node.step or 0
+        local given = node.key_step or node.step or 0
         local step = if given > 0 then given else (most - least) / 20
-        set_value(math.clamp((node.value or least) + way * step, math.min(least, most), math.max(least, most)))
+        set_value(limit_value(node, (node.value or least) + way * step, given))
         release()
         return true
     end
@@ -778,6 +782,9 @@ local set_focus: (Node?) -> ()
 local focus_next: (Node, number) -> ()
 local focus_first: (Window, (string | number)?) -> ()
 
+local REPLACES: { [string]: boolean } = { backspace = true, delete = true }
+local MOVES_CURSOR: { [string]: boolean } = { left = true, right = true, home = true, ["end"] = true }
+
 function ui.field(props: FieldProps?): Node
     local node = make_node("field", props)
     node.text = if props then props.text or "" else ""
@@ -799,13 +806,14 @@ function ui.field(props: FieldProps?): Node
     node.focus = function()
         if node.state.edit == nil then
             node.state.edit, node.state.cursor = node.text, #node.text
+            node.state.all = node.select_all
             host.set_text_input(true)
         end
     end
     node.blur = function()
         local state = node.state
         local text = state.edit
-        state.edit, state.cursor, state.offset = nil, nil, nil
+        state.edit, state.cursor, state.offset, state.all = nil, nil, nil, nil
         host.set_text_input(false)
         if text ~= nil then
             -- The field keeps the text even if its maker does nothing with it.
@@ -821,6 +829,13 @@ function ui.field(props: FieldProps?): Node
         if state.edit == nil then
             state.edit, state.cursor = text, cursor
             host.set_text_input(true)
+        end
+        if state.all and (e.kind == "text" or (e.kind == "key_down" and REPLACES[e.name])) then
+            state.all = nil
+            set_text(if e.kind == "text" then e.text else "", if e.kind == "text" then #e.text else 0)
+            return true
+        elseif e.kind == "key_down" and MOVES_CURSOR[e.name] then
+            state.all = nil
         end
         if e.kind == "text" then
             set_text(string.sub(text, 1, cursor) .. e.text .. string.sub(text, cursor + 1), cursor + #e.text)
@@ -876,9 +891,12 @@ drawers.field = function(node: Node)
         state.offset = offset
     end
     host.clip(node.x + pad, node.y, node.x + node.w - pad, node.y + node.h)
+    if state.all then
+        fill(node.x + pad, node.y + 4, ui.measure(text, size), node.h - 8, theme.selected)
+    end
     draw_words(text, node.x + pad - offset, node, size, get_text_color(node))
     host.unclip()
-    if edit ~= nil then
+    if edit ~= nil and not state.all then
         local ascent, descent = get_line_metrics(size)
         local top = node.y + (node.h - ascent - descent) / 2
         fill(math.round(node.x + pad + cursor_x - offset), top, theme.cursor, ascent + descent, ui.theme.text.color)

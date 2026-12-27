@@ -54,10 +54,10 @@ Every widget takes these:
 | `ui.text` | words, `size = 14`, `color`, `align`, `outline`, `shadow`, `glow` | One line. `align` is `"left"`, `"center"` or `"right"`. The effects are those of `host.draw_text`. |
 | `ui.button` | words | |
 | `ui.checkbox` | words, `checked`, `on_change(checked)` | |
-| `ui.slider` | `value`, `min = 0`, `max = 1`, `step = 0`, `on_change(value)`, `on_release(value)` | `on_change` runs while it moves and `on_release` when it is released. A step of 0 moves freely. |
+| `ui.slider` | `value`, `min = 0`, `max = 1`, `step = 0`, `key_step = step`, `on_change(value)`, `on_release(value)` | `on_change` runs while it moves and `on_release` when it is released. Values are multiples of `step`, or of `key_step` with the arrow keys and the D-pad. A step of 0 moves freely. |
 | `ui.menu` | `choices`, `selected`, `on_change(index, choice)` | One of several, stepped through with its arrows. |
 | `ui.picker` | `choices`, `selected`, `on_change(index, choice)`, `on_enter()` | One of several, all shown under one another. Up and down choose, and `on_enter` runs for right, Return, Space and the south button. |
-| `ui.field` | `text`, `secret`, `on_edit(text)`, `on_commit(text)` | A line to type in. Return, Tab or a click elsewhere commits it, and going back undoes it. `secret` shows stars. |
+| `ui.field` | `text`, `secret`, `select_all`, `on_edit(text)`, `on_commit(text)` | A line to type in. Return, Tab or a click elsewhere commits it, and going back undoes it. `secret` shows stars. With `select_all`, typing replaces the text that was there. |
 
 `pad` is room inside the edges.
 

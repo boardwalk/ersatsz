@@ -81,3 +81,5 @@ work on `ui.luau` and the host, not beside them. Open issues are under "Interfac
 [[cpu-decides-gpu-draws]] and [[no-unused-support]].
 
 2026-12-27, the user: hard to find sections when only one shows at a time, and the settings for debugging deserved a section. Chosen from four layouts: sections listed on the left (`ui.picker`), help for one setting at a time under the list, a star on sections with changes; on a controller, back goes from the settings to the sections. `debug` holds `debug_view`, `game_speed`, `markers` and `readout`. The Controls window could get the same layout later, once this one has been tried. The toolkit's types are in `ui_types.luau` since then.
+
+The same day, exact values: the user could not get exact numbers with a slider ("drives me nuts"). Sliders go in round steps chosen from the range, the number beside one is a field to type in (`select_all`), and a setting can be declared whole (`settings::Digits::Whole`, for the tick rate and the land levels). A controller only gets the coarser steps.

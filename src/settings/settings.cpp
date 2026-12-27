@@ -601,9 +601,9 @@ void NamedSetting::add_name(const char* name, bool is_default) noexcept {
 }
 
 Number::Number(const Section& section, const char* key, float default_value, float min, float max,
-               const char* help, Reload reload) noexcept
+               const char* help, Reload reload, Digits digits) noexcept
     : Setting(section, key, help, reload), default_(default_value), min_(min), max_(max),
-      value_(default_value), prepared_(default_value) {}
+      digits_(digits), value_(default_value), prepared_(default_value) {}
 
 Value Number::convert_to_value(float value) {
     std::array<char, 32> text{};
@@ -625,7 +625,8 @@ bool Number::prepare(const Value& value) const {
     if (number == nullptr || !std::isfinite(*number)) {
         return false;
     }
-    const auto rounded = static_cast<float>(*number);
+    const auto rounded =
+        static_cast<float>(digits_ == Digits::Whole ? std::round(*number) : *number);
     if (rounded < min_ || rounded > max_) {
         return false;
     }

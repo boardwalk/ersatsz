@@ -43,7 +43,7 @@ const char* get_kind_name(settings::Description::Kind kind) {
 }
 
 void push_setting(lua_State* L, const settings::Setting& setting) {
-    lua_createtable(L, 0, 9);
+    lua_createtable(L, 0, 10);
     lua_pushstring(L, setting.get_key());
     lua_setfield(L, -2, "key");
     lua_pushstring(L, setting.get_help());
@@ -64,6 +64,8 @@ void push_setting(lua_State* L, const settings::Setting& setting) {
         lua_setfield(L, -2, "min");
         lua_pushnumber(L, static_cast<double>(description.max));
         lua_setfield(L, -2, "max");
+        lua_pushboolean(L, description.whole ? 1 : 0);
+        lua_setfield(L, -2, "whole");
     } else if (description.kind == settings::Description::Kind::Choice) {
         lua_createtable(L, static_cast<int>(description.names.size()), 0);
         for (const auto& [index, name] : std::views::enumerate(description.names)) {
@@ -183,6 +185,7 @@ export type NumberSetting = {
     default: number,
     min: number,
     max: number,
+    whole: boolean,
 }
 export type BooleanSetting = {
     kind: "boolean",

@@ -44,7 +44,8 @@ const settings::Number kTickRate(kSection, "tick_rate", float{timing::TickRate::
                                  float{timing::TickRate::kHighest},
                                  "how many times a second the world moves on; less needs less of\n"
                                  "the processor, and players who join always use the host's; a\n"
-                                 "change waits until you next start a world from the main menu");
+                                 "change waits until you next start a world from the main menu",
+                                 settings::Reload::Live, settings::Digits::Whole);
 
 timing::TickRate choose_tick_rate() {
     const timing::TickRate tick_rate(static_cast<std::uint32_t>(std::lround(kTickRate.get())));

@@ -24,7 +24,7 @@ const settings::Choice<Shape> kShape(kShapes, "shape", Shape::Round,
                                      {{"round", Shape::Round}, {"square", Shape::Square}},
                                      "what it looks like");
 const settings::Number kCount(kShapes, "count", 3.0F, 1.0F, 9.0F, "how many",
-                              settings::Reload::AtStart);
+                              settings::Reload::AtStart, settings::Digits::Whole);
 
 const settings::Section kMore("more", "Another section,\nwith two lines of help.");
 const settings::Number kSpeed(kMore, "speed", 0.15F, 0.0F, 1.0F, "how quick");
@@ -67,7 +67,7 @@ void check_file(const std::filesystem::path& folder) {
            "the written file reads back as the defaults, and is not changed");
 
     write(file, "return {\n"
-                "    shapes = { size = 4, shown = false, shape = \"square\", count = 5 },\n"
+                "    shapes = { size = 4, shown = false, shape = \"square\", count = 5.2 },\n"
                 "    more = { speed = 0.25 },\n"
                 "}\n");
     settings::load(file);

@@ -12,6 +12,7 @@ export type NumberSetting = {
     default: number,
     min: number,
     max: number,
+    whole: boolean,
 }
 export type BooleanSetting = {
     kind: "boolean",

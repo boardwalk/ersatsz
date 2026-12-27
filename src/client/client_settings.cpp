@@ -31,7 +31,7 @@ const settings::Number kLandLevels(kScreen, "land_levels", static_cast<float>(la
                                    1.0F, static_cast<float>(land::kMaxLandLevels),
                                    "how far the land is drawn: 1 is 384 m, and each step doubles\n"
                                    "it, so 11 is 393 km",
-                                   settings::Reload::AtStart);
+                                   settings::Reload::AtStart, settings::Digits::Whole);
 const settings::Choice<DebugView>
     kDebugView(kDebug, "debug_view", DebugView::Off,
                {

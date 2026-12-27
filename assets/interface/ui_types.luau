@@ -16,6 +16,8 @@ export type State = {
     -- A field's text while it is typed in.
     edit: string?,
     cursor: number?,
+    -- True while the next key replaces all of the text.
+    all: boolean?,
     offset: number?,
     scroll: number?,
 }
@@ -57,9 +59,11 @@ export type Node = {
     min: number?,
     max: number?,
     step: number?,
+    key_step: number?,
     choices: { string }?,
     selected: number?,
     secret: boolean?,
+    select_all: boolean?,
     on_click: ((Node) -> ())?,
     -- For widgets that take input: see docs/toolkit.md.
     focusable: boolean?,
@@ -188,6 +192,7 @@ export type SliderProps = {
     min: number?,
     max: number?,
     step: number?,
+    key_step: number?,
     on_change: ((number) -> ())?,
     on_release: ((number) -> ())?,
 }
@@ -243,6 +248,7 @@ export type FieldProps = {
     on_commit: ((string) -> ())?,
     on_edit: ((string) -> ())?,
     secret: boolean?,
+    select_all: boolean?,
 }
 
 export type WindowProps = {
