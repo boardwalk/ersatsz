@@ -59,9 +59,16 @@ local function make_projectile(self: types.Self<Attacking>, sim: types.Sim, styl
     end
 end
 
--- Goes on with an attack, or starts one if `wanted`. Call it every tick, after
--- moving, because the attacker faces the way the projectile goes.
-function ranged_attack.step(self: types.Self<Attacking>, sim: types.Sim, style: Style, wanted: boolean)
+-- Goes on with an attack, or starts one if `wanted`. The yaw and pitch are the camera's,
+-- in radians. Call it every tick, after moving, because it sets `facing`.
+function ranged_attack.step(
+    self: types.Self<Attacking>,
+    sim: types.Sim,
+    style: Style,
+    wanted: boolean,
+    yaw: number,
+    pitch: number
+)
     if not self.ranged_attack and not wanted then
         return
     end
@@ -74,15 +81,12 @@ function ranged_attack.step(self: types.Self<Attacking>, sim: types.Sim, style: 
     if tick > style.leaves then
         return
     end
-    -- The yaw and the pitch, which is positive when it looks down, in half turns.
-    local camera = sim:get_control(self, "camera")
-    local yaw = camera.x * math.pi
     local way = vector.create(-math.sin(yaw), 0, -math.cos(yaw))
     if self.facing ~= way then
         self.facing = way
     end
     if tick == style.leaves then
-        make_projectile(self, sim, style, way, style.lift - camera.y * math.pi)
+        make_projectile(self, sim, style, way, style.lift - pitch)
     end
 end
 

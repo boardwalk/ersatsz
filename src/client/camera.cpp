@@ -181,7 +181,7 @@ const settings::Number kSlopeEase(kFollowSection, "slope_ease", 0.3F, 0.0F, 5.0F
                                   "how fast the camera's tilt follows the slope: half-life in\n"
                                   "seconds");
 
-// Distance and height in metres, pitch and extra field of view in degrees.
+// Distance and height in metres, pitch and extra field of view in radians.
 struct Framing {
     float distance = 0.0F;
     float height = 0.0F;
@@ -204,14 +204,14 @@ Framing get_framing(float running, float outdoors) {
     const Framing outdoor_walk{
         .distance = kOutdoorWalkDistance.get(),
         .height = kOutdoorWalkHeight.get(),
-        .pitch = kOutdoorWalkPitch.get(),
-        .extra_fov = kOutdoorWalkWider.get(),
+        .pitch = kOutdoorWalkPitch.get() * kDegree,
+        .extra_fov = kOutdoorWalkWider.get() * kDegree,
     };
     const Framing outdoor_run{
         .distance = kOutdoorRunDistance.get(),
         .height = kOutdoorRunHeight.get(),
-        .pitch = kOutdoorRunPitch.get(),
-        .extra_fov = kOutdoorRunWider.get(),
+        .pitch = kOutdoorRunPitch.get() * kDegree,
+        .extra_fov = kOutdoorRunWider.get() * kDegree,
     };
     return mix_framings(mix_framings(walk, run, running),
                         mix_framings(outdoor_walk, outdoor_run, running), outdoors);
@@ -498,8 +498,8 @@ FollowCamera::Shot FollowCamera::get_usual_shot() const {
                                       std::clamp(outdoor_blend_.value, 0.0F, 1.0F));
     const world::Position aim =
         world::add_offset(origin_, {east_.value, up_.value + frame.height, south_.value});
-    float pitch = std::clamp(pitch_ + slope_tilt_.value + (frame.pitch * kDegree), -89.0F * kDegree,
-                             89.0F * kDegree);
+    float pitch =
+        std::clamp(pitch_ + slope_tilt_.value + frame.pitch, -89.0F * kDegree, 89.0F * kDegree);
     const float distance = frame.distance * eased_zoom_.value;
     if (const float lined = std::clamp(alignment_.value, 0.0F, 1.0F); lined > 0.0F) {
         // Keep the eye low and high enough to fit through the doorway.
@@ -514,7 +514,7 @@ FollowCamera::Shot FollowCamera::get_usual_shot() const {
     return {
         .eye = world::add_offset(aim, out * distance),
         .aim = aim,
-        .extra_fov = frame.extra_fov * kDegree,
+        .extra_fov = frame.extra_fov,
     };
 }
 

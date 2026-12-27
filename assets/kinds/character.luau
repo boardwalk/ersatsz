@@ -100,6 +100,14 @@ local function wrap_angle(angle: number): number
     return (angle + math.pi) % (2 * math.pi) - math.pi
 end
 
+-- Returns the camera's yaw and pitch, and the turning that was the player's own, in
+-- radians. A yaw of 0 is north, and it grows to the left. The pitch is positive looking down.
+local function get_camera_angles(self: Self, sim: types.Sim): (number, number, number)
+    -- A control goes from -1 to 1, so angles are sent in half turns.
+    local sent = sim:get_control(self, "camera")
+    return sent.x * math.pi, sent.y * math.pi, sent.z * math.pi
+end
+
 local function forget_steering(self: Self)
     if self.steer_way ~= nil then
         self.steer_way = nil
@@ -109,7 +117,7 @@ local function forget_steering(self: Self)
 end
 
 -- Turns the stick into a push along the ground: east and south. The camera's
--- yaw says which way is forward, in half turns. Without a camera, it is north.
+-- yaw says which way is forward. Without a camera, it is north.
 local function get_push(self: Self, sim: types.Sim): vector
     local stick = sim:get_control(self, "move")
     local length = math.sqrt(stick.x * stick.x + stick.y * stick.y)
@@ -117,15 +125,14 @@ local function get_push(self: Self, sim: types.Sim): vector
         forget_steering(self)
         return NO_PUSH
     end
-    local camera = sim:get_control(self, "camera")
-    local turned = camera.z * math.pi
+    local yaw, _, turned = get_camera_angles(self, sim)
     -- 0 is straight ahead and a right turn is negative.
     local angle = math.atan2(-stick.x, stick.y)
     local way: number = self.steer_way or 0
     local start_turned = self.steer_turned or 0
     local start_angle = self.steer_angle or 0
     if self.steer_way == nil or math.abs(wrap_angle(angle - start_angle)) > STEER_AGAIN then
-        way = camera.x * math.pi + angle
+        way = yaw + angle
         start_turned = turned
         start_angle = angle
         self.steer_way = way
@@ -344,7 +351,9 @@ local character: types.Kind<Character> = {
         -- has left.
         local is_preparing = ranged_attack.is_preparing(self, RANGED)
         melee_attack.step(self, sim, MELEE, sim:is_pressed(self, "slot_1") and not is_preparing)
-        ranged_attack.step(self, sim, RANGED, sim:is_pressed(self, "slot_2") and not self.melee_attack)
+        local yaw, pitch = get_camera_angles(self, sim)
+        local wants_ranged = sim:is_pressed(self, "slot_2") and not self.melee_attack
+        ranged_attack.step(self, sim, RANGED, wants_ranged, yaw, pitch)
         if self.melee_attack and self.ranged_attack then
             self.ranged_attack_covered = true
         elseif self.ranged_attack_covered and not self.ranged_attack then
