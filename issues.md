@@ -4,29 +4,29 @@ Known problems: things that are wrong, slow, missing or risky, and that someone 
 
 Decisions and explanations belong in the code and the commits, and things that might be worth building in `ideas.md`.
 
-## Sites and the planner
+## Places and the planner
 
-- **Sites are read on the main thread.** A site is read from the disk the first time a character comes within two columns of it, a client needs to see it (2.2 km), or a search looks near it. The tick waits for the disk, as it does for the objects of a column, and making each site takes another 0.2 ms. Reading ahead would solve both.
+- **Places are read on the main thread.** A place is read from the disk the first time a character comes within two columns of it, a client needs to see it (2.2 km), or a search looks near it. The tick waits for the disk, as it does for the objects of a column, and making each place takes another 0.2 ms. Reading ahead would solve both.
 - **Every player's whole record is read to list characters and to find trails.** The menu's list of characters and the planner's trails both scan all `player/N` records, which also hold each character and what it holds. A small record for each purpose would avoid that.
-- **A site stays in memory until the host stops.**
-- **A saved site is left out if its dungeon can no longer be made,** for example after the rules change. Only the log says so, and the object that brings it stays. Before 2026-12-20 the whole world failed to open.
+- **A place stays in memory until the host stops.**
+- **A saved place is left out if its dungeon can no longer be made,** for example after the rules change. Only the log says so, and the object that brings it stays. Before 2026-12-20 the whole world failed to open.
 - **On flat land, dungeons appear in plain sight.** There is nothing to hide them, so a tower is visible from everywhere nearby. The planner waits until the player is underground while there is something left to do nearby. A player who walks past everything gets a dungeon 400 to 550 m in front of them: 4 times in a walk of 4.2 km (2026-12-22). It fades in. Accepted for now (2026-12-16), because later changes to the shape of the land should give more hidden places.
-- **Near the coast on the map's land, sites go into the sea.** The sea counts as ground and is perfectly level, so it is found first. In 8 of 8 tests on the coast, the site was in the sea (2026-12-22). The flat land has no sea.
+- **Near the coast on the map's land, places go into the sea.** The sea counts as ground and is perfectly level, so it is found first. In 8 of 8 tests on the coast, the place was in the sea (2026-12-22). The flat land has no sea.
 - **Searching for spots in hills is slow.** On the map's land it takes about 0.15 s after an hour of walking, on another thread (2026-12-22), compared to 3 ms on flat land. Nearly all of that time is for checking whether 64 places were visible from where players have been. If a player is outdoors with one thing left to do, the search runs again every ten seconds and its result is not used.
 - **A group shares the content near it.** Two unexplored places are two for the whole group, whatever its size. If groups run out of things to do, the planner should provide more for more players.
-- **Sites are searched for one at a time for all players,** so that two do not get the same ground. With a dozen players, they would wait for each other.
-- **A site can be placed on top of a player.** The search prefers places that no present player would notice, but uses others if there are none. Nothing keeps a site away from players.
-- **A new character waits for its first sites.** It starts where something can be placed nearby, and that has to be there when the player first looks. So the host's tick waits for the planner: a few ms on flat land, and well under a second on the map's land.
-- **Only sites can be placed on the land.** They cannot be changed or removed, and a script that destroys the object of one leaves its ground behind. The host could do both when a script asked, but nothing in the game did, so that was taken out on 2026-12-25 (`33ab073` still has it).
+- **Places are searched for one at a time for all players,** so that two do not get the same ground. With a dozen players, they would wait for each other.
+- **A place can be placed on top of a player.** The search prefers spots that no present player would notice, but uses others if there are none. Nothing keeps a place away from players.
+- **A new character waits for its first places.** It starts where something can be placed nearby, and that has to be there when the player first looks. So the host's tick waits for the planner: a few ms on flat land, and well under a second on the map's land.
+- **Every place is a dungeon.** Places cannot be changed or removed, and a script that destroys the object of one leaves its ground behind. The host could do both when a script asked, but nothing in the game did, so that was taken out on 2026-12-25 (`33ab073` still has it).
 - **A character looks for a usable object in every tick,** so that the client can show which one `use` would use. Like the dungeon script below, it checks everything nearby each time.
 - **A baddie's turn takes longer with more baddies near it,** because each one looks at everything within reach. Measured in release on 2026-12-24 with 100 idle ones close together: 1.1 ms a tick, about 45% in looking for a target (each goes through the list from `find_near`, and every value it reads is a separate call that looks the object up again) and 45% in moving, mostly Jolt, though they stand still. Repeating ticks after a wrong prediction multiplies this. The user wants `find_near` left alone until more scripts show what they need from it; looking less often or cheaper reads would help any script.
 - **The dungeon script checks everything near it in every tick,** to find the characters. That matters on a remote client, which simulates about nine ticks for each one that it receives. Every script that only needs characters has this cost.
-- **A site only remembers who was inside while it is awake.** If a character is taken out of a dungeon and is later put directly at its exit, which only an admin can do, that counts as completing it.
+- **A place only remembers who was inside while it is awake.** If a character is taken out of a dungeon and is later put directly at its exit, which only an admin can do, that counts as completing it.
 
 ## Several players on one screen
 
 - **A leaving player's pane stays until the host confirms,** which takes a round trip to a remote host.
-- **Players who are far apart cost as much as separate games.** Players share land tiles that they both see, and all of them share the meshes of sites. So two players side by side cost little more than one, but each player who goes far away needs another 940 MB for land.
+- **Players who are far apart cost as much as separate games.** Players share land tiles that they both see, and all of them share the meshes of places. So two players side by side cost little more than one, but each player who goes far away needs another 940 MB for land.
 - **Only one player at a time can use the menu,** and nobody can play while the settings are open. The interface and the readout are for the whole screen. Players have nothing in their own part.
 - **The split of the screen is fixed:** two halves side by side, or four quarters. With three players, the third gets the whole lower half.
 - **The settings panel takes the input of every player** while one of them has it open, because it is a modal window. Only the join window is limited to its player's device. The other characters stand still. Found in a review on 2026-12-18, and the user decided to leave it for now.
@@ -76,12 +76,12 @@ Decisions and explanations belong in the code and the commits, and things that m
 - **Anyone can make any number of accounts** on a host that accepts clients.
 - **Cancelling after naming a character still creates it,** if the host had not answered yet. It leaves at once, but its name is taken.
 - **An account that may not fly may not return to the start either** (R, or the gamepad's back button), because both move a character freely.
-- **A client without players receives the level but nothing else:** no simulation, cameras or sites.
+- **A client without players receives the level but nothing else:** no simulation, cameras or places.
 
 ## What a client sees
 
-- **Sites pop into view at 2 km.** A client gets a whole site within 256 m of its players (and keeps it to 384 m), and only the outside up to 2 km (and keeps it to 2.2 km). From high ground a tower could be seen from further away. The outside is about a twentieth of the memory of the whole, but still 5 MB, mostly for the tower.
-- **A client makes a site again each time it needs one,** because it forgets one that nothing uses.
+- **Places pop into view at 2 km.** A client gets a whole place within 256 m of its players (and keeps it to 384 m), and only the outside up to 2 km (and keeps it to 2.2 km). From high ground a tower could be seen from further away. The outside is about a twentieth of the memory of the whole, but still 5 MB, mostly for the tower.
+- **A client makes a place again each time it needs one,** because it forgets one that nothing uses.
 
 ## The transport
 
@@ -101,25 +101,25 @@ On 2026-12-18 the user asked for the game's own rules to be separate from simula
 - **Bodies are built into the partitions.** What an object does is in its script (`assets/kinds`), but `sim/sim.cpp` still makes the bodies of characters and walking objects, steps the physics engine, and moves bodies through portals.
 - **The client's connections and tape are general code in the client's folder** (`client/host_connection.*`, `client/tape.*`), because they are made from the client's options.
 - **The player's id is sent twice,** in the game's welcome and in the general message about the seat. The welcome also has the character's id twice, because it is the same as its number (2026-12-19).
-- **`game::Host` does too much:** accounts, characters, sites, starting places, modes, the bot and saving.
+- **`game::Host` does too much:** accounts, characters, places, starting places, modes, the bot and saving.
 - **The stage recognizes the game's answers indirectly.** It knows that a character was moved because it appears near the requested place. Joining and choosing a character each wait for a remote host in their own way.
 
 ## Portals
 
 - **A character in a doorway has a faint seam** where its two halves meet, because their shading differs.
 - **Only one doorway shows its view:** the nearest visible one within 100 m. Others are flat and have the colour of the sky, including a doorway seen through a doorway.
-- **The far side of a portal is not loaded ahead of time,** so a portal to a distant place would show little, and what is there would only appear after going through. The land is coarse, because its detail follows the camera. Sites are missing beyond 2 km, and only their outsides are there beyond 256 m. The columns are asleep, so there are no objects, even on the host. No portal leads far yet: every exit leads to a place near its own dungeon. The far side of a near portal should count as a second place where the player is. The host would keep its columns awake and send its sites, and the client would build its land in detail. That costs up to twice the work near such a portal, so it should only start within some distance (the view through is drawn within 100 m).
+- **The far side of a portal is not loaded ahead of time,** so a portal to a distant place would show little, and what is there would only appear after going through. The land is coarse, because its detail follows the camera. Places are missing beyond 2 km, and only their outsides are there beyond 256 m. The columns are asleep, so there are no objects, even on the host. No portal leads far yet: every exit leads to a place near its own dungeon. The far side of a near portal should count as a second place where the player is. The host would keep its columns awake and send its places, and the client would build its land in detail. That costs up to twice the work near such a portal, so it should only start within some distance (the view through is drawn within 100 m).
 
 ## Frame rate
 
 - **The world takes the GPU about 11 ms a frame** in a 1280x720 window with double pixel density (2560x1440), about 90 fps on a 120 Hz screen. The game's own work takes about 1 ms, and other ways of presenting frames made no difference. Measured on 2026-12-16 on the Radeon 8060S, with a Sunshine stream running.
 - **Some sessions run at exactly 20 fps for an unknown reason.** On 2026-12-16 every session from 21:03 on had exactly 3 ticks a frame, in dungeons and outdoors, and earlier ones had 60 fps. The recordings of those sessions replay at about 90 fps with the same stream. bzr had this too, possibly because of window focus. On 2026-12-20 two bot sessions, started from a shell outside the desktop and never focused, took 50 ms for every frame on the 120 Hz screen, of which the main thread worked 1.2 ms and waited 49. The readout now shows whether a frame waits for the GPU or the screen, so look there next time.
-- **Sending new meshes to the GPU makes long frames,** both when a site appears and each time the camera has moved by a block of land. In the 201 long frames that the logs name up to 2026-12-27, `render.meshes` was the largest part of 109: usually about 16 ms, and up to 47. The meshes are made in the background, but `upload_meshes` in renderer.cpp waits for the GPU to finish everything, and then copies them all at once. A site alone has about 2.4 million vertices, 110 MB on the GPU, and takes about 26 ms. Tabled by the user on 2026-12-27, with the next two.
+- **Sending new meshes to the GPU makes long frames,** both when a place appears and each time the camera has moved by a block of land. In the 201 long frames that the logs name up to 2026-12-27, `render.meshes` was the largest part of 109: usually about 16 ms, and up to 47. The meshes are made in the background, but `upload_meshes` in renderer.cpp waits for the GPU to finish everything, and then copies them all at once. A place alone has about 2.4 million vertices, 110 MB on the GPU, and takes about 26 ms. Tabled by the user on 2026-12-27, with the next two.
 - **Connecting to a server or starting a world stops the program for about 300 ms,** because the map (172 MB) is read on the main thread. Measured on 2026-12-27.
 - **The frame in which a character arrives takes about 230 ms.** Of the 196 ms that a replay showed on 2026-12-27, building the land around it took 70, loading the character's model 55, sending the land to the GPU 47, and making the simulation from the server's state 22. The client's first few inputs are late because of it.
-- **A site exists in the simulation before it is visible.** Its meshes take about 150 ms to make. Until then the entrance, rooms and portals are not drawn, but a character can already fall in.
-- **New ground on the map's land takes 2 to 9 ms of a tick,** and cutting the land for a new site takes the host 3 to 12 ms. Work in a tick cannot be spread over time. The flat land that the game uses now has neither cost.
-- **Background work has no priorities.** It runs in the order it was requested, so a site that nobody will see for a minute can delay tiles under the camera. This has not been a visible problem yet.
+- **A place exists in the simulation before it is visible.** Its meshes take about 150 ms to make. Until then the entrance, rooms and portals are not drawn, but a character can already fall in.
+- **New ground on the map's land takes 2 to 9 ms of a tick,** and cutting the land for a new place takes the host 3 to 12 ms. Work in a tick cannot be spread over time. The flat land that the game uses now has neither cost.
+- **Background work has no priorities.** It runs in the order it was requested, so a place that nobody will see for a minute can delay tiles under the camera. This has not been a visible problem yet.
 
 ## The picture
 
@@ -141,7 +141,7 @@ On 2026-12-18 the user asked for the game's own rules to be separate from simula
 
 ## Simulation
 
-- **The tick on which a site appears depends on the clock.** The search runs on another thread, and its result is used in the first tick after it finishes. The host sends the tick, so clients and recordings agree with it, but playing the same session again from the start would give other ticks.
+- **The tick on which a place appears depends on the clock.** The search runs on another thread, and its result is used in the first tick after it finishes. The host sends the tick, so clients and recordings agree with it, but playing the same session again from the start would give other ticks.
 - **Delays of more than 0.25 s are dropped.** A frame runs at most 15 ticks, and the rest of the time is lost, so the world runs slower than the clock. That is harmless alone. In a shared game, a slow machine would have to catch up or be corrected, and nothing does that yet.
 - **Partitions step one after another on one thread.** Each has all it needs to step alone: its own characters, and the others as they were when the tick began. To use several threads, each needs its own scratch memory for the physics engine, and the shapes of the ground, which are now made as they are collected, must allow for it.
 - **Characters cannot push each other or walking objects.** They are solid to each other. Whether they should push, or stand on each other, has not been tried in play.
@@ -154,7 +154,7 @@ On 2026-12-18 the user asked for the game's own rules to be separate from simula
 - **A baddie walks home in a straight line,** so anything in the way can hold it up. Its spawner does not mind.
 - **Objects have only two kinds of body:** a still box, or a walking capsule that moves like a character and never faster than a run.
 - **The range of objects is counted in whole columns, not distance.** Everything in the nine columns around a character gets turns, and a script can look equally far, which is 256 to 512 m. The planned limit of about 100 m does not exist.
-- **Drawing a frame goes through every object in the world,** once for each pane, to find the keys and doors (`Simulation::get_objects`). Each partition also goes through the objects of nine columns in every tick, to find the still ones. That is fine for a few sites, but they should be found by position when there are many.
+- **Drawing a frame goes through every object in the world,** once for each pane, to find the keys and doors (`Simulation::get_objects`). Each partition also goes through the objects of nine columns in every tick, to find the still ones. That is fine for a few places, but they should be found by position when there are many.
 - **An object that changes in every tick blocks later turns.** Only one turn can change an object in a tick, the first in the order (`sim/object.h`), and a later turn that tries is dropped completely. That prevents two objects from getting the same coins. Objects that a player uses go first, so they are not affected. But if the script of an object changes it in every tick, objects later in the order can never give or destroy it. A dropped turn also keeps the move that its body made. The solution is to record what each turn read, and drop it only if that changed.
 - **Using an object can fail on a bad connection:** 2 of 40 times with 10% loss and packets out of order. The client shows the result and then takes it back. It never happens twice.
 - **Only one object can be used in a tick.** If the host receives two uses for one tick, it takes the later one.

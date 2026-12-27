@@ -15,10 +15,10 @@ const logging::Tag kLog("game.scripts");
 
 } // namespace
 
-sim::PlacedSource make_site_lookup(const places::PlacedSites& places) {
+sim::PlacedSource make_place_lookup(const places::Places& places) {
     return [&places](world::Cell low, world::Cell high) {
         sim::PlacedPieces placed;
-        for (const places::PlacedSite::Group* group : places.find_groups_in_area(low, high)) {
+        for (const places::Place::Group* group : places.find_groups_in_area(low, high)) {
             placed.groups.push_back({.id = group->id, .pieces = group->pieces});
         }
         return placed;
@@ -37,12 +37,12 @@ sim::GroundSource make_land_ground(const world::Land& land) {
 }
 
 FollowerWorld::FollowerWorld(const WorldInfo& world)
-    : level_(world.level), site_maker_(world.sites) {
+    : level_(world.level), place_maker_(world.places) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? make_land_ground(*level_.land)
                                          : sim::GroundSource();
     simulation_ =
-        std::make_unique<Simulation>(level_.pieces, ground, make_site_lookup(placed_sites_),
+        std::make_unique<Simulation>(level_.pieces, ground, make_place_lookup(places_),
                                      sim::load_kinds(world.scripts, world.scripts_version));
     // The host sends what a column contains as it wakes, and the ids it may
     // use.
@@ -50,29 +50,29 @@ FollowerWorld::FollowerWorld(const WorldInfo& world)
     simulation_->use_granted_ids();
 }
 
-void FollowerWorld::update_sites() {
+void FollowerWorld::update_places() {
     if (level_.land) {
         level_.land->holes.clear();
-        for (const auto& [id, placed] : placed_sites_.get_sites()) {
+        for (const auto& [id, placed] : places_.get_places()) {
             level_.land->holes.push_back(placed.made->hole);
         }
     }
     simulation_->reload_ground();
 }
 
-bool FollowerWorld::put_site(const SiteAdded& sited) {
-    // Skip sites that are already the same.
-    if (const places::KnownSite* existing = placed_sites_.find(sited.id);
+bool FollowerWorld::put_place(const PlaceAdded& sited) {
+    // Skip places that are already the same.
+    if (const places::KnownPlace* existing = places_.find(sited.id);
         existing != nullptr && existing->placement == sited.placement) {
         return true;
     }
-    const std::shared_ptr<const places::PlacedSite> made =
-        site_maker_.finish(sited.id, sited.placement);
+    const std::shared_ptr<const places::Place> made =
+        place_maker_.finish(sited.id, sited.placement);
     if (!made) {
         return false;
     }
-    placed_sites_.put(made);
-    update_sites();
+    places_.put(made);
+    update_places();
     return true;
 }
 
@@ -139,14 +139,14 @@ bool FollowerWorld::apply_change(const Change& change) {
             .tick = clock->tick,
             .time = clock->time,
         });
-    } else if (const auto* site = std::get_if<SiteAdded>(&change)) {
-        return put_site(*site);
-    } else if (const auto* coming = std::get_if<SiteComing>(&change)) {
-        site_maker_.start(coming->id, coming->placement);
-    } else if (const auto* removed_site = std::get_if<SiteRemoved>(&change)) {
-        site_maker_.cancel(removed_site->id);
-        if (placed_sites_.remove(removed_site->id)) {
-            update_sites();
+    } else if (const auto* place = std::get_if<PlaceAdded>(&change)) {
+        return put_place(*place);
+    } else if (const auto* coming = std::get_if<PlaceComing>(&change)) {
+        place_maker_.start(coming->id, coming->placement);
+    } else if (const auto* removed_place = std::get_if<PlaceRemoved>(&change)) {
+        place_maker_.cancel(removed_place->id);
+        if (places_.remove(removed_place->id)) {
+            update_places();
         }
     }
     return true;
@@ -177,26 +177,26 @@ void FollowerWorld::keep_only(const std::vector<PartId>& parts) {
 }
 
 bool FollowerWorld::copy_from(const FollowerWorld& other) {
-    // Usually the sites are the same already, and nothing is rebuilt.
-    std::vector<places::SiteId> removed;
-    for (const auto& [id, each] : placed_sites_.get_sites()) {
-        if (other.placed_sites_.find(id) == nullptr) {
+    // Usually the places are the same already, and nothing is rebuilt.
+    std::vector<places::PlaceId> removed;
+    for (const auto& [id, each] : places_.get_places()) {
+        if (other.places_.find(id) == nullptr) {
             removed.push_back(id);
         }
     }
     bool changed = !removed.empty();
-    for (const places::SiteId id : removed) {
-        static_cast<void>(placed_sites_.remove(id));
+    for (const places::PlaceId id : removed) {
+        static_cast<void>(places_.remove(id));
     }
-    for (const auto& [id, each] : other.placed_sites_.get_sites()) {
-        const places::KnownSite* existing = placed_sites_.find(id);
+    for (const auto& [id, each] : other.places_.get_places()) {
+        const places::KnownPlace* existing = places_.find(id);
         if (existing == nullptr || existing->made != each.made) {
-            placed_sites_.put(each.made);
+            places_.put(each.made);
             changed = true;
         }
     }
     if (changed) {
-        update_sites();
+        update_places();
     }
     simulation_->use_kinds(other.simulation_->get_kinds());
     simulation_->set_clock(other.simulation_->get_clock());

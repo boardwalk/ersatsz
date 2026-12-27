@@ -375,52 +375,52 @@ void check_store(const std::filesystem::path& folder) {
             return;
         }
         const std::unique_ptr<store::Store>& store = *opened;
-        expect(!store->get("site/1") && scan_all(*store, "").empty(), "a new store is empty");
+        expect(!store->get("room/1") && scan_all(*store, "").empty(), "a new store is empty");
         store::Batch batch;
-        batch.put("site/2", "two");
-        batch.put("site/10", "ten");
-        batch.put("site/1", "one");
+        batch.put("room/2", "two");
+        batch.put("room/10", "ten");
+        batch.put("room/1", "one");
         batch.put("player/1", std::string("p\0q", 3));
-        batch.put("sit", "");
+        batch.put("roo", "");
         store->write(std::move(batch));
-        expect(store->get("site/10") == "ten" && store->get("player/1") == std::string("p\0q", 3) &&
-                   store->get("sit") == "" && !store->get("site/3"),
+        expect(store->get("room/10") == "ten" && store->get("player/1") == std::string("p\0q", 3) &&
+                   store->get("roo") == "" && !store->get("room/3"),
                "a value given to the store can be read back at once");
-        expect(scan_all(*store, "site/") ==
-                   Pairs{{"site/1", "one"}, {"site/10", "ten"}, {"site/2", "two"}},
+        expect(scan_all(*store, "room/") ==
+                   Pairs{{"room/1", "one"}, {"room/10", "ten"}, {"room/2", "two"}},
                "a scan returns only the keys with the prefix, in order");
         std::size_t seen = 0;
         store->scan("", [&](std::string_view, std::string_view) { return ++seen < 2; });
         expect(seen == 2, "a scan stops when it is told to");
         store::Batch change;
-        change.erase("site/10");
-        change.erase("site/never");
-        change.put("site/2", "deux");
+        change.erase("room/10");
+        change.erase("room/never");
+        change.put("room/2", "deux");
         store->write(std::move(change));
         store::Batch more;
-        more.put("site/3", "three");
+        more.put("room/3", "three");
         store->write(std::move(more));
         expect(store->flush() &&
-                   scan_all(*store, "site/") ==
-                       Pairs{{"site/1", "one"}, {"site/2", "deux"}, {"site/3", "three"}},
+                   scan_all(*store, "room/") ==
+                       Pairs{{"room/1", "one"}, {"room/2", "deux"}, {"room/3", "three"}},
                "batches that remove and add keys are written in order");
         store::Batch bad;
-        bad.put("site/4", "four");
+        bad.put("room/4", "four");
         bad.put(std::string(store::kMaxKeySize + 1, 'k'), "too long a key");
         store::Batch good;
-        good.put("site/5", "five");
+        good.put("room/5", "five");
         const bool lost_before = store->take_write_error();
         store->write(std::move(bad));
         store->write(std::move(good));
-        expect(!store->flush() && !store->get("site/4") && store->flush(),
+        expect(!store->flush() && !store->get("room/4") && store->flush(),
                "a batch that cannot be written is not written in part, and is reported once");
         expect(!lost_before && store->take_write_error() && !store->take_write_error(),
                "a caller that does not wait is told about the failure once");
-        expect(store->get("site/5") == "five", "a good batch is written even if another one fails");
+        expect(store->get("room/5") == "five", "a good batch is written even if another one fails");
     }
     const std::unique_ptr<store::Store> again =
         store::Store::open_to_write(folder).value_or(nullptr);
-    expect(again && again->get("site/3") == "three" && scan_all(*again, "").size() == 6,
+    expect(again && again->get("room/3") == "three" && scan_all(*again, "").size() == 6,
            "the store has its values when it is opened again");
     store::Batch kept;
     kept.put("player/0000000001", record::write_cbor(make_map({{"keys", make_list({})}})));

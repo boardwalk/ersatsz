@@ -8,7 +8,7 @@ The surface of the land is drawn as meshes that `src/view` makes from the ground
 - Each size is split into tiles, and each tile has its own mesh.
 - When the camera moves far enough, the squares move with it. Only the new tiles are made, on other threads, and all of them appear at the same time.
 - Several views of the same land, such as split screen, share their tiles through a pool.
-- If a site cuts a hole in the land, the tiles it touches are made again at once. Tiles that were being made at that moment are corrected when they arrive.
+- If a place cuts a hole in the land, the tiles it touches are made again at once. Tiles that were being made at that moment are corrected when they arrive.
 
 ## The far form
 

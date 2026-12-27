@@ -6,7 +6,7 @@
 #include "client/hosts.h"
 #include "client/joining.h"
 #include "client/seat.h"
-#include "client/shown_sites.h"
+#include "client/shown_places.h"
 #include "client/stage_state.h"
 #include "game/level.h"
 #include "logging/logging.h"
@@ -87,7 +87,7 @@ public:
               .replayed = replayed,
               .connection = std::move(connection),
               .level = {},
-              .made_sites = {},
+              .made_places = {},
               .portals = {},
               .level_meshes = {},
               .land_pool = std::make_shared<view::LandPool>(),
@@ -99,8 +99,8 @@ public:
               .seats = {},
               .other_characters = {},
           },
-          sites_(state_), joining_(state_, std::move(players), std::move(user_folder),
-                                   [this](bool fade) { process_messages(fade); }) {
+          places_(state_), joining_(state_, std::move(players), std::move(user_folder),
+                                    [this](bool fade) { process_messages(fade); }) {
         // The world is always the first message.
         messages_ = state_.connection->take_messages();
         if (messages_.empty() || !std::holds_alternative<game::WorldInfo>(messages_.front())) {
@@ -109,10 +109,10 @@ public:
         }
         auto world = std::get<game::WorldInfo>(std::move(messages_.front()));
         state_.level = std::move(world.level);
-        state_.made_sites = std::move(world.sites);
+        state_.made_places = std::move(world.places);
         messages_.erase(messages_.begin());
         state_.level_meshes = view::add_piece_meshes(renderer, state_.level);
-        sites_.set_base_level();
+        places_.set_base_level();
         if (replayed) {
             process_messages(false);
         } else {
@@ -473,12 +473,12 @@ private:
     }
 
     // Handles everything the host has sent. During play, the meshes of new
-    // sites are built on another thread and added when a frame has time.
+    // places are built on another thread and added when a frame has time.
     void process_messages(bool fade) {
         const bool aside = fade && !state_.deterministic;
         std::vector<world::Box> holes;
         if (!aside) {
-            sites_.finish_pending_sites(holes, true);
+            places_.finish_pending_places(holes, true);
         }
         // Handling a refusal asks a local host for more, which answers at once, so repeat
         // until nothing is left.
@@ -486,7 +486,7 @@ private:
              messages = take_messages()) {
             handle_messages(messages, holes, aside);
         }
-        sites_.finish_pending_sites(holes, false);
+        places_.finish_pending_places(holes, false);
         update_land_holes(holes, fade);
     }
 
@@ -503,23 +503,23 @@ private:
                 handle_welcome(*welcome);
             } else if (const auto* left = std::get_if<session::SeatCleared>(&each)) {
                 remove_seat(left->seat);
-            } else if (const auto* site = std::get_if<game::SiteShown>(&each)) {
-                // The sites around a new character must be there from the start.
-                sites_.add_site(*site, holes, aside && !is_anyone_arriving());
-            } else if (const auto* removed = std::get_if<game::SiteHidden>(&each)) {
-                sites_.remove_site(removed->id, holes);
+            } else if (const auto* place = std::get_if<game::PlaceShown>(&each)) {
+                // The places around a new character must be there from the start.
+                places_.add_place(*place, holes, aside && !is_anyone_arriving());
+            } else if (const auto* removed = std::get_if<game::PlaceHidden>(&each)) {
+                places_.remove_place(removed->id, holes);
             } else {
                 joining_.handle_message(each);
             }
         }
     }
 
-    // Shows new sites and rebuilds the land where it was cut.
+    // Shows new places and rebuilds the land where it was cut.
     void update_land_holes(const std::vector<world::Box>& holes, bool fade) {
         if (!holes.empty()) {
             std::vector<view::LevelMeshes*> views;
             for (const std::unique_ptr<Seat>& seat : seats_) {
-                seat->show_sites(fade && !seat->is_arriving());
+                seat->show_places(fade && !seat->is_arriving());
                 views.push_back(&seat->get_meshes());
             }
             for (const world::Box& hole : holes) {
@@ -531,7 +531,7 @@ private:
     StageState state_;
     // Sorted by number, which is the order of the panes.
     std::vector<std::unique_ptr<Seat>> seats_;
-    ShownSites sites_;
+    ShownPlaces places_;
     Joining joining_;
     std::optional<session::Seat> inventory_seat_;
     std::vector<session::HostMessage> messages_;

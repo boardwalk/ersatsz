@@ -10,7 +10,7 @@
 // the search.
 namespace places {
 
-// The least distance between sites, in cells.
+// The least distance between places, in cells.
 constexpr std::int32_t kMinGap = 16;
 
 // Distances and sizes are in cells, and `max_unevenness` is in steps.

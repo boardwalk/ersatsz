@@ -439,13 +439,13 @@ LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& lev
     };
 }
 
-SiteMeshes make_site_meshes(const world::Level& site) {
-    const world::Cell origin = get_origin(site.pieces);
-    SiteMeshes finished{.origin = origin, .pieces = {}, .places = {}};
-    for (const render::MeshData& mesh : make_piece_meshes(site.pieces, origin)) {
+PlaceMeshes make_place_meshes(const world::Level& place) {
+    const world::Cell origin = get_origin(place.pieces);
+    PlaceMeshes finished{.origin = origin, .pieces = {}, .places = {}};
+    for (const render::MeshData& mesh : make_piece_meshes(place.pieces, origin)) {
         finished.pieces.push_back(render::pack_mesh(mesh));
     }
-    for (const render::MeshData& mesh : make_place_meshes(site, origin)) {
+    for (const render::MeshData& mesh : make_place_meshes(place, origin)) {
         finished.places.push_back(render::pack_mesh(mesh));
     }
     return finished;

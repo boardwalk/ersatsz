@@ -150,7 +150,7 @@ end
 local function make_characters_page(): { ui.Node }
     local rows: ui.ListProps = { max_height = 200 }
     for _, character in current.characters do
-        local about = `{character.done} {if character.done == 1 then "site" else "sites"} done, played {format_played_time(character.played)}`
+        local about = `{character.done} {if character.done == 1 then "dungeon" else "dungeons"} done, played {format_played_time(character.played)}`
         table.insert(
             rows,
             ui.button({

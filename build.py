@@ -230,7 +230,7 @@ MODULES = [
     Module("land"),
     # Dungeons, generated or made by hand.
     Module("dungeon", libraries=("Luau",)),
-    # The sites that are placed in the world near players.
+    # The places that are placed in the world near players.
     Module("places"),
     Module("physics", libraries=("Jolt",)),
     Module("sim", libraries=("Jolt", "Luau", "xxHash")),

@@ -74,7 +74,7 @@ Which of these to use is a matter of tuning. The principle is that travel should
 Procedural generation makes space, not meaning.
 
 - **Procedural is the base:** terrain, vistas, routes, weather, ecology.
-- **Handcrafted is the meaning:** sites, encounters, stories. Placed as patches on the procedural terrain.
+- **Handcrafted is the meaning:** places, encounters, stories. Placed as patches on the procedural terrain.
 - **Never repeat an authored piece in recognizable form.** Seeing an identical outpost again breaks the illusion more than emptiness does.
 - **Do not spread content evenly.** Put it into regions, and leave the rest as real wilderness.
 - **Vary rules by region**, not only seeds, so regions differ in kind.
@@ -85,17 +85,17 @@ Breath of the Wild's designers described how they shaped terrain with triangular
 
 - Choose landmarks by prominence and isolation.
 - Compute what is visible along likely routes, to find places where something hidden comes into view.
-- Exaggerate or patch the best sites, and leave the rest alone.
+- Exaggerate or patch the best places, and leave the rest alone.
 - Give each landmark a type, and keep landmarks of the same type apart, so that nothing repeats within a region. Players stop noticing anything that is used too often.
 
-`terrain-generation.md` has details under "Searching for sites, and patches".
+`terrain-generation.md` has details under "Searching for places, and patches".
 
 ## How this uses the terrain data
 
-- With the stored rivers and derived maps, finding sites and routes is a search: rivers of a given size, passes between basins, natural harbours, defensible high ground.
+- With the stored rivers and derived maps, finding places and routes is a search: rivers of a given size, passes between basins, natural harbours, defensible high ground.
 - Rivers, coasts and passes are natural travel corridors. A sparse travel network can follow them.
 - Region boundaries can follow drainage divides or climate zones, which gives each region its own kind of terrain without extra work.
-- Authored sites are terrain patches. Routes between them should be checked on the generated terrain.
+- Authored places are terrain patches. Routes between them should be checked on the generated terrain.
 
 ## The numbers in December 2026
 

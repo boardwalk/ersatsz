@@ -22,7 +22,8 @@
 #include "land/map_land.h"
 #include "net/datagrams.h"
 #include "physics/runtime.h"
-#include "places/site.h"
+#include "place_checks.h"
+#include "places/fit.h"
 #include "record/cbor.h"
 #include "record/fields.h"
 #include "script_checks.h"
@@ -34,7 +35,6 @@
 #include "session/wire.h"
 #include "sim/encoding.h"
 #include "sim/sim.h"
-#include "site_checks.h"
 #include "store/store.h"
 #include "tick_rate_checks.h"
 #include "timing/timing.h"
@@ -585,10 +585,10 @@ void check_messages_as_bytes() {
            "a simulation that gets only bytes matches the host on every tick");
     session::MessageReader reading("");
     // Only sent in a world, so the dungeon does not cover it.
-    const session::HostMessage gone = game::SiteHidden{.id = 4};
+    const session::HostMessage gone = game::PlaceHidden{.id = 4};
     const std::optional<session::HostMessage> back = reading.decode(session::encode_message(gone));
-    expect(back && std::holds_alternative<game::SiteHidden>(*back) &&
-               std::get<game::SiteHidden>(*back).id == 4 && !reading.decode("not a record") &&
+    expect(back && std::holds_alternative<game::PlaceHidden>(*back) &&
+               std::get<game::PlaceHidden>(*back).id == 4 && !reading.decode("not a record") &&
                !session::decode_client_message(session::encode_message(gone)) &&
                session::encode_message(session::HostMessage(game::WorldInfo{})).empty(),
            "bytes that are not a request or a message are refused");
@@ -1309,10 +1309,10 @@ void check_recipes() {
            "land with blocks of size zero, or with an impossible position, is refused");
 }
 
-void check_site_validation(const world::Land& land, const places::Placement& placed) {
+void check_place_validation(const world::Land& land, const places::Placement& placed) {
     const auto refused = [&land](const places::Placement& placement) {
         try {
-            static_cast<void>(places::make_placed_site(*check::get_dungeons(), land, 1, placement));
+            static_cast<void>(places::make_place(*check::get_dungeons(), land, 1, placement));
         } catch (const std::exception&) {
             return true;
         }
@@ -1328,7 +1328,7 @@ void check_site_validation(const world::Land& land, const places::Placement& pla
     far.area.low.x = 2'000'000'000;
     expect(places::is_valid(placed) && !refused(placed) && refused(wide) && refused(narrow) &&
                refused(far) && refused(unknown),
-           "a saved site is made again, and an impossible one is refused");
+           "a saved place is made again, and an impossible one is refused");
 }
 
 void check_world(const std::shared_ptr<const land::MapLand>& map, const std::filesystem::path& keep,
@@ -1340,7 +1340,7 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
         .levels = 11,
     };
     world::Position left_at;
-    std::vector<places::SiteId> placed;
+    std::vector<places::PlaceId> placed;
     {
         std::optional<game::OpenedWorld> opened = game::open_world(*map, setup);
         expect(opened.has_value(), "a world is created where there is none");
@@ -1361,16 +1361,16 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
                "a player on the host itself logs in before joining");
         const Heard first =
             send_request(host, game::Join{.seat = 1, .character = {}, .name = "Ann"});
-        placed = first.sites;
-        expect(
-            first.welcomes.size() == 1 && first.welcomes.front().number == 1 &&
-                first.welcomes.front().name == "Ann" && first.placed == 2,
-            "the first player gets a new character with the requested name, and two sites near it");
+        placed = first.places;
+        expect(first.welcomes.size() == 1 && first.welcomes.front().number == 1 &&
+                   first.welcomes.front().name == "Ann" && first.placed == 2,
+               "the first player gets a new character with the requested name, and two places near "
+               "it");
         const Heard second =
             send_request(host, game::Join{.seat = 2, .character = {}, .name = "Bea"});
         expect(second.welcomes.size() == 1 && second.welcomes.front().number == 2 &&
                    second.placed == 0,
-               "a second player gets a new character, and the same two sites");
+               "a second player gets a new character, and the same two places");
         if (first.welcomes.empty() || second.welcomes.empty()) {
             return;
         }
@@ -1431,7 +1431,7 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
         const session::PredictionStats ahead = far.ahead.get_stats();
         expect(ahead.mismatches == 0 && ahead.confirmed > 300 &&
                    ahead.predicted > ahead.confirmed && far.lag.get_traffic().unreadable == 0,
-               "a distant client without a player follows a world while sites are placed");
+               "a distant client without a player follows a world while places are placed");
         expect(early.is_in_step(host) && late.is_in_step(host) && early.ticks == 360 &&
                    late.ticks == 60,
                "a simulation that follows a world matches the host");
@@ -1441,28 +1441,28 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
         expect(false, "the world is opened again");
         return;
     }
-    places::PlacedSites& kept_places = *again->state.places;
-    const bool none_read = kept_places.get_sites().empty();
-    const places::KnownSite* kept_first =
+    places::Places& kept_places = *again->state.places;
+    const bool none_read = kept_places.get_places().empty();
+    const places::KnownPlace* kept_first =
         placed.size() == 2 ? kept_places.find_or_load(placed.front()) : nullptr;
     expect(none_read && kept_first != nullptr &&
                kept_places.find_or_load(placed.back()) != nullptr &&
-               kept_places.get_sites().size() == 2,
-           "no site is loaded when the world opens, and the saved ones are there when needed");
+               kept_places.get_places().size() == 2,
+           "no place is loaded when the world opens, and the saved ones are there when needed");
     if (kept_first == nullptr) {
         return;
     }
-    check_site_validation(again->level.land.value_or(world::Land()), kept_first->placement);
+    check_place_validation(again->level.land.value_or(world::Land()), kept_first->placement);
     bool taken = false;
     expect(!game::open_world(*map, setup, &taken) && taken,
            "a world that is open cannot be opened by another host");
     const std::vector<std::string> left_objects = describe_saved_objects(*again->state.store);
     expect(std::ranges::all_of(placed,
-                               [&](places::SiteId id) {
+                               [&](places::PlaceId id) {
                                    return std::ranges::count(left_objects,
-                                                             std::format("{} site ", id)) == 1;
+                                                             std::format("{} tower ", id)) == 1;
                                }),
-           "a world saves the objects that bring its sites, each once");
+           "a world saves the objects that bring its places, each once");
     check_reopened_world(map, setup, std::move(*again), left_objects, left_at);
 }
 
@@ -1632,9 +1632,9 @@ int run(const char* map_path) {
     keep.clear();
     hostcheck::check_commands(map, keep.get_path());
     keep.clear();
-    hostcheck::check_sites(map, keep.get_path());
+    hostcheck::check_places(map, keep.get_path());
     keep.clear();
-    hostcheck::check_site_range(map);
+    hostcheck::check_place_range(map);
     check_accounts(map, keep.get_path());
     return check::print_summary("ersatsz-hostcheck");
 }

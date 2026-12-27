@@ -20,11 +20,11 @@ Every dungeon in the world is an object of the kind `dungeon`, and its value `pl
 
 ## When a dungeon is made
 
-Most dungeons take about a millisecond, but a few take fifty or more, which is too long for one tick. So the host and the clients make them in the background (`game::SiteMaker`), before they are needed:
+Most dungeons take about a millisecond, but a few take fifty or more, which is too long for one tick. So the host and the clients make them in the background (`game::PlaceMaker`), before they are needed:
 
-- **A new site** is placed one second after the planner chooses it. The host tells the clients at once (`SiteComing`), so they have that second too. The delay is a number of ticks, so it does not depend on how fast a machine is.
-- **A saved site** is made when a player is within four columns of it. Clients are told one column before it is in a part that they hold.
-- **Each one is made once** in a program (`game::SharedSites`). The simulation stands on it and the view draws it, and in a game played alone the host uses it too. It is forgotten when nobody uses it any more.
+- **A new place** is placed one second after the planner chooses it. The host tells the clients at once (`PlaceComing`), so they have that second too. The delay is a number of ticks, so it does not depend on how fast a machine is.
+- **A saved place** is made when a player is within four columns of it. Clients are told one column before it is in a part that they hold.
+- **Each one is made once** in a program (`game::SharedPlaces`). The simulation stands on it and the view draws it, and in a game played alone the host uses it too. It is forgotten when nobody uses it any more.
 - **If it is not ready in time**, the game waits for it. Otherwise players could fall through floors that are not there yet. This happens when a player joins or is moved to a place inside a dungeon.
 
 ## Plans

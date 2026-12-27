@@ -193,7 +193,7 @@ struct Visit {
     bool in_step = false;
 };
 
-// Opens the world, lets it run alone, and goes to the first site with the only
+// Opens the world, lets it run alone, and goes to the first place with the only
 // character.
 Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::filesystem::path& keep,
                  int ticks_alone) {
@@ -223,13 +223,13 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
             host.run_tick();
         }
     };
-    // The first site takes a second to appear. Its objects are near enough to the exit.
+    // The first place takes a second to appear. Its objects are near enough to the exit.
     run(90);
     for (const session::HostMessage& each : sort_messages(host.get_link()).said) {
-        if (const auto* shown = std::get_if<game::SiteShown>(&each)) {
+        if (const auto* shown = std::get_if<game::PlaceShown>(&each)) {
             host.get_link()->to_host.emplace_back(game::MoveCharacter{
                 .seat = 1,
-                .feet = world::make_position(make_site(land, shown->placement).cutting.exit),
+                .feet = world::make_position(make_fit(land, shown->placement).cutting.exit),
             });
             break;
         }
@@ -246,7 +246,7 @@ void check_coming_back(const std::shared_ptr<const land::MapLand>& map,
             return std::get<std::string>(each.second) == kind;
         });
     };
-    expect(count("gate") > 0 && count("ball") > 0 && count("site") > 0,
+    expect(count("gate") > 0 && count("ball") > 0 && count("tower") > 0,
            "a player sees what the world places near them");
     const Visit soon = make_visit(map, keep, 5);
     expect(soon.seen == first.seen, "a world opened again soon is as it was");
@@ -255,12 +255,12 @@ void check_coming_back(const std::shared_ptr<const land::MapLand>& map,
         return;
     }
     const Visit later = make_visit(map, keep, 60);
-    // The object that brings the site is there for good.
+    // The object that brings the place is there for good.
     const bool is_right = std::ranges::all_of(first.seen, [&](const auto& each) {
-        return later.seen.contains(each.first) == (std::get<std::string>(each.second) == "site");
+        return later.seen.contains(each.first) == (std::get<std::string>(each.second) == "tower");
     });
     expect(is_right && get_sorted(later.seen) == get_sorted(first.seen),
-           "an hour later, the same things are in the same places, but new, except for the site");
+           "an hour later, the same things are in the same places, but new, except for the tower");
     expect(first.in_step && soon.in_step && later.in_step,
            "a follower gets what is made again, and matches the host");
 }

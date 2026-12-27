@@ -99,7 +99,7 @@ void Predictor::apply_updates() {
     while (!pending_updates_.empty() && confirmed_->can_apply(pending_updates_.begin()->second)) {
         const TickUpdate& update = pending_updates_.begin()->second;
         // Predictions assume that nothing else happens. The hash does not cover
-        // all of what else can, such as new sites.
+        // all of what else can, such as new places.
         const bool only_inputs = update.dropped_parts.empty() && update.changes.empty() &&
                                  update.full_parts.empty() && update.empty_parts.empty() &&
                                  update.start_changes.empty() && update.full_parts_after.empty();

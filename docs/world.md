@@ -1,6 +1,6 @@
 # The world
 
-`src/world` says where things are and what they are made of. `src/places` finds room on the land for sites, and keeps the sites that have been placed.
+`src/world` says where things are and what they are made of. `src/places` finds room on the land for places, and keeps the places that have been placed.
 
 ## Coordinates
 
@@ -33,16 +33,16 @@ Pieces say where the world is solid. A space says which air belongs together as 
 
 A portal is an upright doorway in the air, 2 m wide and 3 m high. Whatever goes through it, from either side, comes out somewhere else at once. It works in one direction: there is no doorway at the other end, unless another portal is placed there. What goes through keeps its place relative to the doorway, rotated by the portal's turn. The doorway can face any way along the ground, and the turn can be any angle. A portal is an object, so scripts can make, move and remove one (see Objects in [simulation.md](simulation.md)).
 
-## Sites
+## Places
 
-- A site is a dungeon underground, with a cutting that leads down to it and a tower that can be seen from far away.
-- An object brings each site: one of the kind `dungeon`, which the planner makes (`Host::add_site`). The site is known by the object's id. The object never moves, stays for good, and has its plan, its seed and the size of the ground that it claims among its values.
-- `find_rooms` looks for level, unoccupied rectangles of land. `SpotSearch` does this for each plan, and adds what the planner needs to choose between them. `make_site` then fits a site into the rectangle, if the ground there is suitable.
-- All of this uses integers and depends only on the land, so every machine finds the same rooms and makes the same sites.
-- The object may be asleep while its ground is needed, for a tower that is seen from afar for example. So the host keeps and saves a copy of the values that the ground depends on, the site's `Placement`: the plan, the rectangle and the seed. The way down, the tower and the dungeon are worked out from those each time.
-- The rectangle is claimed: whatever comes first has it, and nothing else is placed there. A site has to stay inside its own, also after its rules change.
+- A place is a dungeon underground, with a cutting that leads down to it and a tower that can be seen from far away.
+- An object brings each place: one of the kind `dungeon`, which the planner makes (`Host::add_place`). The place is known by the object's id. The object never moves, stays for good, and has its plan, its seed and the size of the ground that it claims among its values.
+- `find_rooms` looks for level, unoccupied rectangles of land. `SpotSearch` does this for each plan, and adds what the planner needs to choose between them. `make_fit` then fits a place into the rectangle, if the ground there is suitable.
+- All of this uses integers and depends only on the land, so every machine finds the same rooms and makes the same places.
+- The object may be asleep while its ground is needed, for a tower that is seen from afar for example. So the host keeps and saves a copy of the values that the ground depends on, the place's `Placement`: the plan, the rectangle and the seed. The way down, the tower and the dungeon are worked out from those each time.
+- The rectangle is claimed: whatever comes first has it, and nothing else is placed there. A place has to stay inside its own, also after its rules change.
 - The object is there at once, and its ground a second later, when everyone has made it. Then the host tells the partitions of the objects inside.
-- Sites are loaded when someone comes near or when they are asked for by id. Opening a world loads none. A loaded site has only its `Placement` until its dungeon is needed (see [dungeons.md](dungeons.md)).
+- Places are loaded when someone comes near or when they are asked for by id. Opening a world loads none. A loaded place has only its `Placement` until its dungeon is needed (see [dungeons.md](dungeons.md)).
 
 ## Trails
 

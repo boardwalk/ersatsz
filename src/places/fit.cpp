@@ -1,4 +1,4 @@
-#include "places/site.h"
+#include "places/fit.h"
 
 #include "chance/chance.h"
 #include "land/cut.h"
@@ -21,7 +21,7 @@ namespace places {
 
 namespace {
 
-// Sizes are in cells, and heights of the ground in steps. Sites are aligned so
+// Sizes are in cells, and heights of the ground in steps. Places are aligned so
 // that the hole for the cutting is made of whole blocks.
 constexpr std::int32_t kAlign = dungeon::kCuttingStep;
 constexpr std::int32_t kCuttingHalfWidth = 4;
@@ -175,8 +175,8 @@ std::vector<world::Box> make_tower(const world::Land& land, world::Cell entrance
     };
 }
 
-world::Cell get_entrance(const Site& site) {
-    return get_cell(dungeon::get_entrance(site.envelope));
+world::Cell get_entrance(const Fit& fit) {
+    return get_cell(dungeon::get_entrance(fit.envelope));
 }
 
 world::Box add_margin(const world::Box& box, std::int32_t margin) {
@@ -188,17 +188,17 @@ world::Box add_margin(const world::Box& box, std::int32_t margin) {
 
 } // namespace
 
-std::vector<world::Box> get_site_obstacles(const Site& site) {
-    const world::Cell entrance = get_entrance(site);
+std::vector<world::Box> get_place_obstacles(const Fit& fit) {
+    const world::Cell entrance = get_entrance(fit);
     const std::int32_t half_width = kCuttingHalfWidth + kCuttingWall;
     std::vector<world::Box> obstacles = {
         {
-            .low = {entrance.x - site.cutting.length, 0, entrance.z - half_width},
-            .size = {site.cutting.length + kCuttingWall, 0, 2 * half_width},
+            .low = {entrance.x - fit.cutting.length, 0, entrance.z - half_width},
+            .size = {fit.cutting.length + kCuttingWall, 0, 2 * half_width},
         },
     };
-    if (!site.tower.empty()) {
-        obstacles.push_back(site.tower.front());
+    if (!fit.tower.empty()) {
+        obstacles.push_back(fit.tower.front());
     }
     for (world::Box& obstacle : obstacles) {
         obstacle.low.y = 0;
@@ -209,22 +209,22 @@ std::vector<world::Box> get_site_obstacles(const Site& site) {
 
 // North of the cutting, because the way out is to the south. The tower is
 // further along.
-world::Cell get_free_corner(const Site& site) {
+world::Cell get_free_corner(const Fit& fit) {
     constexpr std::int32_t kBeside = 4;
-    const world::Cell entrance = get_entrance(site);
-    return {entrance.x - site.cutting.length, 0,
+    const world::Cell entrance = get_entrance(fit);
+    return {entrance.x - fit.cutting.length, 0,
             entrance.z - kCuttingHalfWidth - kCuttingWall - kBeside};
 }
 
-world::Cell get_site_room_size(const dungeon::Kind& kind) {
+world::Cell get_place_room_size(const dungeon::Kind& kind) {
     const world::Cell usual_size = dungeon::make_envelope(kind, {}).size;
     return {usual_size.x + kMaxCuttingLength, 0, usual_size.z};
 }
 
-std::optional<Site> make_site(world::Land land, const world::Box& area, const dungeon::Kind& kind) {
-    // There is no surface to measure in a hole, which may be this site's own.
+std::optional<Fit> make_fit(world::Land land, const world::Box& area, const dungeon::Kind& kind) {
+    // There is no surface to measure in a hole, which may be this place's own.
     land.holes.clear();
-    const world::Cell needed = get_site_room_size(kind);
+    const world::Cell needed = get_place_room_size(kind);
     if (land.map == nullptr || area.size.x < needed.x || area.size.z < needed.z) {
         return std::nullopt;
     }
@@ -239,8 +239,8 @@ std::optional<Site> make_site(world::Land land, const world::Box& area, const du
     const HeightRange envelope_ground = measure_surface(
         land, corner,
         corner + world::Cell(usual_envelope.size.x + kCuttingWall, 0, usual_envelope.size.z));
-    Site site;
-    site.envelope = {
+    Fit fit;
+    fit.envelope = {
         .low =
             {
                 corner.x,
@@ -249,7 +249,7 @@ std::optional<Site> make_site(world::Land land, const world::Box& area, const du
             },
         .size = usual_envelope.size,
     };
-    const world::Cell entrance = get_cell(dungeon::get_entrance(site.envelope));
+    const world::Cell entrance = get_cell(dungeon::get_entrance(fit.envelope));
     const std::int32_t north = entrance.z - kCuttingHalfWidth - kCuttingWall;
     const std::int32_t south = entrance.z + kCuttingHalfWidth + kCuttingWall;
     const auto cutting_size = find_cutting_size(entrance, [&](std::int32_t west) {
@@ -267,42 +267,42 @@ std::optional<Site> make_site(world::Land land, const world::Box& area, const du
         has_wall(land, {west, 0, north}, {entrance.x + kCuttingWall, 0, south})) {
         return std::nullopt;
     }
-    site.cutting.length = length;
-    site.cutting.ramp_top = ramp_top;
+    fit.cutting.length = length;
+    fit.cutting.ramp_top = ramp_top;
     for (std::int32_t east = west; east < entrance.x; east += dungeon::kCuttingStep) {
         const HeightRange ground =
             measure_surface(land, {east, 0, north}, {east + dungeon::kCuttingStep, 0, south});
         const std::int32_t ramp = ramp_top - (((ramp_top - entrance.y) * (east - west)) / length);
-        site.cutting.wall_tops.push_back(std::max(get_cell_above(ground.high), ramp) + kKerb);
+        fit.cutting.wall_tops.push_back(std::max(get_cell_above(ground.high), ramp) + kKerb);
     }
     const HeightRange back_ground =
         measure_surface(land, {entrance.x, 0, north}, {entrance.x + kCuttingWall, 0, south});
-    site.cutting.back_top = get_cell_above(back_ground.high) + kKerb;
+    fit.cutting.back_top = get_cell_above(back_ground.high) + kKerb;
     const world::Cell exit = {west + kExitOffsetEast, 0, entrance.z + kExitOffsetSouth};
     const HeightRange exit_ground =
         measure_ground(land, exit - world::Cell(2, 0, 2), exit + world::Cell(2, 0, 2), 2);
-    site.cutting.exit = {exit.x, get_cell_above(exit_ground.high), exit.z};
+    fit.cutting.exit = {exit.x, get_cell_above(exit_ground.high), exit.z};
     const world::Cell approach = {west - kApproachDistance, 0, entrance.z};
     const float approach_height =
         static_cast<float>(get_ground_height(land, approach.x, approach.z)) /
         static_cast<float>(world::kStepsPerMetre);
-    site.cutting.approach = add_offset(make_position(approach), {0.0F, approach_height, 0.0F});
-    site.tower = make_tower(land, entrance, length);
-    return site;
+    fit.cutting.approach = add_offset(make_position(approach), {0.0F, approach_height, 0.0F});
+    fit.tower = make_tower(land, entrance, length);
+    return fit;
 }
 
 std::optional<std::vector<world::Position>>
-find_way_to_site(const world::Land& land, world::Cell from, const Site& site,
-                 const std::vector<world::Box>& obstacles) {
+find_way_to_place(const world::Land& land, world::Cell from, const Fit& fit,
+                  const std::vector<world::Box>& obstacles) {
     std::vector<world::Box> blocked;
     blocked.reserve(obstacles.size() + 2);
     for (const world::Box& obstacle : obstacles) {
         blocked.push_back(add_margin(obstacle, kPathMargin));
     }
-    for (const world::Box& obstacle : get_site_obstacles(site)) {
+    for (const world::Box& obstacle : get_place_obstacles(fit)) {
         blocked.push_back(add_margin(obstacle, kPathMargin));
     }
-    const world::Cell approach = get_cell(site.cutting.approach);
+    const world::Cell approach = get_cell(fit.cutting.approach);
     std::optional<std::vector<world::Position>> path =
         land::find_path(land, from, {approach.x, 0, approach.z}, blocked, kMaxDetour);
     if (!path) {
@@ -311,34 +311,34 @@ find_way_to_site(const world::Land& land, world::Cell from, const Site& site,
     if (!path->empty()) {
         // The path ends at the corner of a block, which could be below a wall
         // from the cutting.
-        const world::Vec3 last = get_offset(path->back(), site.cutting.approach);
+        const world::Vec3 last = get_offset(path->back(), fit.cutting.approach);
         if (last.y > (land::kMaxSlope * std::hypot(last.x, last.z)) + land::kMaxStep) {
             return std::nullopt;
         }
     }
-    path->push_back(site.cutting.approach);
+    path->push_back(fit.cutting.approach);
     return path;
 }
 
-dungeon::GeneratedDungeon make_site_dungeon(const dungeon::Generator& dungeons,
-                                            std::string_view plan, const Site& site,
-                                            std::uint64_t seed) {
-    dungeon::GeneratedDungeon result = dungeons.generate(plan, seed, site.envelope, site.cutting);
-    for (const world::Box& box : site.tower) {
+dungeon::GeneratedDungeon make_place_dungeon(const dungeon::Generator& dungeons,
+                                             std::string_view plan, const Fit& fit,
+                                             std::uint64_t seed) {
+    dungeon::GeneratedDungeon result = dungeons.generate(plan, seed, fit.envelope, fit.cutting);
+    for (const world::Box& box : fit.tower) {
         result.level.pieces.push_back(make_grid_piece(world::Shape::Box, box));
     }
     return result;
 }
 
-world::Level make_site_exterior(const Site& site) {
-    world::Level exterior = make_exterior(site.envelope, site.cutting);
-    for (const world::Box& box : site.tower) {
+world::Level make_place_exterior(const Fit& fit) {
+    world::Level exterior = make_exterior(fit.envelope, fit.cutting);
+    for (const world::Box& box : fit.tower) {
         exterior.pieces.push_back(make_grid_piece(world::Shape::Box, box));
     }
     return exterior;
 }
 
-std::uint64_t make_site_seed(const world::Box& area) {
+std::uint64_t make_place_seed(const world::Box& area) {
     const auto x = static_cast<std::uint32_t>(area.low.x);
     const auto z = static_cast<std::uint32_t>(area.low.z);
     // The bits that a double has room for.

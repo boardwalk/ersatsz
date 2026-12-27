@@ -1,5 +1,5 @@
 // Checks the parts of the world with exact answers: coordinates, pieces and
-// spaces, the land and its rock beds, sites, and the trails of players.
+// spaces, the land and its rock beds, places, and the trails of players.
 
 #include "assets/assets.h"
 #include "common/check.h"
@@ -13,9 +13,9 @@
 #include "land/map_land.h"
 #include "land/walk.h"
 #include "places/encoding.h"
+#include "places/fit.h"
 #include "places/places.h"
 #include "places/rooms.h"
-#include "places/site.h"
 #include "places/spots.h"
 #include "record/cbor.h"
 #include "record/fields.h"
@@ -1482,12 +1482,12 @@ void check_finding_rooms() {
            "the places found avoid what is there, and none is found where nothing fits");
 }
 
-// See places/site.h for what a site must have.
-bool is_sound_site(const world::Land& land, const places::Site& site) {
-    const dungeon::Cutting& cutting = site.cutting;
-    const world::Box air = dungeon::get_cutting_air(site.envelope, cutting);
-    const Cell mouth = world::get_cell(dungeon::get_entrance(site.envelope));
-    const std::int32_t envelope_top = site.envelope.low.y + site.envelope.size.y;
+// See places/fit.h for what a place must have.
+bool is_sound_place(const world::Land& land, const places::Fit& fit) {
+    const dungeon::Cutting& cutting = fit.cutting;
+    const world::Box air = dungeon::get_cutting_air(fit.envelope, cutting);
+    const Cell mouth = world::get_cell(dungeon::get_entrance(fit.envelope));
+    const std::int32_t envelope_top = fit.envelope.low.y + fit.envelope.size.y;
     bool good = cutting.length % dungeon::kCuttingStep == 0 &&
                 cutting.length >= 2 * (cutting.ramp_top - mouth.y) && cutting.ramp_top > mouth.y &&
                 cutting.wall_tops.size() * dungeon::kCuttingStep ==
@@ -1496,10 +1496,10 @@ bool is_sound_site(const world::Land& land, const places::Site& site) {
     const auto cells_over = [&](std::int32_t x, std::int32_t z) {
         return world::divide_down(get_ground_steps(land, x, z), world::kStepsPerCell);
     };
-    for (std::int32_t x = 0; x <= site.envelope.size.x; x += 8) {
-        for (std::int32_t z = 0; z <= site.envelope.size.z; z += 8) {
+    for (std::int32_t x = 0; x <= fit.envelope.size.x; x += 8) {
+        for (std::int32_t z = 0; z <= fit.envelope.size.z; z += 8) {
             good =
-                good && cells_over(site.envelope.low.x + x, site.envelope.low.z + z) > envelope_top;
+                good && cells_over(fit.envelope.low.x + x, fit.envelope.low.z + z) > envelope_top;
         }
     }
     for (std::int32_t z = air.low.z; z <= air.low.z + air.size.z; z += 2) {
@@ -1515,9 +1515,9 @@ bool is_sound_site(const world::Land& land, const places::Site& site) {
             }
         }
     }
-    const world::Box& base = site.tower.front();
-    good = good && site.tower.size() == 3 && base.low.y < cells_over(base.low.x, base.low.z) &&
-           site.tower.back().low.y > cells_over(base.low.x, base.low.z) + 40 &&
+    const world::Box& base = fit.tower.front();
+    good = good && fit.tower.size() == 3 && base.low.y < cells_over(base.low.x, base.low.z) &&
+           fit.tower.back().low.y > cells_over(base.low.x, base.low.z) + 40 &&
            cutting.exit.y >= cells_over(cutting.exit.x, cutting.exit.z);
     return good;
 }
@@ -1540,21 +1540,21 @@ void check_level_map() {
 constexpr std::int32_t kNearest = 800;
 constexpr std::int32_t kFurthest = 1100;
 
-// A site, the path to it, and the seconds for which players would have noticed
+// A place, the path to it, and the seconds for which players would have noticed
 // it.
-struct SiteAndWay {
+struct PlaceAndWay {
     world::Box area;
-    places::Site site;
+    places::Fit fit;
     std::vector<world::Position> way;
     float noticed = 0.0F;
 };
 
 // Takes the least noticed spot. All those noticed for under ten seconds count
 // as equal, and the first is taken.
-std::optional<SiteAndWay> find_site_from(const world::Land& land, world::Cell from,
-                                         places::Viewpoints remembered,
-                                         std::vector<world::Box> taken = {}) {
-    const std::optional<places::SiteKind> hall = places::find_kind(*check::get_dungeons(), "hall");
+std::optional<PlaceAndWay> find_place_from(const world::Land& land, world::Cell from,
+                                           places::Viewpoints remembered,
+                                           std::vector<world::Box> taken = {}) {
+    const std::optional<places::PlaceKind> hall = places::find_kind(*check::get_dungeons(), "hall");
     if (!hall) {
         return std::nullopt;
     }
@@ -1571,16 +1571,16 @@ std::optional<SiteAndWay> find_site_from(const world::Land& land, world::Cell fr
     std::ranges::stable_sort(
         spots, {}, [](const places::Spot& spot) { return std::max(spot.noticed_seconds, 10.0F); });
     for (const places::Spot& spot : spots) {
-        const std::optional<places::Site> site =
-            places::make_site(land, spot.room.area, spot.kind.dungeon);
-        if (!site) {
+        const std::optional<places::Fit> fit =
+            places::make_fit(land, spot.room.area, spot.kind.dungeon);
+        if (!fit) {
             continue;
         }
         if (std::optional<std::vector<world::Position>> way =
-                places::find_way_to_site(land, from, *site, {})) {
-            return SiteAndWay{
+                places::find_way_to_place(land, from, *fit, {})) {
+            return PlaceAndWay{
                 .area = spot.room.area,
-                .site = *site,
+                .fit = *fit,
                 .way = std::move(*way),
                 .noticed = spot.noticed_seconds,
             };
@@ -1589,15 +1589,15 @@ std::optional<SiteAndWay> find_site_from(const world::Land& land, world::Cell fr
     return std::nullopt;
 }
 
-// A site in level land, found once and shared by the checks.
+// A place in level land, found once and shared by the checks.
 struct Found {
     world::Land land;
     world::Cell from;
-    std::optional<SiteAndWay> site;
+    std::optional<PlaceAndWay> place;
     world::Position start;
 };
 
-const Found& get_found_site() {
+const Found& get_found_place() {
     static const land::MapLand level_land(land::flatten(make_hilly_map(), 100));
     static const Found found = [] {
         const world::Cell from = get_water_cell(level_land.get_map(), kSeaColumn + 1, 5);
@@ -1605,49 +1605,50 @@ const Found& get_found_site() {
         Found made{
             .land = level.land.value_or(world::Land{}),
             .from = from,
-            .site = {},
+            .place = {},
             .start = level.start,
         };
-        made.site = find_site_from(made.land, from, {});
+        made.place = find_place_from(made.land, from, {});
         return made;
     }();
     return found;
 }
 
-void check_sites() {
-    const Found& found = get_found_site();
+void check_fits() {
+    const Found& found = get_found_place();
     const world::Land& land = found.land;
-    expect(found.site.has_value(), "a site that can be reached on foot is found on flat land");
-    if (!found.site) {
+    expect(found.place.has_value(), "a place that can be reached on foot is found on flat land");
+    if (!found.place) {
         return;
     }
-    const places::Site& site = found.site->site;
-    const std::optional<SiteAndWay> again = find_site_from(land, found.from, {});
-    expect(again && again->site.envelope.low == site.envelope.low &&
-               again->site.cutting.wall_tops == site.cutting.wall_tops &&
-               again->way.size() == found.site->way.size(),
-           "the search always gives the same site and path");
-    expect(is_sound_site(land, site), "the site is underground, its cutting can be walked, and its "
-                                      "walls and tower are above the ground");
-    const Vec3 off = world::get_offset(world::make_position(found.from), site.cutting.approach);
+    const places::Fit& fit = found.place->fit;
+    const std::optional<PlaceAndWay> again = find_place_from(land, found.from, {});
+    expect(again && again->fit.envelope.low == fit.envelope.low &&
+               again->fit.cutting.wall_tops == fit.cutting.wall_tops &&
+               again->way.size() == found.place->way.size(),
+           "the search always gives the same place and path");
+    expect(is_sound_place(land, fit),
+           "the place is underground, its cutting can be walked, and its "
+           "walls and tower are above the ground");
+    const Vec3 off = world::get_offset(world::make_position(found.from), fit.cutting.approach);
     const float away = std::hypot(off.x, off.z);
-    expect(away > 350.0F && away < 600.0F, "the site is a few hundred metres away");
+    expect(away > 350.0F && away < 600.0F, "the place is a few hundred metres away");
 
-    const world::Box& area = found.site->area;
-    std::vector<world::Box> covered = places::get_site_obstacles(site);
-    covered.push_back(site.envelope);
-    covered.push_back(dungeon::get_cutting_air(site.envelope, site.cutting));
+    const world::Box& area = found.place->area;
+    std::vector<world::Box> covered = places::get_place_obstacles(fit);
+    covered.push_back(fit.envelope);
+    covered.push_back(dungeon::get_cutting_air(fit.envelope, fit.cutting));
     expect(std::ranges::all_of(covered,
                                [&](const world::Box& each) {
                                    return each.low.x >= area.low.x && each.low.z >= area.low.z &&
                                           each.low.x + each.size.x <= area.low.x + area.size.x &&
                                           each.low.z + each.size.z <= area.low.z + area.size.z;
                                }),
-           "a site stays inside the area that it claims");
+           "a place stays inside the area that it claims");
 
-    // The path must stay on the ground, clear of the site, and end at the top
+    // The path must stay on the ground, clear of the place, and end at the top
     // of the cutting.
-    const std::vector<world::Position>& way = found.site->way;
+    const std::vector<world::Position>& way = found.place->way;
     bool on_ground = !way.empty();
     for (const world::Position& place : way) {
         const Cell cell = world::get_cell(place);
@@ -1655,24 +1656,24 @@ void check_sites() {
                              static_cast<float>(world::kStepsPerMetre);
         const float height = world::get_offset(world::make_position({cell.x, 0, cell.z}), place).y;
         on_ground = on_ground && std::abs(height - ground) < 0.01F;
-        for (const world::Box& mark : places::get_site_obstacles(site)) {
+        for (const world::Box& mark : places::get_place_obstacles(fit)) {
             on_ground = on_ground && (cell.x <= mark.low.x || cell.x >= mark.low.x + mark.size.x ||
                                       cell.z <= mark.low.z || cell.z >= mark.low.z + mark.size.z);
         }
     }
-    const Vec3 last = world::get_offset(way.back(), site.cutting.approach);
+    const Vec3 last = world::get_offset(way.back(), fit.cutting.approach);
     expect(on_ground && std::hypot(last.x, last.z) < 0.01F,
            "the path goes over the ground, round the cutting and tower, to the top of the cutting");
 
     // The land must not change the dungeon inside the envelope.
-    const std::uint64_t seed = places::make_site_seed(found.site->area);
+    const std::uint64_t seed = places::make_place_seed(found.place->area);
     const dungeon::GeneratedDungeon made =
-        check::get_dungeons()->generate("hall", seed, site.envelope, site.cutting);
+        check::get_dungeons()->generate("hall", seed, fit.envelope, fit.cutting);
     const dungeon::GeneratedDungeon in_field =
-        check::get_dungeons()->generate("hall", seed, site.envelope);
+        check::get_dungeons()->generate("hall", seed, fit.envelope);
     expect(made.room_names == in_field.room_names,
            "a dungeon under the land is the same as in a field, for the same seed and envelope");
-    const world::Box cut = dungeon::get_cutting_air(site.envelope, site.cutting);
+    const world::Box cut = dungeon::get_cutting_air(fit.envelope, fit.cutting);
     bool outside = true;
     for (const world::Piece& piece : made.level.pieces) {
         const world::Bounds bounds = world::get_bounds(piece);
@@ -1685,27 +1686,26 @@ void check_sites() {
         };
         const bool by_cutting = low.x >= cut.low.x && high.x < cut.low.x + cut.size.x + 4 &&
                                 low.z >= cut.low.z - 4 && high.z < cut.low.z + cut.size.z + 4;
-        outside = outside && (within(site.envelope, 0) || by_cutting);
+        outside = outside && (within(fit.envelope, 0) || by_cutting);
     }
     expect(outside, "a dungeon under the land has only its cutting outside its envelope");
 
     const auto refused = [&](const dungeon::Cutting& cutting) {
         try {
-            static_cast<void>(
-                check::get_dungeons()->generate("hall", seed, site.envelope, cutting));
+            static_cast<void>(check::get_dungeons()->generate("hall", seed, fit.envelope, cutting));
         } catch (const std::invalid_argument&) {
             return true;
         }
         return false;
     };
     // One cutting is too steep to walk, and the other lacks a wall.
-    dungeon::Cutting steep = site.cutting;
+    dungeon::Cutting steep = fit.cutting;
     steep.length -=
         dungeon::kCuttingStep * static_cast<std::int32_t>((steep.wall_tops.size() / 2) + 1);
     steep.wall_tops.resize(static_cast<std::size_t>(steep.length / dungeon::kCuttingStep));
-    dungeon::Cutting unwalled = site.cutting;
+    dungeon::Cutting unwalled = fit.cutting;
     unwalled.wall_tops.pop_back();
-    expect(refused(steep) && refused(unwalled) && !refused(site.cutting),
+    expect(refused(steep) && refused(unwalled) && !refused(fit.cutting),
            "a cutting that is too steep, or has a gap in its wall, is refused");
 }
 
@@ -1752,12 +1752,12 @@ bool has_same_pieces(const std::vector<world::Piece>& a, const std::vector<world
     });
 }
 
-void check_saving(const places::PlacedSites& places, places::Player player);
+void check_saving(const places::Places& places, places::Player player);
 
-// `east` is in cells from the middle of the site's tower.
-places::Stay make_stay(const world::Land& land, const places::Site& site, std::int32_t east,
+// `east` is in cells from the middle of the place's tower.
+places::Stay make_stay(const world::Land& land, const places::Fit& fit, std::int32_t east,
                        std::uint32_t seconds) {
-    const world::Box& base = site.tower.front();
+    const world::Box& base = fit.tower.front();
     const Cell at = {base.low.x + (base.size.x / 2) + east, 0, base.low.z + (base.size.z / 2)};
     const std::int32_t ground = land::get_ground_height(land, world::make_position(at)) /
                                 (world::kStepsPerMetre / world::kCellsPerMetre);
@@ -1785,46 +1785,46 @@ void check_trails() {
     expect(trail.stays.size() == 2 && trail.stays.at(0).seconds == kNineHours + 1,
            "a trail forgets the stays that ended more than eight hours ago");
 
-    const Found& found = get_found_site();
-    if (!found.site) {
+    const Found& found = get_found_place();
+    if (!found.place) {
         return;
     }
     const world::Land& land = found.land;
-    const places::Site& site = found.site->site;
+    const places::Fit& fit = found.place->fit;
     const auto seen_by = [&](const places::Stay& stay) {
         return places::Viewpoint{.at = stay.at, .seconds = static_cast<float>(stay.seconds)};
     };
-    const world::Box& cap = site.tower.back();
+    const world::Box& cap = fit.tower.back();
     const Cell top = cap.low + Cell(cap.size.x / 2, cap.size.y, cap.size.z / 2);
     const auto by_tower = [&](const places::Viewpoints& remembered) {
         return places::get_noticed_seconds(land, remembered, top, places::kTowerHeight);
     };
     const auto noticed_for = [&](const places::Stay& stay) { return by_tower({seen_by(stay)}); };
-    places::Stay under = make_stay(land, site, 30, 60);
+    places::Stay under = make_stay(land, fit, 30, 60);
     under.at.y -= 40;
-    places::Stay far = make_stay(land, site, 30, 60);
+    places::Stay far = make_stay(land, fit, 30, 60);
     far.at.x += places::kMaxNoticeDistance;
     const places::Viewpoints two = {
-        seen_by(make_stay(land, site, 30, 6)),
-        seen_by(make_stay(land, site, 40, 6)),
+        seen_by(make_stay(land, fit, 30, 6)),
+        seen_by(make_stay(land, fit, 40, 6)),
     };
-    expect(noticed_for(make_stay(land, site, 30, 10)) == 10.0F && noticed_for(under) == 0.0F &&
+    expect(noticed_for(make_stay(land, fit, 30, 10)) == 10.0F && noticed_for(under) == 0.0F &&
                noticed_for(far) == 0.0F && by_tower(two) == 12.0F,
            "a tower is noticed while a player is near, but not from underground or far away");
 
     // From 500 m a tower is noticed, but something 5 m high is not.
-    const places::Stay off = make_stay(land, site, 1000, 60);
+    const places::Stay off = make_stay(land, fit, 1000, 60);
     const Cell roof = {top.x, top.y - places::kTowerHeight + 10, top.z};
     expect(noticed_for(off) == 60.0F &&
                places::get_noticed_seconds(land, {seen_by(off)}, roof, 10) == 0.0F &&
-               places::get_noticed_seconds(land, {seen_by(make_stay(land, site, 400, 60))}, roof,
+               places::get_noticed_seconds(land, {seen_by(make_stay(land, fit, 400, 60))}, roof,
                                            10) == 60.0F,
            "a low object is noticed only from nearer than a tower");
 
     // Walking back and forth counts as one place, for the whole time.
     places::Trail to_and_fro;
     for (std::uint32_t time = 0; time < 40; ++time) {
-        places::Stay stay = make_stay(land, site, 0, 1);
+        places::Stay stay = make_stay(land, fit, 0, 1);
         stay.at.x = (world::divide_down(stay.at.x, 128) * 128) + (time % 2 == 0 ? 10 : 60);
         stay.arrival_seconds = time;
         to_and_fro.stays.push_back(stay);
@@ -1837,7 +1837,7 @@ void check_trails() {
 
     // A memory halves in an hour, and is gone in the end.
     places::Trail trail_by;
-    trail_by.stays = {make_stay(land, site, 30, 60)};
+    trail_by.stays = {make_stay(land, fit, 30, 60)};
     trail_by.seconds_played = 60 + (60 * 60);
     places::Viewpoints an_hour_ago;
     places::add_viewpoints(an_hour_ago, trail_by, found.from, kFurthest);
@@ -1852,65 +1852,66 @@ void check_trails() {
            "what a player saw counts half after an hour, and is forgotten in the end");
 
     // Nine seconds is too short to matter.
-    const places::Viewpoints moment = {seen_by(make_stay(land, site, 30, 9))};
-    const std::optional<SiteAndWay> same = find_site_from(land, found.from, moment);
-    expect(same && same->site.envelope.low == site.envelope.low && same->noticed == 9.0F,
-           "a site that is hardly noticeable is found as if nobody had been there");
-    // Everything can be seen from here on this land, so the least noticed site
+    const places::Viewpoints moment = {seen_by(make_stay(land, fit, 30, 9))};
+    const std::optional<PlaceAndWay> same = find_place_from(land, found.from, moment);
+    expect(same && same->fit.envelope.low == fit.envelope.low && same->noticed == 9.0F,
+           "a place that is hardly noticeable is found as if nobody had been there");
+    // Everything can be seen from here on this land, so the least noticed place
     // is found.
-    places::Viewpoints now = {seen_by(make_stay(land, site, 30, 60))};
-    places::add_current_viewpoint(now, world::make_position(make_stay(land, site, 30, 0).at));
-    const std::optional<SiteAndWay> least = find_site_from(land, found.from, now);
+    places::Viewpoints now = {seen_by(make_stay(land, fit, 30, 60))};
+    places::add_current_viewpoint(now, world::make_position(make_stay(land, fit, 30, 0).at));
+    const std::optional<PlaceAndWay> least = find_place_from(land, found.from, now);
     expect(least && least->noticed <= by_tower(now),
-           "with no better choice, the least noticeable site is found");
+           "with no better choice, the least noticeable place is found");
 }
 
 void check_places() {
-    const Found& found = get_found_site();
+    const Found& found = get_found_place();
     const world::Land& land = found.land;
     const world::Cell hill = found.from;
-    places::PlacedSites places;
+    places::Places places;
     places::Player player;
     player.number = 7;
     player.start = found.start;
     const Cell about(2 * kFurthest, 0, 2 * kFurthest);
     for (int wanted = 0; wanted < 2; ++wanted) {
-        if (const std::optional<SiteAndWay> next =
-                find_site_from(land, hill, {}, places.get_areas(hill - about, hill + about))) {
+        if (const std::optional<PlaceAndWay> next =
+                find_place_from(land, hill, {}, places.get_areas(hill - about, hill + about))) {
             const places::Placement placement = {
                 .plan = "hall",
                 .area = next->area,
-                .seed = places::make_site_seed(next->area),
+                .seed = places::make_place_seed(next->area),
             };
-            const places::SiteId id = places.get_sites().size() + 1;
+            const places::PlaceId id = places.get_places().size() + 1;
             places.add(id, placement);
-            places.put(std::make_shared<places::PlacedSite>(
-                places::make_placed_site(*check::get_dungeons(), land, id, placement)));
+            places.put(std::make_shared<places::Place>(
+                places::make_place(*check::get_dungeons(), land, id, placement)));
         }
     }
-    expect(places.get_sites().size() == 2 && places.find(1) != nullptr && places.find(2) != nullptr,
-           "a second site avoids the first");
-    if (places.get_sites().size() < 2) {
+    expect(places.get_places().size() == 2 && places.find(1) != nullptr &&
+               places.find(2) != nullptr,
+           "a second place avoids the first");
+    if (places.get_places().size() < 2) {
         return;
     }
-    const places::PlacedSite& first = *places.find(1)->made;
-    const places::PlacedSite& second = *places.find(2)->made;
+    const places::Place& first = *places.find(1)->made;
+    const places::Place& second = *places.find(2)->made;
     const world::Box a = first.placement.area;
     const world::Box b = second.placement.area;
     expect(a.low.x + a.size.x <= b.low.x || b.low.x + b.size.x <= a.low.x ||
                a.low.z + a.size.z <= b.low.z || b.low.z + b.size.z <= a.low.z,
-           "sites are placed apart");
+           "places are placed apart");
 
-    const places::Site& site = first.site;
+    const places::Fit& fit = first.fit;
     const dungeon::GeneratedDungeon made =
-        check::get_dungeons()->generate("hall", first.placement.seed, site.envelope, site.cutting);
-    const world::Box cut = dungeon::get_cutting_air(site.envelope, site.cutting);
+        check::get_dungeons()->generate("hall", first.placement.seed, fit.envelope, fit.cutting);
+    const world::Box cut = dungeon::get_cutting_air(fit.envelope, fit.cutting);
     std::size_t grouped = 0;
     // No two groups may have the same id.
     std::set<std::uint64_t> group_ids;
-    for (const places::PlacedSite* placed_site : {&first, &second}) {
-        for (const places::PlacedSite::Group& group : placed_site->groups) {
-            grouped += placed_site == &first ? group.pieces.size() : 0;
+    for (const places::Place* place : {&first, &second}) {
+        for (const places::Place::Group& group : place->groups) {
+            grouped += place == &first ? group.pieces.size() : 0;
             group_ids.insert(group.id);
         }
     }
@@ -1918,12 +1919,12 @@ void check_places() {
                grouped == first.dungeon.pieces.size() && find_portals(first.dungeon).size() == 1 &&
                first.hole.low == cut.low && first.hole.size == cut.size &&
                group_ids.size() == first.groups.size() + second.groups.size(),
-           "a placed site has its dungeon and tower in groups, a hole over its cutting, and ids of "
+           "a place has its dungeon and tower in groups, a hole over its cutting, and ids of "
            "its own");
 
-    // The outside of a site must have the same pieces as the whole site has
+    // The outside of a place must have the same pieces as the whole place has
     // there.
-    const places::PlacedSite outside =
+    const places::Place outside =
         places::make_placed_exterior(*check::get_dungeons(), found.land, 1, first.placement);
     const auto among_whole = [&](const world::Piece& piece) {
         return std::ranges::any_of(first.dungeon.pieces, [&](const world::Piece& each) {
@@ -1933,22 +1934,23 @@ void check_places() {
                    each.size.z == piece.size.z;
         });
     };
-    const std::size_t walls = 2 * site.cutting.wall_tops.size();
-    expect(!outside.is_complete && first.is_complete && outside.id == 1 &&
-               outside.dungeon.pieces.size() >= walls + 3 + site.tower.size() &&
-               outside.dungeon.pieces.size() <= walls + 4 + site.tower.size() &&
-               outside.dungeon.pieces.size() < first.dungeon.pieces.size() &&
-               std::ranges::all_of(outside.dungeon.pieces, among_whole) &&
-               outside.dungeon.objects.empty() && outside.dungeon.spaces.size() == 1 &&
-               outside.dungeon.open_space_count == 1 && outside.hole == first.hole &&
-               outside.site == first.site,
-           "a site seen from outside has the same cutting, exit block, tower and hole as the whole "
-           "site");
+    const std::size_t walls = 2 * fit.cutting.wall_tops.size();
+    expect(
+        !outside.is_complete && first.is_complete && outside.id == 1 &&
+            outside.dungeon.pieces.size() >= walls + 3 + fit.tower.size() &&
+            outside.dungeon.pieces.size() <= walls + 4 + fit.tower.size() &&
+            outside.dungeon.pieces.size() < first.dungeon.pieces.size() &&
+            std::ranges::all_of(outside.dungeon.pieces, among_whole) &&
+            outside.dungeon.objects.empty() && outside.dungeon.spaces.size() == 1 &&
+            outside.dungeon.open_space_count == 1 && outside.hole == first.hole &&
+            outside.fit == first.fit,
+        "a place seen from outside has the same cutting, exit block, tower and hole as the whole "
+        "place");
 
-    const std::vector<const places::PlacedSite::Group*> all =
+    const std::vector<const places::Place::Group*> all =
         places.find_groups_in_area(a.low, a.low + a.size);
     const auto near_groups = static_cast<std::size_t>(std::ranges::count_if(
-        all, [](const places::PlacedSite::Group* group) { return group->id >> 16U == 1; }));
+        all, [](const places::Place::Group* group) { return group->id >> 16U == 1; }));
     expect(
         near_groups == first.groups.size() &&
             places
@@ -1956,13 +1958,13 @@ void check_places() {
                 .empty(),
         "a search over a square finds exactly what is placed there");
 
-    expect(places::add_entered_site(player, 2) && !places::add_entered_site(player, 2) &&
-               places::add_finished_site(player, 1) && !places::add_finished_site(player, 1) &&
-               player.sites_entered == std::vector<places::SiteId>{2, 1} &&
-               player.sites_finished == std::vector<places::SiteId>{1},
-           "entering a site counts as visiting it, and so does finishing it");
-    places::add_to_trail(player.trail, world::make_position(site.cutting.exit));
-    places::add_to_trail(player.trail, world::make_position(site.cutting.exit));
+    expect(places::add_entered_place(player, 2) && !places::add_entered_place(player, 2) &&
+               places::add_finished_place(player, 1) && !places::add_finished_place(player, 1) &&
+               player.places_entered == std::vector<places::PlaceId>{2, 1} &&
+               player.places_finished == std::vector<places::PlaceId>{1},
+           "entering a place counts as visiting it, and so does finishing it");
+    places::add_to_trail(player.trail, world::make_position(fit.cutting.exit));
+    places::add_to_trail(player.trail, world::make_position(fit.cutting.exit));
 
     check_saving(places, player);
 }
@@ -1978,31 +1980,30 @@ template <typename T> std::optional<T> save_and_read(const T& thing) {
     return back;
 }
 
-void check_saving(const places::PlacedSites& places, places::Player player) {
-    bool same = !places.get_sites().empty();
-    for (const auto& [id, was] : places.get_sites()) {
+void check_saving(const places::Places& places, places::Player player) {
+    bool same = !places.get_places().empty();
+    for (const auto& [id, was] : places.get_places()) {
         const std::optional<places::Placement> kept = save_and_read(was.placement);
         same = same && kept == was.placement;
         if (!same) {
             break;
         }
-        // The land may have the site's own hole by now.
-        world::Land land = get_found_site().land;
+        // The land may have the place's own hole by now.
+        world::Land land = get_found_place().land;
         land.holes.push_back(was.made->hole);
-        const places::PlacedSite is =
-            places::make_placed_site(*check::get_dungeons(), land, id, *kept);
-        same = is.site == was.made->site &&
-               has_same_pieces(was.made->dungeon.pieces, is.dungeon.pieces);
+        const places::Place is = places::make_place(*check::get_dungeons(), land, id, *kept);
+        same =
+            is.fit == was.made->fit && has_same_pieces(was.made->dungeon.pieces, is.dungeon.pieces);
     }
-    expect(same, "a saved site is read back, and makes the same dungeon");
-    places::Placement not_a_site;
+    expect(same, "a saved place is read back, and makes the same dungeon");
+    places::Placement not_a_place;
     const std::optional<record::Value> wrong_plan = record::read_text(R"({"plan": 1})");
-    expect(!record::read_value(record::Value(std::uint64_t{1}), not_a_site) && wrong_plan &&
-               !record::read_value(*wrong_plan, not_a_site),
-           "a value that is not a saved site is refused");
+    expect(!record::read_value(record::Value(std::uint64_t{1}), not_a_place) && wrong_plan &&
+               !record::read_value(*wrong_plan, not_a_place),
+           "a value that is not a saved place is refused");
     const std::optional<places::Player> again = save_and_read(player);
-    expect(again && again->number == 7 && again->sites_entered == player.sites_entered &&
-               again->sites_finished == player.sites_finished &&
+    expect(again && again->number == 7 && again->places_entered == player.places_entered &&
+               again->places_finished == player.places_finished &&
                again->trail.seconds_played == player.trail.seconds_played &&
                again->trail.stays.size() == player.trail.stays.size() &&
                !player.trail.stays.empty() &&
@@ -2011,11 +2012,11 @@ void check_saving(const places::PlacedSites& places, places::Player player) {
                places::is_valid(*again) && record::make_value(*again) == record::make_value(player),
            "a saved player is read back, with the trail");
     places::Player unsound = player;
-    unsound.sites_finished.push_back(3);
+    unsound.places_finished.push_back(3);
     places::Player overlong = player;
     overlong.trail.stays.back().seconds = overlong.trail.seconds_played + 1;
     expect(!places::is_valid(unsound) && !places::is_valid(overlong),
-           "a player that finished a site without entering it, or stayed longer than the time "
+           "a player that finished a place without entering it, or stayed longer than the time "
            "played, is invalid");
 }
 
@@ -2040,7 +2041,7 @@ int main() {
         check_land_holes();
         check_level_map();
         check_finding_rooms();
-        check_sites();
+        check_fits();
         check_trails();
         check_ways_on_foot();
         check_places();

@@ -18,8 +18,8 @@ namespace places {
 
 namespace {
 
-constexpr std::uint64_t make_group_id(SiteId site, std::size_t index) {
-    return (site << 16U) | index;
+constexpr std::uint64_t make_group_id(PlaceId place, std::size_t index) {
+    return (place << 16U) | index;
 }
 
 bool is_overlapping(world::Cell a_low, world::Cell a_high, world::Cell b_low, world::Cell b_high) {
@@ -48,15 +48,15 @@ world::Box join(const world::Box& a, const world::Box& b) {
 
 namespace {
 
-PlacedSite build_placed_site(SiteId id, const Placement& placement, Site site, world::Level dungeon,
-                             bool is_complete) {
-    PlacedSite placed;
+Place build_place(PlaceId id, const Placement& placement, Fit fit, world::Level dungeon,
+                  bool is_complete) {
+    Place placed;
     placed.id = id;
     placed.placement = placement;
     placed.is_complete = is_complete;
     placed.dungeon = std::move(dungeon);
-    placed.hole = get_cutting_air(site.envelope, site.cutting);
-    placed.site = std::move(site);
+    placed.hole = get_cutting_air(fit.envelope, fit.cutting);
+    placed.fit = std::move(fit);
     for (auto& [chunk, pieces] : split_by_chunk(placed.dungeon.pieces)) {
         world::Box area = get_area(pieces.front());
         for (const world::Piece& piece : pieces) {
@@ -82,39 +82,39 @@ bool is_valid(const Placement& placement) {
            size.x > 0 && size.x <= kWidest && size.y == 0 && size.z > 0 && size.z <= kWidest;
 }
 
-std::optional<Site> make_site(const dungeon::Generator& dungeons, const world::Land& land,
-                              const Placement& placement) {
+std::optional<Fit> make_fit(const dungeon::Generator& dungeons, const world::Land& land,
+                            const Placement& placement) {
     const dungeon::Kind* plan = dungeons.find_kind(placement.plan);
-    return plan != nullptr && is_valid(placement) ? make_site(land, placement.area, *plan)
+    return plan != nullptr && is_valid(placement) ? make_fit(land, placement.area, *plan)
                                                   : std::nullopt;
 }
 
 namespace {
 
-Site make_site_or_throw(const dungeon::Generator& dungeons, const world::Land& land,
-                        const Placement& placement) {
-    std::optional<Site> site = make_site(dungeons, land, placement);
-    if (!site) {
-        throw std::invalid_argument("a site with this plan does not fit there");
+Fit make_fit_or_throw(const dungeon::Generator& dungeons, const world::Land& land,
+                      const Placement& placement) {
+    std::optional<Fit> fit = make_fit(dungeons, land, placement);
+    if (!fit) {
+        throw std::invalid_argument("a place with this plan does not fit there");
     }
-    return *std::move(site);
+    return *std::move(fit);
 }
 
 } // namespace
 
-PlacedSite make_placed_site(const dungeon::Generator& dungeons, const world::Land& land, SiteId id,
-                            const Placement& placement) {
-    Site site = make_site_or_throw(dungeons, land, placement);
+Place make_place(const dungeon::Generator& dungeons, const world::Land& land, PlaceId id,
+                 const Placement& placement) {
+    Fit fit = make_fit_or_throw(dungeons, land, placement);
     dungeon::GeneratedDungeon made =
-        make_site_dungeon(dungeons, placement.plan, site, placement.seed);
-    return build_placed_site(id, placement, std::move(site), std::move(made.level), true);
+        make_place_dungeon(dungeons, placement.plan, fit, placement.seed);
+    return build_place(id, placement, std::move(fit), std::move(made.level), true);
 }
 
-PlacedSite make_placed_exterior(const dungeon::Generator& dungeons, const world::Land& land,
-                                SiteId id, const Placement& placement) {
-    Site site = make_site_or_throw(dungeons, land, placement);
-    world::Level exterior = make_site_exterior(site);
-    return build_placed_site(id, placement, std::move(site), std::move(exterior), false);
+Place make_placed_exterior(const dungeon::Generator& dungeons, const world::Land& land, PlaceId id,
+                           const Placement& placement) {
+    Fit fit = make_fit_or_throw(dungeons, land, placement);
+    world::Level exterior = make_place_exterior(fit);
+    return build_place(id, placement, std::move(fit), std::move(exterior), false);
 }
 
 std::vector<world::Sector> get_columns(const world::Box& area) {
@@ -131,42 +131,42 @@ std::vector<world::Sector> get_columns(const world::Box& area) {
     return columns;
 }
 
-void PlacedSites::insert(KnownSite site) {
-    const SiteId id = site.id;
+void Places::insert(KnownPlace place) {
+    const PlaceId id = place.id;
     static_cast<void>(remove(id));
-    for (const world::Sector column : get_columns(site.placement.area)) {
+    for (const world::Sector column : get_columns(place.placement.area)) {
         ids_by_column_[column].push_back(id);
     }
-    sites_.emplace(id, std::move(site));
+    places_.emplace(id, std::move(place));
 }
 
-void PlacedSites::add(SiteId id, const Placement& placement) {
+void Places::add(PlaceId id, const Placement& placement) {
     insert({.id = id, .placement = placement, .made = nullptr});
 }
 
-void PlacedSites::put(const std::shared_ptr<const PlacedSite>& made) {
+void Places::put(const std::shared_ptr<const Place>& made) {
     insert({.id = made->id, .placement = made->placement, .made = made});
 }
 
-void PlacedSites::remove_invalid(SiteId id) {
+void Places::remove_invalid(PlaceId id) {
     static_cast<void>(remove(id));
     invalid_.insert(id);
 }
 
-bool PlacedSites::remove(SiteId id) {
-    const auto found = sites_.find(id);
-    if (found == sites_.end()) {
+bool Places::remove(PlaceId id) {
+    const auto found = places_.find(id);
+    if (found == places_.end()) {
         return false;
     }
     for (const world::Sector column : get_columns(found->second.placement.area)) {
         std::erase(ids_by_column_[column], id);
     }
-    sites_.erase(found);
+    places_.erase(found);
     return true;
 }
 
-const KnownSite* PlacedSites::find_or_load(SiteId id) {
-    if (const KnownSite* loaded = find(id)) {
+const KnownPlace* Places::find_or_load(PlaceId id) {
+    if (const KnownPlace* loaded = find(id)) {
         return loaded;
     }
     if (storage_ == nullptr || invalid_.contains(id)) {
@@ -181,7 +181,7 @@ const KnownSite* PlacedSites::find_or_load(SiteId id) {
     return find(id);
 }
 
-bool PlacedSites::load_area(world::Cell low, world::Cell high) {
+bool Places::load_area(world::Cell low, world::Cell high) {
     if (storage_ == nullptr) {
         return false;
     }
@@ -194,7 +194,7 @@ bool PlacedSites::load_area(world::Cell low, world::Cell high) {
             if (!loaded_columns_.insert(column).second) {
                 continue;
             }
-            for (const SiteId id : storage_->get_ids(column)) {
+            for (const PlaceId id : storage_->get_ids(column)) {
                 found_new = (find(id) == nullptr && find_or_load(id) != nullptr) || found_new;
             }
         }
@@ -202,39 +202,39 @@ bool PlacedSites::load_area(world::Cell low, world::Cell high) {
     return found_new;
 }
 
-std::vector<const KnownSite*> PlacedSites::find_in_area(world::Cell low, world::Cell high) const {
-    std::vector<SiteId> ids;
+std::vector<const KnownPlace*> Places::find_in_area(world::Cell low, world::Cell high) const {
+    std::vector<PlaceId> ids;
     for (std::int32_t south = world::divide_down(low.z, world::kSectorCells);
          south <= world::divide_down(high.z - 1, world::kSectorCells); ++south) {
         for (std::int32_t east = world::divide_down(low.x, world::kSectorCells);
              east <= world::divide_down(high.x - 1, world::kSectorCells); ++east) {
-            if (const auto sites = ids_by_column_.find({east, 0, south});
-                sites != ids_by_column_.end()) {
-                ids.insert(ids.end(), sites->second.begin(), sites->second.end());
+            if (const auto places = ids_by_column_.find({east, 0, south});
+                places != ids_by_column_.end()) {
+                ids.insert(ids.end(), places->second.begin(), places->second.end());
             }
         }
     }
     std::ranges::sort(ids);
     const auto duplicates = std::ranges::unique(ids);
     ids.erase(duplicates.begin(), duplicates.end());
-    std::vector<const KnownSite*> sites;
-    for (const SiteId id : ids) {
-        const KnownSite& site = sites_.at(id);
-        if (is_overlapping(site.placement.area, low, high)) {
-            sites.push_back(&site);
+    std::vector<const KnownPlace*> places;
+    for (const PlaceId id : ids) {
+        const KnownPlace& place = places_.at(id);
+        if (is_overlapping(place.placement.area, low, high)) {
+            places.push_back(&place);
         }
     }
-    return sites;
+    return places;
 }
 
-std::vector<const PlacedSite::Group*> PlacedSites::find_groups_in_area(world::Cell low,
-                                                                       world::Cell high) const {
-    std::vector<const PlacedSite::Group*> groups;
-    for (const KnownSite* site : find_in_area(low, high)) {
-        if (!site->made) {
+std::vector<const Place::Group*> Places::find_groups_in_area(world::Cell low,
+                                                             world::Cell high) const {
+    std::vector<const Place::Group*> groups;
+    for (const KnownPlace* place : find_in_area(low, high)) {
+        if (!place->made) {
             continue;
         }
-        for (const PlacedSite::Group& group : site->made->groups) {
+        for (const Place::Group& group : place->made->groups) {
             if (is_overlapping(group.area, low, high)) {
                 groups.push_back(&group);
             }
@@ -243,44 +243,45 @@ std::vector<const PlacedSite::Group*> PlacedSites::find_groups_in_area(world::Ce
     return groups;
 }
 
-std::vector<world::Box> PlacedSites::get_areas(world::Cell low, world::Cell high) {
+std::vector<world::Box> Places::get_areas(world::Cell low, world::Cell high) {
     static_cast<void>(load_area(low, high));
     std::vector<world::Box> areas;
-    for (const KnownSite* site : find_in_area(low, high)) {
-        areas.push_back(site->placement.area);
+    for (const KnownPlace* place : find_in_area(low, high)) {
+        areas.push_back(place->placement.area);
     }
     return areas;
 }
 
 namespace {
 
-bool has_site(const std::vector<SiteId>& sites, SiteId site) {
-    return std::ranges::find(sites, site) != sites.end();
+bool has_place(const std::vector<PlaceId>& places, PlaceId place) {
+    return std::ranges::find(places, place) != places.end();
 }
 
 } // namespace
 
-bool add_entered_site(Player& player, SiteId site) {
-    if (has_site(player.sites_entered, site)) {
+bool add_entered_place(Player& player, PlaceId place) {
+    if (has_place(player.places_entered, place)) {
         return false;
     }
-    player.sites_entered.push_back(site);
+    player.places_entered.push_back(place);
     return true;
 }
 
-bool add_finished_site(Player& player, SiteId site) {
-    static_cast<void>(add_entered_site(player, site));
-    if (has_site(player.sites_finished, site)) {
+bool add_finished_place(Player& player, PlaceId place) {
+    static_cast<void>(add_entered_place(player, place));
+    if (has_place(player.places_finished, place)) {
         return false;
     }
-    player.sites_finished.push_back(site);
+    player.places_finished.push_back(place);
     return true;
 }
 
 bool is_valid(const Player& player) {
-    return !has_site(player.sites_entered, 0) &&
-           std::ranges::all_of(player.sites_finished,
-                               [&](SiteId site) { return has_site(player.sites_entered, site); }) &&
+    return !has_place(player.places_entered, 0) &&
+           std::ranges::all_of(
+               player.places_finished,
+               [&](PlaceId place) { return has_place(player.places_entered, place); }) &&
            std::ranges::all_of(player.trail.stays, [&](const Stay& stay) {
                return stay.arrival_seconds + std::uint64_t{stay.seconds} <=
                       player.trail.seconds_played;

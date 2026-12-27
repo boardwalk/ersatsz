@@ -1,8 +1,8 @@
 #pragma once
 
 #include "dungeon/generator.h"
+#include "places/fit.h"
 #include "places/places.h"
-#include "places/site.h"
 #include "places/spots.h"
 #include "places/trail.h"
 #include "script/scripts.h"
@@ -50,7 +50,7 @@ public:
         WorldAccess& operator=(WorldAccess&&) = delete;
 
         [[nodiscard]] virtual const world::Land& get_land() const = 0;
-        [[nodiscard]] virtual places::PlacedSites& get_placed_sites() = 0;
+        [[nodiscard]] virtual places::Places& get_places() = 0;
         [[nodiscard]] virtual std::vector<std::uint64_t> get_players() const = 0;
         [[nodiscard]] virtual std::optional<Player> find_player(std::uint64_t number) const = 0;
         // The places players have seen near a point. `reach` is in cells.
@@ -58,9 +58,9 @@ public:
                                                                  std::int32_t reach) const = 0;
         [[nodiscard]] virtual double get_world_time() const = 0;
         [[nodiscard]] virtual bool has_kind(std::string_view kind) const = 0;
-        // Adds an object of this kind, which brings the site.
-        virtual places::SiteId add_site(std::string_view kind, const places::Placement& placement,
-                                        const places::Site& site) = 0;
+        // Adds an object of this kind, which brings the place.
+        virtual places::PlaceId add_place(std::string_view kind, const places::Placement& placement,
+                                          const places::Fit& fit) = 0;
     };
 
     Planner(WorldAccess& access, script::SharedScripts scripts, dungeon::SharedGenerator dungeons);
@@ -81,13 +81,13 @@ public:
     void remove_player(std::uint64_t player);
 
 private:
-    // `site` is set once it has been worked out.
+    // `fit` is set once it has been worked out.
     struct SpotState {
         places::Spot spot;
-        std::optional<places::Site> site;
+        std::optional<places::Fit> fit;
     };
     using Spots = work::Task<std::vector<places::Spot>>;
-    using Way = work::Task<std::optional<places::Site>>;
+    using Way = work::Task<std::optional<places::Fit>>;
     // A turn in progress. `pending` is what it waits for, and `way_target` the
     // spot that a pending way leads to.
     struct Turn {
@@ -106,8 +106,8 @@ private:
     void continue_turn();
     void resume(int values);
     void end_turn(double wait);
-    std::optional<places::SiteId> fill_spot(std::string_view kind, SpotState& held);
-    [[nodiscard]] world::Position get_middle(const places::KnownSite& site) const;
+    std::optional<places::PlaceId> fill_spot(std::string_view kind, SpotState& held);
+    [[nodiscard]] world::Position get_middle(const places::KnownPlace& place) const;
 
     WorldAccess& access_;
     dungeon::SharedGenerator dungeons_;

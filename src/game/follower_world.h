@@ -1,8 +1,8 @@
 #pragma once
 
 #include "game/messages.h"
+#include "game/place_maker.h"
 #include "game/simulation_types.h"
-#include "game/site_maker.h"
 #include "land/land.h"
 #include "places/places.h"
 #include "script/scripts.h"
@@ -18,7 +18,7 @@ namespace game {
 sim::GroundSource make_land_ground(const world::Land& land);
 
 // `places` must outlive the result.
-sim::PlacedSource make_site_lookup(const places::PlacedSites& places);
+sim::PlacedSource make_place_lookup(const places::Places& places);
 
 // A client's copy of the world, kept in step by the host's changes and inputs.
 // A physics::Runtime and the land's map must outlive it.
@@ -49,19 +49,19 @@ public:
     [[nodiscard]] const Simulation& get_simulation() const {
         return *simulation_;
     }
-    // The land has a hole at each site.
+    // The land has a hole at each place.
     [[nodiscard]] const world::Level& get_level() const {
         return level_;
     }
 
 private:
-    [[nodiscard]] bool put_site(const SiteAdded& sited);
-    void update_sites();
+    [[nodiscard]] bool put_place(const PlaceAdded& sited);
+    void update_places();
     [[nodiscard]] bool replace_scripts(std::uint32_t version);
 
     world::Level level_;
-    places::PlacedSites placed_sites_;
-    SiteMaker site_maker_;
+    places::Places places_;
+    PlaceMaker place_maker_;
     std::map<std::uint32_t, sim::SharedKinds> coming_kinds_;
     std::unique_ptr<Simulation> simulation_;
 };

@@ -24,8 +24,8 @@ using ClientMessage = std::variant<Input, LookUpdate, Follow, FollowProgress, ga
 using HostMessage =
     std::variant<FollowStarted, TickUpdate, FollowStopped, SeatAssigned, SeatCleared,
                  game::WorldInfo, game::AccountsInfo, game::LoginAccepted, game::LoginDenied,
-                 game::CharacterList, game::Welcome, game::JoinRefused, game::SiteShown,
-                 game::SiteHidden, game::ScriptsComing, game::CommandAnswer>;
+                 game::CharacterList, game::Welcome, game::JoinRefused, game::PlaceShown,
+                 game::PlaceHidden, game::ScriptsComing, game::CommandAnswer>;
 
 } // namespace session
 
@@ -42,7 +42,7 @@ void prepare_follower_world(FollowerWorld& world, const session::HostMessage& me
 // False for a level that has no recipe.
 [[nodiscard]] bool can_encode(const session::HostMessage& message);
 
-// Rebuilds the levels that arrive as recipes, and checks sites.
+// Rebuilds the levels that arrive as recipes, and checks places.
 class MessageRestorer {
 public:
     explicit MessageRestorer(std::string map_path);

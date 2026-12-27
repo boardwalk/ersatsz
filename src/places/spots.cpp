@@ -1,8 +1,8 @@
 #include "places/spots.h"
 
 #include "land/land.h"
+#include "places/fit.h"
 #include "places/rooms.h"
-#include "places/site.h"
 #include "places/trail.h"
 
 #include <algorithm>
@@ -13,14 +13,14 @@
 
 namespace places {
 
-std::optional<SiteKind> find_kind(const dungeon::Generator& dungeons, std::string_view name) {
+std::optional<PlaceKind> find_kind(const dungeon::Generator& dungeons, std::string_view name) {
     const dungeon::Kind* dungeon = dungeons.find_kind(name);
     if (dungeon == nullptr) {
         return std::nullopt;
     }
-    return SiteKind{
+    return PlaceKind{
         .dungeon = *dungeon,
-        .room_size = get_site_room_size(*dungeon),
+        .room_size = get_place_room_size(*dungeon),
         .max_unevenness = 40 * world::kStepsPerMetre,
         .height = kTowerHeight,
         .has_west_entrance = true,
@@ -33,7 +33,7 @@ std::vector<Spot> SpotSearch::find_spots() const {
     const float eye =
         (static_cast<float>(ground) / static_cast<float>(world::kStepsPerMetre)) + kEyeHeight;
     std::vector<Spot> spots;
-    for (const SiteKind& kind : kinds) {
+    for (const PlaceKind& kind : kinds) {
         const RoomQuery query{
             .from = from,
             .min_distance = min_distance,

@@ -7,14 +7,14 @@
 #include "game/column_store.h"
 #include "game/commands.h"
 #include "game/object_messages.h"
+#include "game/place_maker.h"
 #include "game/planner.h"
 #include "game/seam.h"
-#include "game/site_maker.h"
 #include "land/land.h"
 #include "land/map_land.h"
 #include "physics/runtime.h"
+#include "places/fit.h"
 #include "places/places.h"
-#include "places/site.h"
 #include "places/trail.h"
 #include "record/value.h"
 #include "script/scripts.h"
@@ -51,16 +51,16 @@ using ScriptSource = std::function<script::SharedScripts()>;
 
 // The state of the world besides its level.
 struct WorldState {
-    std::unique_ptr<places::PlacedSites> places;
+    std::unique_ptr<places::Places> places;
     // As loaded, until the simulation takes them.
     std::optional<sim::ObjectsState> objects;
     double time = 0.0; // world time, in seconds
     timing::TickRate tick_rate;
     std::unique_ptr<store::Store> store;
-    std::unique_ptr<places::SiteStorage> stored_sites;
-    // The sites that were placed since the last save, and since the world was opened.
-    std::set<places::SiteId> unsaved_sites;
-    std::set<places::SiteId> new_sites;
+    std::unique_ptr<places::PlaceStorage> stored_places;
+    // The places added since the last save, and since the world was opened.
+    std::set<places::PlaceId> unsaved_places;
+    std::set<places::PlaceId> new_places;
     std::optional<world::Cell> start;
     // Mixed into the passwords of accounts (account/account.h).
     account::Realm realm{};
@@ -200,17 +200,17 @@ private:
     void move_player(ActivePlayer& active, const world::Position& feet);
     // Does not wait for the disk.
     void save();
-    [[nodiscard]] const std::map<places::SiteId, places::KnownSite>& get_sites() const;
-    struct ClientSites;
-    [[nodiscard]] bool make_site(places::SiteId id, const places::Placement& placement);
-    // Adds an object of this kind at once, and its site a second later.
-    places::SiteId add_site(std::string kind, const places::Placement& placement,
-                            const places::Site& site);
-    [[nodiscard]] bool is_placed(const places::KnownSite& site) const;
-    void finish_coming_sites();
-    void finish_site(places::SiteId id);
-    void load_sites_near(const world::Position& at);
-    void load_sites_near_players();
+    [[nodiscard]] const std::map<places::PlaceId, places::KnownPlace>& get_places() const;
+    struct ClientPlaces;
+    [[nodiscard]] bool make_fit(places::PlaceId id, const places::Placement& placement);
+    // Adds an object of this kind at once, and its place a second later.
+    places::PlaceId add_place(std::string kind, const places::Placement& placement,
+                              const places::Fit& fit);
+    [[nodiscard]] bool is_placed(const places::KnownPlace& place) const;
+    void finish_coming_places();
+    void finish_place(places::PlaceId id);
+    void load_places_near(const world::Position& at);
+    void load_places_near_players();
     // Creates what the world places in the columns near players, if they are new or
     // were forgotten.
     void fill_bare_columns();
@@ -230,9 +230,9 @@ private:
     std::uint32_t prepare_scripts(script::Scripts scripts);
     void send_coming_scripts(session::ClientId client);
     void replace_scripts(ComingScripts coming);
-    // Sends each client the sites that its players can see.
-    void send_sites();
-    void send_sites_to(session::ClientId client, ClientSites& sites);
+    // Sends each client the places that its players can see.
+    void send_places();
+    void send_places_to(session::ClientId client, ClientPlaces& told);
     void update_ground();
     void handle_rule_messages();
     [[nodiscard]] ActivePlayer* find_named_player(const sim::Message& message,
@@ -241,7 +241,7 @@ private:
 
     // Declared first so that it is destroyed last: other members read from it.
     std::shared_ptr<const land::MapLand> map_;
-    // The land has a hole at each site.
+    // The land has a hole at each place.
     world::Level level_;
     Recipe recipe_;
     script::SharedScripts scripts_;
@@ -252,28 +252,28 @@ private:
     session::Server* server_ = nullptr;
     std::map<session::ClientId, ClientInfo> clients_;
     bool bot_;
-    // Sites that are placed at a later tick, with that tick.
-    std::map<places::SiteId, std::uint64_t> coming_sites_;
-    std::shared_ptr<SharedSites> shared_sites_;
-    SiteMaker site_maker_;
-    // Raised whenever there are more sites, or one is made.
-    std::uint64_t sites_version_ = 0;
-    struct FollowerSites {
-        std::set<places::SiteId> wanted;
-        std::map<places::SiteId, places::Placement> coming;
+    // Places whose ground comes at a later tick, with that tick.
+    std::map<places::PlaceId, std::uint64_t> coming_places_;
+    std::shared_ptr<SharedPlaces> shared_places_;
+    PlaceMaker place_maker_;
+    // Raised whenever there are more places, or one is made.
+    std::uint64_t places_version_ = 0;
+    struct FollowerPlaces {
+        std::set<places::PlaceId> wanted;
+        std::map<places::PlaceId, places::Placement> coming;
     };
-    [[nodiscard]] FollowerSites find_follower_sites(const std::vector<PartId>& parts) const;
-    // The sites that a client simulates and draws, and those it was told may come.
-    struct ClientSites {
-        std::set<places::SiteId> followed;
-        std::set<places::SiteId> announced;
+    [[nodiscard]] FollowerPlaces find_follower_places(const std::vector<PartId>& parts) const;
+    // The places that a client simulates and draws, and those it was told may come.
+    struct ClientPlaces {
+        std::set<places::PlaceId> followed;
+        std::set<places::PlaceId> announced;
         std::vector<PartId> followed_parts;
         std::uint64_t followed_version = 0;
-        std::map<places::SiteId, bool> shown; // true if whole
+        std::map<places::PlaceId, bool> shown; // true if whole
         std::vector<world::Cell> positions;
         std::uint64_t shown_version = 0;
     };
-    std::map<session::ClientId, ClientSites> client_sites_;
+    std::map<session::ClientId, ClientPlaces> client_places_;
     std::uint64_t ticks_since_save_ = 0;
     physics::Runtime runtime_;
     std::map<std::string, LoginDelay, std::less<>> login_delays_;

@@ -27,7 +27,7 @@ A client only holds some parts of the simulation: those that its players' charac
 A `TickUpdate` covers only the parts that the client holds. It is applied in this order:
 
 1. `dropped_parts`: drop the parts that the client no longer holds.
-2. `changes`: apply what was done since the last tick. First come changes to parts that the client held and still holds, then what the game itself adds for the parts now held, such as sites. It may also tell clients of sites that they will need soon (`SiteComing`), which changes nothing in the simulation. If a change switches to scripts that the client does not have yet, the tick waits until they come.
+2. `changes`: apply what was done since the last tick. First come changes to parts that the client held and still holds, then what the game itself adds for the parts now held, such as places. It may also tell clients of places that they will need soon (`PlaceComing`), which changes nothing in the simulation. If a change switches to scripts that the client does not have yet, the tick waits until they come.
 3. `full_parts`: replace these parts completely. They are new to the client, or a change to them also involved a part that it does not hold.
 4. `empty_parts`: start holding these parts, which have nothing in them yet.
 5. `start_changes`: apply what the host changed as the tick began, such as columns that woke and ids that were granted.
@@ -65,4 +65,4 @@ An input that arrives after its tick is used in the next one. If no input arrive
 
 Each message is written as its name and its fields, in CBOR. Both ends must be the same build, so there is no support for older formats. Packets are compressed with a dictionary made from one empty message of each type, so it is always up to date.
 
-Levels and sites are not sent whole. The client rebuilds them from their recipes (`game::MessageRestorer`).
+Levels and places are not sent whole. The client rebuilds them from their recipes (`game::MessageRestorer`).

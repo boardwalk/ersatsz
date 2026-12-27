@@ -90,7 +90,7 @@ void ClientTransport::receive() {
     if (connection == nullptr) {
         return;
     }
-    // Ordered messages first, because a tick may need a site that came in one.
+    // Ordered messages first, because a tick may need a place that came in one.
     for (const bool loose : {false, true}) {
         for (const std::string& wire :
              loose ? connection->take_loose_messages() : connection->take_messages()) {

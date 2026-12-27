@@ -2,8 +2,8 @@
 
 #include "account/account.h"
 #include "game/level.h"
+#include "game/place_maker.h"
 #include "game/simulation_types.h"
-#include "game/site_maker.h"
 #include "places/places.h"
 #include "record/value.h"
 #include "script/scripts.h"
@@ -97,8 +97,8 @@ struct WorldInfo {
     world::Level level;
     script::SharedScripts scripts;
     std::uint32_t scripts_version = 0;
-    // Not sent. The simulation and the view both take their sites from here.
-    std::shared_ptr<SharedSites> sites;
+    // Not sent. The simulation and the view both take their places from here.
+    std::shared_ptr<SharedPlaces> places;
 };
 
 // The scripts that a ScriptsSwitched will soon change to.
@@ -141,7 +141,7 @@ struct CommandAnswer {
 struct CharacterInfo {
     std::uint64_t number = 0;
     std::string name;
-    std::size_t sites_finished = 0;
+    std::size_t places_finished = 0;
     std::uint32_t seconds_played = 0;
     bool in_use = false;
 };
@@ -173,17 +173,17 @@ struct JoinRefused {
     static constexpr std::string_view kNameTaken = "name_taken";
 };
 
-// A site for the client to make and draw. Far ones have no insides, and are
+// A place for the client to make and draw. Far ones have no insides, and are
 // sent again when a player gets closer.
-struct SiteShown {
-    static constexpr std::string_view kName = "site_shown";
-    places::SiteId id = 0;
+struct PlaceShown {
+    static constexpr std::string_view kName = "place_shown";
+    places::PlaceId id = 0;
     places::Placement placement;
     bool is_complete = true;
 };
-struct SiteHidden {
-    static constexpr std::string_view kName = "site_hidden";
-    places::SiteId id = 0;
+struct PlaceHidden {
+    static constexpr std::string_view kName = "place_hidden";
+    places::PlaceId id = 0;
 };
 
 } // namespace game

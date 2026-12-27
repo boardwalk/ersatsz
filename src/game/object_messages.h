@@ -16,7 +16,7 @@
 #include <variant>
 #include <vector>
 
-// The objects that a level or a site has. The host adds the one that brings a site, and
+// The objects that a level or a place has. The host adds the one that brings a place, and
 // tells the partitions of the others, whose script decides what to make of them. Everything
 // is in this header so that programs without a host can use it.
 namespace game {
@@ -57,16 +57,16 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
 
 // Everything here follows from the placement and the land. The object lies at the corner of
 // the area, as low as the dungeon, and the offsets are from there. It stays for good.
-[[nodiscard]] inline sim::Object make_site_object(places::SiteId id, std::string kind,
-                                                  const places::Placement& placement,
-                                                  const places::Site& site) {
+[[nodiscard]] inline sim::Object make_place_object(places::PlaceId id, std::string kind,
+                                                   const places::Placement& placement,
+                                                   const places::Fit& fit) {
     const world::Box& area = placement.area;
-    const world::Cell corner(area.low.x, site.envelope.low.y, area.low.z);
+    const world::Cell corner(area.low.x, fit.envelope.low.y, area.low.z);
     sim::Values values;
     sim::set_value(values, "claim", world::convert_to_metres(area.size));
-    sim::set_value(values, "exit", world::convert_to_metres(site.cutting.exit - corner));
-    sim::set_value(values, "inside_from", world::convert_to_metres(site.envelope.low - corner));
-    sim::set_value(values, "inside_size", world::convert_to_metres(site.envelope.size));
+    sim::set_value(values, "exit", world::convert_to_metres(fit.cutting.exit - corner));
+    sim::set_value(values, "inside_from", world::convert_to_metres(fit.envelope.low - corner));
+    sim::set_value(values, "inside_size", world::convert_to_metres(fit.envelope.size));
     sim::set_value(values, "plan", placement.plan);
     sim::set_value(values, "seed", static_cast<double>(placement.seed));
     sim::set_value(values, sim::kDecaysAt, std::numeric_limits<double>::infinity());
@@ -80,31 +80,30 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
     };
 }
 
-// For the objects inside. Each has the site's own object as its `dungeon`.
-[[nodiscard]] inline std::vector<PartitionMessage>
-make_site_messages(const places::PlacedSite& site) {
-    std::vector<PartitionMessage> messages = make_object_messages(site.dungeon);
+// For the objects inside. Each has the place's own object as its `dungeon`.
+[[nodiscard]] inline std::vector<PartitionMessage> make_place_messages(const places::Place& place) {
+    std::vector<PartitionMessage> messages = make_object_messages(place.dungeon);
     for (PartitionMessage& each : messages) {
-        sim::set_value(each.values, "dungeon", sim::ObjectRef{.id = site.id});
+        sim::set_value(each.values, "dungeon", sim::ObjectRef{.id = place.id});
     }
     return messages;
 }
 
-// Names a free place on the ground beside the site's entrance.
+// Names a free spot on the ground beside the place's entrance.
 [[nodiscard]] inline PartitionMessage make_entrance_message(const world::Land& land,
-                                                            const places::PlacedSite& site) {
-    const world::Position corner = world::make_position(places::get_free_corner(site.site));
+                                                            const places::Place& place) {
+    const world::Position corner = world::make_position(places::get_free_corner(place.fit));
     const float ground = static_cast<float>(land::get_ground_height(land, corner)) /
                          static_cast<float>(world::kStepsPerMetre);
     const world::Position at = world::normalize(world::add_offset(corner, {0.0F, ground, 0.0F}));
     return {
         .at = at,
-        .name = "site_entrance_placed",
+        .name = "entrance_placed",
         .values =
             {
                 {"at", at},
-                {"dungeon", sim::ObjectRef{.id = site.id}},
-                {"plan", site.placement.plan},
+                {"dungeon", sim::ObjectRef{.id = place.id}},
+                {"plan", place.placement.plan},
             },
     };
 }

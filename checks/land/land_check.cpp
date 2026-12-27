@@ -5,8 +5,8 @@
 #include "land/land.h"
 #include "land/map.h"
 #include "physics/runtime.h"
+#include "places/fit.h"
 #include "places/places.h"
-#include "places/site.h"
 #include "render/scene.h"
 #include "sim/sim.h"
 #include "view/level_view.h"
@@ -428,7 +428,7 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
         return false;
     }
     world::Level level = opened->level;
-    // A first player joins, so that the sites near them are placed and their
+    // A first player joins, so that the places near them are placed and their
     // holes are in the land.
     session::Server host(
         game::create_host(std::move(opened->level), std::move(opened->state),
@@ -437,7 +437,7 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     host.get_link()->to_host.emplace_back(game::Join{.seat = 1, .character = {}, .name = {}});
     host.receive_messages();
     for (const session::HostMessage& told : host.get_link()->to_client) {
-        if (const game::SiteShown* placed = std::get_if<game::SiteShown>(&told)) {
+        if (const game::PlaceShown* placed = std::get_if<game::PlaceShown>(&told)) {
             level.land->holes.push_back(places::make_placed_exterior(*check::get_dungeons(),
                                                                      *level.land, placed->id,
                                                                      placed->placement)

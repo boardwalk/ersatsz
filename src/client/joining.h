@@ -28,7 +28,7 @@ namespace client {
 // where one player at a time chooses a device, an account and a character.
 class Joining {
 public:
-    // Handles everything the host has sent. `fade` fades in new sites.
+    // Handles everything the host has sent. `fade` fades in new places.
     using ProcessMessages = std::function<void(bool fade)>;
 
     Joining(StageState& state, PlayerSetup players,

@@ -110,22 +110,22 @@ struct RequestMade {
     std::string name;
     sim::Values values;
 };
-// A site that may be added soon, so that a follower can make its dungeon in the
+// A place that may be added soon, so that a follower can make its dungeon in the
 // background. It changes nothing yet.
-struct SiteComing {
-    static constexpr std::string_view kName = "site_coming";
-    places::SiteId id = 0;
+struct PlaceComing {
+    static constexpr std::string_view kName = "place_coming";
+    places::PlaceId id = 0;
     places::Placement placement;
 };
-// Followers only have the sites over the parts they hold.
-struct SiteAdded {
-    static constexpr std::string_view kName = "site_added";
-    places::SiteId id = 0;
+// Followers only have the places over the parts they hold.
+struct PlaceAdded {
+    static constexpr std::string_view kName = "place_added";
+    places::PlaceId id = 0;
     places::Placement placement;
 };
-struct SiteRemoved {
-    static constexpr std::string_view kName = "site_removed";
-    places::SiteId id = 0;
+struct PlaceRemoved {
+    static constexpr std::string_view kName = "place_removed";
+    places::PlaceId id = 0;
 };
 // More ids for the objects created over a column.
 struct IdsGranted {
@@ -156,7 +156,7 @@ struct ModesSet {
     std::uint8_t modes = 0;
 };
 using Change = std::variant<CharacterAdded, CharacterRemoved, ContentsAdded, PartitionMessage,
-                            RequestMade, SiteComing, SiteAdded, SiteRemoved, ModesSet, IdsGranted,
-                            ScriptsSwitched, ClockSet>;
+                            RequestMade, PlaceComing, PlaceAdded, PlaceRemoved, ModesSet,
+                            IdsGranted, ScriptsSwitched, ClockSet>;
 
 } // namespace game

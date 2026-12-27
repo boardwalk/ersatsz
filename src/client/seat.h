@@ -101,9 +101,9 @@ public:
         return awaiting_character_;
     }
 
-    // Draws the current sites. `fade` fades in the ones that were not drawn
+    // Draws the current places. `fade` fades in the ones that were not drawn
     // before.
-    void show_sites(bool fade);
+    void show_places(bool fade);
 
     [[nodiscard]] std::vector<render::Instance>
     create_instances_for_others(const world::Position& view) const;
@@ -188,11 +188,11 @@ private:
     world::Position start_;
     world::Position feet_before_;
     // `progress` goes from 0 to 1.
-    struct FadingSite {
+    struct FadingPlace {
         std::uint64_t id = 0;
         float progress = 0.0F;
     };
-    std::vector<FadingSite> fading_sites_;
+    std::vector<FadingPlace> fading_places_;
     // The character after the last two ticks.
     sim::CharacterView previous_;
     sim::CharacterView latest_;

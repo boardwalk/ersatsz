@@ -67,7 +67,7 @@ template <typename Fields> void describe(Fields& fields, Recipe& recipe) {
 template <typename Fields> void describe(Fields& fields, CharacterInfo& character) {
     fields("number", character.number);
     fields("name", character.name);
-    fields("sites_finished", character.sites_finished);
+    fields("places_finished", character.places_finished);
     fields("seconds_played", character.seconds_played);
     fields("in_use", character.in_use);
 }
@@ -149,15 +149,15 @@ template <typename Fields> void describe(Fields& fields, ModesSet& set) {
     fields("modes", set.modes);
 }
 
-template <typename Fields> void describe(Fields& fields, SiteShown& shown) {
+template <typename Fields> void describe(Fields& fields, PlaceShown& shown) {
     fields("id", shown.id);
     fields("placement", shown.placement);
     fields("is_complete", shown.is_complete);
 }
-template <typename Fields> void describe(Fields& fields, SiteHidden& hidden) {
+template <typename Fields> void describe(Fields& fields, PlaceHidden& hidden) {
     fields("id", hidden.id);
 }
-template <typename Fields> void describe(Fields& fields, SiteRemoved& removed) {
+template <typename Fields> void describe(Fields& fields, PlaceRemoved& removed) {
     fields("id", removed.id);
 }
 
@@ -169,11 +169,11 @@ template <typename Fields> void describe(Fields& fields, ClockSet& set) {
     fields("tick", set.tick);
     fields("time", set.time);
 }
-template <typename Fields> void describe(Fields& fields, SiteComing& coming) {
+template <typename Fields> void describe(Fields& fields, PlaceComing& coming) {
     fields("id", coming.id);
     fields("placement", coming.placement);
 }
-template <typename Fields> void describe(Fields& fields, SiteAdded& added) {
+template <typename Fields> void describe(Fields& fields, PlaceAdded& added) {
     fields("id", added.id);
     fields("placement", added.placement);
 }

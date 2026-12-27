@@ -2,7 +2,7 @@
 -- and may tell it again. So an object that belongs to a dungeon is not made again while
 -- it is here. The messages are:
 -- * make_object: the object's kind, its place `at`, and its values.
--- * site_entrance_placed: a free place `at` beside a dungeon's entrance, on the ground.
+-- * entrance_placed: a free spot `at` beside a dungeon's entrance, on the ground.
 
 local types = require("@sim")
 
@@ -60,7 +60,7 @@ local partition: types.Kind = {
             local dungeon = message.dungeon
             if message.what == "make_object" then
                 make(message.kind, message.at, dungeon, message.index, get_values(message))
-            elseif message.what == "site_entrance_placed" and message.plan == PLAN_WITH_BIND_POINT then
+            elseif message.what == "entrance_placed" and message.plan == PLAN_WITH_BIND_POINT then
                 local at = sim:add_offset(message.at, vector.create(0, -BIND_POINT_DEPTH, 0))
                 make("bind_point", at, dungeon, BIND_POINT_INDEX, { box = BIND_POINT_SIZE })
             end

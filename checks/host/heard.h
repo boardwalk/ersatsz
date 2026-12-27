@@ -21,12 +21,12 @@ struct Heard {
     std::vector<game::JoinRefused> refused;
     std::vector<game::CharacterList> lists;
     std::size_t placed = 0;
-    // The sites shown and hidden.
-    std::vector<places::SiteId> sites;
-    std::vector<places::SiteId> gone;
-    Placements told_sites;
-    // True for a site that was last shown whole.
-    std::map<places::SiteId, bool> whole;
+    // The places shown and hidden.
+    std::vector<places::PlaceId> places;
+    std::vector<places::PlaceId> gone;
+    Placements told_places;
+    // True for a place that was last shown whole.
+    std::map<places::PlaceId, bool> whole;
     std::size_t worlds = 0;
     int logged_in = 0;
     std::vector<session::SeatCleared> left;
@@ -44,12 +44,12 @@ struct Heard {
             all.refused.push_back(*no);
         } else if (const auto* list = std::get_if<game::CharacterList>(&each)) {
             all.lists.push_back(*list);
-        } else if (const auto* placed = std::get_if<game::SiteShown>(&each)) {
+        } else if (const auto* placed = std::get_if<game::PlaceShown>(&each)) {
             all.placed += 1;
-            all.sites.push_back(placed->id);
-            all.told_sites[placed->id] = placed->placement;
+            all.places.push_back(placed->id);
+            all.told_places[placed->id] = placed->placement;
             all.whole[placed->id] = placed->is_complete;
-        } else if (const auto* unplaced = std::get_if<game::SiteHidden>(&each)) {
+        } else if (const auto* unplaced = std::get_if<game::PlaceHidden>(&each)) {
             all.gone.push_back(unplaced->id);
         } else if (std::holds_alternative<game::WorldInfo>(each)) {
             all.worlds += 1;

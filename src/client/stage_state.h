@@ -5,7 +5,7 @@
 #include "client/host_connection.h"
 #include "client/looks.h"
 #include "client/lying_objects.h"
-#include "game/site_maker.h"
+#include "game/place_maker.h"
 #include "render/renderer.h"
 #include "sim/sim.h"
 #include "view/level_view.h"
@@ -36,7 +36,7 @@ struct StageState {
     std::unique_ptr<HostConnection> connection;
     // These two come from the host.
     world::Level level;
-    std::shared_ptr<game::SharedSites> made_sites;
+    std::shared_ptr<game::SharedPlaces> made_places;
     std::vector<world::Portal> portals;
     view::LevelMeshes level_meshes;
     std::shared_ptr<view::LandPool> land_pool;

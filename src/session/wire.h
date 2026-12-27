@@ -26,7 +26,7 @@ public:
     // Levels may need the map at this path.
     explicit MessageReader(std::string map_path);
 
-    // Returns nothing if it is not a valid message, or its level or site
+    // Returns nothing if it is not a valid message, or its level or place
     // cannot be rebuilt.
     [[nodiscard]] std::optional<HostMessage> decode(std::string_view wire);
 

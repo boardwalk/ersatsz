@@ -13,7 +13,7 @@
 // types are generated from here, so new fields need nothing else.
 namespace interface {
 
-// `done` counts the sites it has completed, and `played` is in seconds.
+// `done` counts the places it has completed, and `played` is in seconds.
 struct Character {
     static constexpr std::string_view kType = "Character";
     std::uint64_t number = 0;

@@ -4,8 +4,8 @@
 #include "game/level.h"
 #include "game/messages.h"
 #include "game/seam.h"
+#include "places/fit.h"
 #include "places/places.h"
-#include "places/site.h"
 #include "session/link.h"
 #include "session/replica.h"
 #include "session/server.h"
@@ -23,11 +23,11 @@
 
 namespace hostcheck {
 
-using Placements = std::map<places::SiteId, places::Placement>;
+using Placements = std::map<places::PlaceId, places::Placement>;
 
-[[nodiscard]] inline places::Site make_site(const world::Land& land,
-                                            const places::Placement& placement) {
-    return places::make_site(*check::get_dungeons(), land, placement).value_or(places::Site());
+[[nodiscard]] inline places::Fit make_fit(const world::Land& land,
+                                          const places::Placement& placement) {
+    return places::make_fit(*check::get_dungeons(), land, placement).value_or(places::Fit());
 }
 
 // The messages on the host's own link. `following` has those that a simulation
@@ -91,7 +91,7 @@ struct Follower {
                 if (replica == nullptr) {
                     replica = std::make_unique<session::Replica>(std::move(world));
                 }
-            } else if (std::holds_alternative<game::SiteShown>(each) ||
+            } else if (std::holds_alternative<game::PlaceShown>(each) ||
                        std::holds_alternative<game::AccountsInfo>(each)) {
             } else if (replica == nullptr) {
                 good = false;
@@ -111,7 +111,7 @@ struct Follower {
             }
         }
         // Each tick was compared by its hash. The host's current state may
-        // already differ, for instance by a site it has just placed.
+        // already differ, for instance by a place it has just placed.
         return good && replica && replica->is_started() &&
                replica->get_simulation().get_tick() == host.get_simulation().get_tick();
     }
@@ -122,13 +122,13 @@ struct Follower {
 
     void measure_notice(const std::vector<game::Change>& changes) {
         for (const game::Change& change : changes) {
-            if (const auto* coming = std::get_if<game::SiteComing>(&change)) {
+            if (const auto* coming = std::get_if<game::PlaceComing>(&change)) {
                 announced_at[coming->id] = ticks;
             }
         }
     }
 
-    // The land has one hole for each site.
+    // The land has one hole for each place.
     [[nodiscard]] std::size_t count_holes() const {
         if (replica == nullptr || !replica->get_world().get_level().land) {
             return 0;
@@ -136,8 +136,8 @@ struct Follower {
         return replica->get_world().get_level().land->holes.size();
     }
 
-    // True if it has exactly those of `sites` that are over the parts it holds.
-    [[nodiscard]] bool has_sites(const Placements& sites) const {
+    // True if it has exactly those of `places` that are over the parts it holds.
+    [[nodiscard]] bool has_places(const Placements& places) const {
         if (replica == nullptr || !replica->get_world().get_level().land) {
             return false;
         }
@@ -146,7 +146,7 @@ struct Follower {
             return world::divide_down(cell, world::kSectorCells);
         };
         std::vector<world::Box> over;
-        for (const auto& [id, placement] : sites) {
+        for (const auto& [id, placement] : places) {
             const world::Box& extent = placement.area;
             bool held = false;
             for (std::int32_t south = column(extent.low.z - kRound);
@@ -158,9 +158,8 @@ struct Follower {
                 }
             }
             if (held) {
-                const places::Site site =
-                    make_site(*replica->get_world().get_level().land, placement);
-                over.push_back(dungeon::get_cutting_air(site.envelope, site.cutting));
+                const places::Fit fit = make_fit(*replica->get_world().get_level().land, placement);
+                over.push_back(dungeon::get_cutting_air(fit.envelope, fit.cutting));
             }
         }
         return replica->get_world().get_level().land->holes == over;
@@ -171,8 +170,8 @@ struct Follower {
     std::unique_ptr<session::Replica> replica;
     bool good = true;
     int ticks = 0;
-    // The tick at which it was told of each site that may come.
-    std::map<places::SiteId, int> announced_at;
+    // The tick at which it was told of each place that may come.
+    std::map<places::PlaceId, int> announced_at;
     // The characters it was told the input of, and those it was told the look
     // of.
     std::set<sim::CharacterId> asked_of;

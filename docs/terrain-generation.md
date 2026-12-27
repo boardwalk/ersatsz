@@ -40,7 +40,7 @@ Most of what is not local in terrain is water.
 3. **Lakes and sea level.**
 4. **Climate:** coarse grids of rain and temperature.
 5. **Rock types:** a coarse grid with a few types.
-6. **Patches:** local changes for handmade sites.
+6. **Patches:** local changes for handmade places.
 
 This was estimated at tens of megabytes. A full height map at about 1 km has 32,768 x 32,768 samples, about 2.1 GB at 16 bits. That would be possible too, so the main advantage of this design is not its size but correct rivers at ground level, and a world that can be searched.
 
@@ -54,7 +54,7 @@ It is not shipped. The plan:
    where `U` is uplift, `A` is the drainage area upstream, `S` is the slope, and `K` is how easily the rock erodes. This makes ranges with consistent drainage. With an implicit solver, a step takes nearly linear time.
 3. **Climate.** Simple rules for latitude, height, and rain shadows from the usual winds. Rain changes the amount of water, so steps 2 and 3 can alternate a few times.
 4. **Water routing.** Fill hollows or turn them into lakes, compute how much water flows where, and extract the rivers above the threshold.
-5. **Derived maps.** Slope, flow and deposits come from the steps above, and help with biomes and site search.
+5. **Derived maps.** Slope, flow and deposits come from the steps above, and help with biomes and place search.
 6. **Export** the data listed above.
 
 ## Reconstruction at runtime
@@ -93,7 +93,7 @@ If the same rules apply everywhere, everything looks the same: each mountain is 
 - Give each region at least one feature that breaks its own rules.
 - Emphasize natural landmarks instead of adding uniform ones.
 
-## Searching for sites, and patches
+## Searching for places, and patches
 
 Large-scale terrain does not change after generation, so placing content is a search in the map.
 
@@ -122,7 +122,7 @@ Large-scale terrain does not change after generation, so placing content is a se
 2. **Map file and checks:** done. Heights, rivers, lakes and sea level, in named sections so that more can be added.
 3. **The coarse land in the game:** done.
 4. **Rivers at ground level:** the valleys are done, but there is no water in them.
-5. **Later:** small valleys made at runtime (done), style, patches, site search.
+5. **Later:** small valleys made at runtime (done), style, patches, place search.
 
 ## What is built
 

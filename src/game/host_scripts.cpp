@@ -21,7 +21,7 @@ script::Scripts get_dungeon_scripts(script::Scripts scripts) {
     return scripts;
 }
 
-// The sites in the world were made with the dungeon scripts that the host began with, and
+// The places in the world were made with the dungeon scripts that the host began with, and
 // clients that join later must make the same ones.
 void keep_dungeon_scripts(script::Scripts& scripts, const script::Scripts& old) {
     script::Scripts kept = get_dungeon_scripts(old);
@@ -67,7 +67,7 @@ std::uint32_t Host::prepare_scripts(script::Scripts scripts) {
     logging::log_info(kLog, "read {} new scripts, version {}, for tick {}", all->size(), version,
                       coming.due);
     coming_scripts_ = std::move(coming);
-    for (const auto& [client, sites] : client_sites_) {
+    for (const auto& [client, places] : client_places_) {
         send_coming_scripts(client);
     }
     return version;

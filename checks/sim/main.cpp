@@ -57,7 +57,7 @@ struct Others {
     bool stand = false;
 };
 
-struct Site {
+struct Setup {
     world::Level level;
     // Only set if the ground is not all in the level's pieces.
     sim::GroundSource ground;
@@ -66,7 +66,7 @@ struct Site {
     sim::Rules rules = {};
 };
 
-Site make_dungeon_site(world::Cell base) {
+Setup make_dungeon_setup(world::Cell base) {
     return {.level = dungeon::make_first_dungeon(base), .ground = {}, .nearby = {}};
 }
 
@@ -89,29 +89,29 @@ std::size_t count_held_by(const sim::Snapshot& snapshot, sim::ObjectId holder) {
 // The first character of each run. Any others have the numbers after it.
 constexpr sim::CharacterId kWho = 1;
 
-sim::Simulation make_simulation(const Site& site) {
-    sim::Simulation simulation(site.level.pieces, site.ground, site.nearby, check::load_kinds());
-    send_objects(simulation, site.level);
-    simulation.add_character(kWho, site.level.start);
+sim::Simulation make_simulation(const Setup& setup) {
+    sim::Simulation simulation(setup.level.pieces, setup.ground, setup.nearby, check::load_kinds());
+    send_objects(simulation, setup.level);
+    simulation.add_character(kWho, setup.level.start);
     sim::CharacterId next = kWho;
-    for (const world::Position& start : site.others.starts) {
+    for (const world::Position& start : setup.others.starts) {
         simulation.add_character(++next, start);
     }
     return simulation;
 }
 
-sim::Inputs give_all_input(const Site& site, const sim::Input& input) {
+sim::Inputs give_all_input(const Setup& setup, const sim::Input& input) {
     sim::Inputs inputs;
     inputs[kWho] = input;
-    for (sim::CharacterId who = kWho + 1; who <= kWho + site.others.starts.size(); ++who) {
-        inputs[who] = site.others.stand ? sim::Input{} : input;
+    for (sim::CharacterId who = kWho + 1; who <= kWho + setup.others.starts.size(); ++who) {
+        inputs[who] = setup.others.stand ? sim::Input{} : input;
     }
     return inputs;
 }
 
-// Makes the level appear only as the character comes near, as a placed site
+// Makes the level appear only as the character comes near, as a place
 // does.
-Site make_placed_site(const world::Level& level) {
+Setup make_setup(const world::Level& level) {
     struct Group {
         std::uint64_t id = 0;
         world::Cell low;
@@ -152,7 +152,7 @@ Site make_placed_site(const world::Level& level) {
     };
 }
 
-Site make_land_site() {
+Setup make_land_setup() {
     world::Level level = land::make_trial_level(world::Cell(6000, 0, 2000), 768, 4, 11);
     const world::Land land = level.land.value_or(world::Land{});
     return {
@@ -241,7 +241,7 @@ world::Level make_course(world::Cell base) {
     return made;
 }
 
-Site make_course_site(world::Cell base) {
+Setup make_course_setup(world::Cell base) {
     return {.level = make_course(base), .ground = {}, .nearby = {}};
 }
 
@@ -291,9 +291,10 @@ void count_sector(Journal& journal, world::Sector& in, const sim::Simulation& si
     }
 }
 
-Journal make_reference_run(const Site& site, std::size_t ticks, sim::Input (*inputs)(std::size_t)) {
+Journal make_reference_run(const Setup& setup, std::size_t ticks,
+                           sim::Input (*inputs)(std::size_t)) {
     Journal journal;
-    sim::Simulation simulation = make_simulation(site);
+    sim::Simulation simulation = make_simulation(setup);
     world::Sector in = simulation.get_character(kWho).feet.sector;
     for (std::size_t tick = 0; tick < ticks; ++tick) {
         sim::Input input = inputs(tick);
@@ -302,12 +303,12 @@ Journal make_reference_run(const Site& site, std::size_t ticks, sim::Input (*inp
         }
         journal.inputs.push_back(input);
         journal.snapshots.push_back(simulation.save());
-        simulation.step(give_all_input(site, input), site.rules);
+        simulation.step(give_all_input(setup, input), setup.rules);
         journal.hashes.push_back(simulation.hash());
         count_sector(journal, in, simulation);
     }
     journal.falls = simulation.count_falls(kWho);
-    journal.walked = world::get_offset(site.level.start, simulation.get_character(kWho).feet);
+    journal.walked = world::get_offset(setup.level.start, simulation.get_character(kWho).feet);
     return journal;
 }
 
@@ -337,21 +338,21 @@ bool report(const char* what, const Mismatches& mismatches) {
     return false;
 }
 
-Mismatches compare_far_away(const Site& site, const Journal& journal) {
+Mismatches compare_far_away(const Setup& setup, const Journal& journal) {
     Mismatches mismatches;
-    sim::Simulation simulation = make_simulation(site);
+    sim::Simulation simulation = make_simulation(setup);
     for (std::size_t tick = 0; tick < journal.inputs.size(); ++tick) {
-        simulation.step(give_all_input(site, journal.inputs.at(tick)), site.rules);
+        simulation.step(give_all_input(setup, journal.inputs.at(tick)), setup.rules);
         compare(mismatches, simulation, journal, tick);
     }
     return mismatches;
 }
 
-Mismatches compare_rollback(const Site& site, const Journal& journal) {
+Mismatches compare_rollback(const Setup& setup, const Journal& journal) {
     Mismatches mismatches;
-    sim::Simulation simulation = make_simulation(site);
+    sim::Simulation simulation = make_simulation(setup);
     for (std::size_t tick = 0; tick < journal.inputs.size(); ++tick) {
-        simulation.step(give_all_input(site, journal.inputs.at(tick)), site.rules);
+        simulation.step(give_all_input(setup, journal.inputs.at(tick)), setup.rules);
         compare(mismatches, simulation, journal, tick);
         if (tick % kRollbackEvery != 0 || tick < kRollbackTicks) {
             continue;
@@ -362,25 +363,25 @@ Mismatches compare_rollback(const Site& site, const Journal& journal) {
             continue;
         }
         for (std::size_t replayed = back_to; replayed <= tick; ++replayed) {
-            simulation.step(give_all_input(site, journal.inputs.at(replayed)), site.rules);
+            simulation.step(give_all_input(setup, journal.inputs.at(replayed)), setup.rules);
             compare(mismatches, simulation, journal, replayed);
         }
     }
     return mismatches;
 }
 
-Mismatches compare_from_snapshots(const Site& site, const Journal& journal) {
+Mismatches compare_from_snapshots(const Setup& setup, const Journal& journal) {
     Mismatches mismatches;
     for (std::size_t from = kNewSimulationEvery; from < journal.inputs.size();
          from += kNewSimulationEvery) {
-        sim::Simulation simulation = make_simulation(site);
+        sim::Simulation simulation = make_simulation(setup);
         if (!simulation.restore(journal.snapshots.at(from))) {
             mismatches.count += 1;
             continue;
         }
         const std::size_t until = std::min(from + kNewSimulationTicks, journal.inputs.size());
         for (std::size_t tick = from; tick < until; ++tick) {
-            simulation.step(give_all_input(site, journal.inputs.at(tick)), site.rules);
+            simulation.step(give_all_input(setup, journal.inputs.at(tick)), setup.rules);
             compare(mismatches, simulation, journal, tick);
         }
     }
@@ -416,20 +417,20 @@ std::vector<std::size_t> find_event_ticks(const Journal& journal) {
 
 // Starts from a snapshot a second before each event, and runs to a second after
 // it.
-Mismatches compare_across_events(const Site& site, const Journal& journal,
+Mismatches compare_across_events(const Setup& setup, const Journal& journal,
                                  const std::vector<std::size_t>& ticks) {
     constexpr std::size_t kEitherSide = 60;
     Mismatches mismatches;
     for (const std::size_t event : ticks) {
         const std::size_t from = event > kEitherSide ? event - kEitherSide : 0;
-        sim::Simulation simulation = make_simulation(site);
+        sim::Simulation simulation = make_simulation(setup);
         if (!simulation.restore(journal.snapshots.at(from))) {
             mismatches.count += 1;
             continue;
         }
         const std::size_t until = std::min(event + kEitherSide, journal.inputs.size());
         for (std::size_t tick = from; tick < until; ++tick) {
-            simulation.step(give_all_input(site, journal.inputs.at(tick)), site.rules);
+            simulation.step(give_all_input(setup, journal.inputs.at(tick)), setup.rules);
             compare(mismatches, simulation, journal, tick);
         }
     }
@@ -479,8 +480,8 @@ bool check_standing_on_turned() {
 
 // The physics bodies differ from those of the course given at the start, so the
 // hashes do too, but the same events must happen.
-bool check_placed_course(const Site& given, std::size_t ticks, std::size_t events) {
-    const Site placed = make_placed_site(given.level);
+bool check_placed_course(const Setup& given, std::size_t ticks, std::size_t events) {
+    const Setup placed = make_setup(given.level);
     const Journal near = make_reference_run(placed, ticks, get_course_input);
     bool good = report("placed, going back and replaying", compare_rollback(placed, near));
     good = report("placed, loading into a new partition", compare_from_snapshots(placed, near)) &&
@@ -499,19 +500,19 @@ bool check_placed_course(const Site& given, std::size_t ticks, std::size_t event
 
 // The second character walks 2 m south of the first, clear of the ball and the
 // portals.
-Site make_pair_site(world::Cell base) {
-    Site site = make_course_site(base);
-    site.others.starts.push_back(world::add_offset(site.level.start, {0.0F, 0.0F, 2.0F}));
-    return site;
+Setup make_pair_setup(world::Cell base) {
+    Setup setup = make_course_setup(base);
+    setup.others.starts.push_back(world::add_offset(setup.level.start, {0.0F, 0.0F, 2.0F}));
+    return setup;
 }
 
 // The first must walk exactly as it did alone, and the second must pass the
 // gate that the first opened.
 bool check_pair(std::size_t ticks, const Journal& alone, const Journal& together) {
-    const Site here = make_pair_site(kCourseBase);
+    const Setup here = make_pair_setup(kCourseBase);
     bool good = report(
         "two together, in another part of the world",
-        compare_far_away(make_pair_site(kCourseBase + world::get_first_cell(kFarAway)), together));
+        compare_far_away(make_pair_setup(kCourseBase + world::get_first_cell(kFarAway)), together));
     good =
         report("two together, going back and replaying", compare_rollback(here, together)) && good;
     good = report("two together, loading into a new partition",
@@ -549,23 +550,23 @@ bool check_pair(std::size_t ticks, const Journal& alone, const Journal& together
 constexpr std::size_t kMeetTicks = 480;
 // The second character stands in the first one's way, 0.3 m into the next
 // sector.
-Site make_blocked_site(world::Cell base) {
-    Site site = make_course_site(base);
+Setup make_blocked_setup(world::Cell base) {
+    Setup setup = make_course_setup(base);
     const world::Cell line(4096 - kCourseBase.x, 0, kCourseWide / 2);
-    site.others.starts.push_back(
+    setup.others.starts.push_back(
         world::add_offset(world::make_position(base + line), {0.3F, 0.0F, 0.0F}));
-    site.others.stand = true;
-    site.rules.characters_collide = true;
-    return site;
+    setup.others.stand = true;
+    setup.rules.characters_collide = true;
+    return setup;
 }
 
 // The first must stop without pushing the other, and walk through once
 // characters do not collide.
 bool check_blocked_walk(const Journal& met) {
-    const Site here = make_blocked_site(kCourseBase);
+    const Setup here = make_blocked_setup(kCourseBase);
     bool good = report(
         "two meeting, in another part of the world",
-        compare_far_away(make_blocked_site(kCourseBase + world::get_first_cell(kFarAway)), met));
+        compare_far_away(make_blocked_setup(kCourseBase + world::get_first_cell(kFarAway)), met));
     good = report("two meeting, going back and replaying", compare_rollback(here, met)) && good;
     good = report("two meeting, loading into a new partition", compare_from_snapshots(here, met)) &&
            good;
@@ -645,8 +646,8 @@ bool check_ids() {
 int run(std::size_t ticks) {
     assets::use_game("checks/small_game");
     const physics::Runtime runtime;
-    const Site here = make_course_site(kCourseBase);
-    const Site far_away = make_course_site(kCourseBase + world::get_first_cell(kFarAway));
+    const Setup here = make_course_setup(kCourseBase);
+    const Setup far_away = make_course_setup(kCourseBase + world::get_first_cell(kFarAway));
     const Journal journal = make_reference_run(here, ticks, get_course_input);
     bool good = report("in another part of the world", compare_far_away(far_away, journal));
     good = report("going back and replaying", compare_rollback(here, journal)) && good;
@@ -659,13 +660,13 @@ int run(std::size_t ticks) {
            good;
     good = check_placed_course(here, ticks, events.size()) && good;
     const Journal together =
-        make_reference_run(make_pair_site(kCourseBase), ticks, get_course_input);
+        make_reference_run(make_pair_setup(kCourseBase), ticks, get_course_input);
     good = check_pair(ticks, journal, together) && good;
     const Journal met =
-        make_reference_run(make_blocked_site(kCourseBase), kMeetTicks, get_course_input);
+        make_reference_run(make_blocked_setup(kCourseBase), kMeetTicks, get_course_input);
     good = check_blocked_walk(met) && good;
 
-    const Site first = make_dungeon_site(dungeon::kFirstDungeonBase);
+    const Setup first = make_dungeon_setup(dungeon::kFirstDungeonBase);
     const Journal wander = make_reference_run(first, kWanderTicks, get_wander_input);
     good =
         report("in the first dungeon, going back and replaying", compare_rollback(first, wander)) &&
@@ -676,7 +677,7 @@ int run(std::size_t ticks) {
 
     // The ground is made as the character comes near, so a repeated run must
     // get the same ground.
-    const Site land = make_land_site();
+    const Setup land = make_land_setup();
     const Journal walk = make_reference_run(land, kLandTicks, get_land_input);
     good =
         report("across the land, going back and replaying", compare_rollback(land, walk)) && good;

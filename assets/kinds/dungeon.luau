@@ -48,12 +48,12 @@ local dungeon: types.Kind<Dungeon> = {
                 if is_inside(offset - from, size) then
                     now = if now then now .. "," .. id else id
                     if not is_listed(before, id) then
-                        sim:send_to_world("site_entered", { character = other })
+                        sim:send_to_world("place_entered", { character = other })
                     end
                 elseif is_listed(before, id) then
                     local from_exit = offset - exit
                     if math.sqrt(from_exit.x * from_exit.x + from_exit.z * from_exit.z) <= EXIT_RADIUS then
-                        sim:send_to_world("site_finished", { character = other })
+                        sim:send_to_world("place_finished", { character = other })
                     end
                 end
             end

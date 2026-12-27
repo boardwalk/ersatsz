@@ -43,12 +43,12 @@ struct LandPool {
 
 // Everything the renderer has for one view of a level.
 struct LevelMeshes {
-    // The pieces of the level or of one site. `place_meshes` are for the map.
+    // The pieces of the level or of one place. `place_meshes` are for the map.
     struct PieceGroup {
         std::vector<render::MeshId> meshes;
         std::vector<render::MeshId> place_meshes;
         world::Cell origin;
-        std::optional<std::uint64_t> site = std::nullopt; // its id
+        std::optional<std::uint64_t> place = std::nullopt; // its id
         float shown = 1.0F;
     };
     std::vector<PieceGroup> pieces;
@@ -135,12 +135,12 @@ LevelMeshes add_view_meshes(render::Renderer& renderer, const world::Level& leve
 void release_land(render::Renderer& renderer, LevelMeshes& meshes);
 
 // Can be made on another thread.
-struct SiteMeshes {
+struct PlaceMeshes {
     world::Cell origin;
     std::vector<render::PackedMesh> pieces;
     std::vector<render::PackedMesh> places;
 };
-[[nodiscard]] SiteMeshes make_site_meshes(const world::Level& site);
+[[nodiscard]] PlaceMeshes make_place_meshes(const world::Level& place);
 
 // Rebuilds the tiles that `area` touches, after a hole in the land was added
 // or removed.

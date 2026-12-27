@@ -1,11 +1,11 @@
 #pragma once
 
+#include "places/fit.h"
 #include "places/places.h"
-#include "places/site.h"
 #include "places/trail.h"
 #include "world/encoding.h"
 
-// Saves and sends sites and players.
+// Saves and sends places and players.
 namespace places {
 
 template <typename Fields> void describe(Fields& fields, Placement& placement) {
@@ -29,8 +29,8 @@ template <typename Fields> void describe(Fields& fields, Player& player) {
     fields("number", player.number);
     fields("name", player.name);
     fields("start", player.start);
-    fields("sites_entered", player.sites_entered);
-    fields("sites_finished", player.sites_finished);
+    fields("places_entered", player.places_entered);
+    fields("places_finished", player.places_finished);
     fields("trail", player.trail);
 }
 
