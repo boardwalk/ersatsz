@@ -5,7 +5,7 @@ metadata:
   type: project
 ---
 
-Decided by the user on 2026-12-21: Linux is the main build and always runs; Windows and Mac are triggered by hand, and join the `latest` release when the commit is the same (`.forgejo/workflows/ci.yml`, `windows.yml`, `macos.yml`; `publish_release.py --add`, which fails if `latest` is of another commit).
+Decided by the user on 2026-12-21: Linux is the main build and always runs; Windows and Mac are triggered by hand, and join the `latest` release when the commit is the same (`.forgejo/workflows/ci.yml`, `windows.yml`, `macos.yml`; `publish_release.py`). Since 2026-12-26 the three can run in any order: the first to finish for a new commit makes the release, the others add to it, and a build of an older commit than the newest on `main` publishes nothing.
 
 **Why:** pushes took some 8.5 minutes for all three (Linux 3:55, then the Mac package about 4), annoying for small changes.
 

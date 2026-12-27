@@ -2,9 +2,9 @@
 # build downloads. It is not checked, because Linux cannot run it.
 #
 # Start this by hand on the Actions page. A build of main is added to the
-# release "latest", which the Linux build (ci.yml) makes, so wait until that
-# has finished for the same commit. Every push to main replaces the release, so
-# run this again after a push. steam.yml publishes the release to Steam.
+# release "latest", which only has builds of the newest commit, so run this
+# again after a push. It does not have to wait for the other builds. steam.yml
+# publishes the release to Steam.
 
 name: Windows
 
@@ -52,4 +52,4 @@ jobs:
         if: github.ref == 'refs/heads/main'
         env:
           RELEASE_TOKEN: ${{ github.token }}
-        run: uv run tools/publish_release.py --add latest build/dist/*.zip
+        run: uv run tools/publish_release.py latest build/dist/*.zip

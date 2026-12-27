@@ -6,9 +6,8 @@ Things that are done by hand, outside the game's code.
 
 The workflow `Publish to Steam` uploads the game and sets it live on the branch `latest` (`.forgejo/workflows/steam.yml` and `tools/publish_steam.py`). It is started by hand on the Actions page:
 
-1. Push, and wait for the workflow `CI`, which makes the release `latest` with the Linux package.
-2. Run the workflows `Windows` and `macOS` on `main`, which add their packages to that release.
-3. Run `Publish to Steam` on `main`, which uploads the release.
+1. Push, which starts the workflow `CI`, and run the workflows `Windows` and `macOS` on `main`. Each adds its package to the release `latest`, in any order.
+2. When all three have finished, run `Publish to Steam` on `main`, which uploads the release.
 
 Players only get builds from the branch `default`. Steam does not let a script set that one live, so it is done on the [Builds page](https://partner.steamgames.com/apps/builds/5980570).
 
