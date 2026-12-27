@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -30,6 +31,9 @@ namespace game {
 
 class Planner {
 public:
+    // The name of its script.
+    static constexpr std::string_view kScript = "planner";
+
     struct Player {
         const places::Player* saved = nullptr;
         world::Position at;

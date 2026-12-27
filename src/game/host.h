@@ -212,6 +212,7 @@ private:
     world::Level level_;
     Recipe recipe_;
     script::SharedScripts scripts_;
+    script::SharedScripts client_scripts_;
     dungeon::SharedGenerator dungeons_;
     std::optional<WorldState> world_;
     session::Server* server_ = nullptr;

@@ -1,7 +1,6 @@
 #include "game/seam.h"
 
 #include "game/level.h"
-#include "script/scripts.h"
 
 #include <optional>
 #include <utility>
@@ -25,7 +24,6 @@ MessageRestorer::MessageRestorer(std::string map_path) : map_path_(std::move(map
 
 bool MessageRestorer::restore(session::HostMessage& message) {
     if (auto* world = std::get_if<WorldInfo>(&message)) {
-        world->scripts = script::read_scripts();
         std::optional<Level> level = make_level(world->recipe, map_path_, world->scripts);
         if (!level) {
             return false;

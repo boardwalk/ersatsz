@@ -373,12 +373,23 @@ private:
     places::PlacedSites& placed_sites_;
 };
 
+namespace {
+
+// Clients never run the planner, so they are not sent it.
+script::SharedScripts choose_client_scripts(script::Scripts scripts) {
+    scripts.erase(std::string(Planner::kScript));
+    return std::make_shared<const script::Scripts>(std::move(scripts));
+}
+
+} // namespace
+
 Host::Host(world::Level level, std::optional<WorldState> world,
            std::shared_ptr<const land::MapLand> map, script::SharedScripts scripts, bool bot,
            Recipe recipe, timing::TickRate tick_rate)
     : map_(std::move(map)), level_(std::move(level)), recipe_(std::move(recipe)),
-      scripts_(std::move(scripts)), dungeons_(std::make_shared<const dungeon::Generator>(scripts_)),
-      world_(std::move(world)), bot_(bot), site_maker_(dungeons_) {
+      scripts_(std::move(scripts)), client_scripts_(choose_client_scripts(*scripts_)),
+      dungeons_(std::make_shared<const dungeon::Generator>(scripts_)), world_(std::move(world)),
+      bot_(bot), site_maker_(dungeons_) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? game::make_land_ground(*level_.land)
                                          : sim::GroundSource();
@@ -429,7 +440,7 @@ void Host::add_client(session::ClientId client) {
     WorldInfo info{
         .recipe = recipe_,
         .level = level_,
-        .scripts = scripts_,
+        .scripts = client_scripts_,
         .ticks_per_second = simulation_->get_tick_rate().get_per_second(),
     };
     if (info.level.land) {

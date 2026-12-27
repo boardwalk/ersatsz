@@ -78,8 +78,8 @@ struct Login {
 
 // Messages from the host.
 
-// Always the first message. The level and the scripts are not sent to other machines,
-// which make the level from the recipe, and have their own scripts.
+// Always the first message. The level is not sent to other machines, which make it from
+// the recipe. `scripts` has only those that clients run.
 struct WorldInfo {
     static constexpr std::string_view kName = "world_info";
     Recipe recipe;

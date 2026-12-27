@@ -23,6 +23,7 @@
 #include "places/site.h"
 #include "record/cbor.h"
 #include "record/fields.h"
+#include "script_checks.h"
 #include "session/lag.h"
 #include "session/link.h"
 #include "session/predictor.h"
@@ -1936,6 +1937,7 @@ int run(const char* map_path) {
     check_level();
     check_looks();
     check_recipes();
+    hostcheck::check_scripts_sent();
     check_resent_ticks();
     check_shared_level();
     check_used_once();

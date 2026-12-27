@@ -17,6 +17,9 @@ namespace game {
 [[nodiscard]] record::Value encode(const Look& look);
 [[nodiscard]] bool decode(const record::Value& value, Look& look);
 
+// The receiver builds the level from its recipe (MessageRestorer).
+[[nodiscard]] record::Value encode(const WorldInfo& world);
+[[nodiscard]] bool decode(const record::Value& value, WorldInfo& world);
 [[nodiscard]] record::Value encode(const AccountsInfo& accounts);
 [[nodiscard]] bool decode(const record::Value& value, AccountsInfo& accounts);
 [[nodiscard]] record::Value encode(const Login& login);
@@ -131,12 +134,6 @@ template <typename Fields> void describe(Fields& fields, RequestMade& request) {
 template <typename Fields> void describe(Fields& fields, ModesSet& set) {
     fields("character", set.character);
     fields("modes", set.modes);
-}
-
-// The receiver builds levels from their recipes (MessageRestorer).
-template <typename Fields> void describe(Fields& fields, WorldInfo& world) {
-    fields("recipe", world.recipe);
-    fields("ticks_per_second", world.ticks_per_second);
 }
 
 template <typename Fields> void describe(Fields& fields, SiteShown& shown) {

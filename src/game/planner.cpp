@@ -466,7 +466,7 @@ void Planner::load_script() {
     world_ref_ = lua_ref(L, -1);
     lua_pop(L, 1);
 
-    machine_->run("planner");
+    machine_->run(std::string(kScript));
     if (lua_istable(L, -1)) {
         lua_getfield(L, -1, "step");
     }
