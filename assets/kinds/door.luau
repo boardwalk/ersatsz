@@ -3,7 +3,7 @@
 -- open door is gone, and its lock (lock.luau) makes a new one later.
 
 local types = require("@sim")
-local looks = require("./shared/looks")
+local looks = require("@game/kinds/shared/looks")
 
 local BARRED_COLOR = vector.create(0.36, 0.24, 0.14)
 

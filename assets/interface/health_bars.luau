@@ -1,7 +1,7 @@
 -- Each player's health, at the bottom of their part of the window.
 
 local host = require("@host")
-local ui = require("./ui")
+local ui = require("@game/interface/ui")
 
 local health_bars = {}
 

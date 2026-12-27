@@ -1,7 +1,7 @@
 -- The plan of a crypt, which is the same for every seed. Only its layout differs.
 -- The dead are deepest, and the great tomb is last. docs/dungeon-reasons.md has more.
 
-local plans = require("./plan")
+local plans = require("@game/dungeon/plan")
 
 type Room = {
     name: string,

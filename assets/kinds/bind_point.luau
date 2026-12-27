@@ -2,7 +2,7 @@
 -- its health runs out.
 
 local types = require("@sim")
-local looks = require("./shared/looks")
+local looks = require("@game/kinds/shared/looks")
 
 type BindPoint = {
     -- Its size in metres.

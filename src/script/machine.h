@@ -16,9 +16,9 @@ namespace script {
 
 class Machine {
 public:
-    // Scripts can require others in the folder as "./NAME" or "./shared/NAME",
-    // and `types`, such as "@sim". That has only types, so it is nil.
-    Machine(const logging::Tag& tag, std::filesystem::path folder, std::string types);
+    // `game` is the folder with the scripts of the game. They can require any other
+    // as "@game/PATH", and `types`, such as "@sim". That has only types, so it is nil.
+    Machine(const logging::Tag& tag, std::filesystem::path game, std::string types);
     ~Machine();
     Machine(const Machine&) = delete;
     Machine& operator=(const Machine&) = delete;
@@ -29,8 +29,9 @@ public:
         return state_;
     }
 
-    // Runs a script of the folder, and pushes what it returns.
-    void run(const std::string& name) const;
+    // Runs the script at a path from the game's folder, such as "dungeon/main", and
+    // pushes what it returns.
+    void run(const std::string& path) const;
 
     // Calls the function under `count` arguments.
     void call(int count, int results) const;
@@ -43,14 +44,14 @@ private:
     static int require(lua_State* L);
 
     // Pushes the script as a function, or an error message.
-    [[nodiscard]] bool load(lua_State* L, const std::string& name) const;
+    [[nodiscard]] bool load(lua_State* L, const std::string& path) const;
 
     const logging::Tag& tag_;
-    std::filesystem::path folder_;
+    std::filesystem::path game_;
     std::string types_;
     lua_State* state_;
     ApprovedMath math_;
-    // The results of the required scripts, by name.
+    // The results of the required scripts, by path.
     int modules_ref_ = LUA_NOREF;
 };
 

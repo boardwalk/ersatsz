@@ -3,7 +3,7 @@
 -- the game goes on behind it.
 
 local host = require("@host")
-local ui = require("./ui")
+local ui = require("@game/interface/ui")
 
 local panel = {}
 

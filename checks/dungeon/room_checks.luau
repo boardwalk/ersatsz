@@ -1,7 +1,7 @@
 -- Checks the room designs of dungeons (assets/dungeon/rooms.luau).
 
-local lattice = require("./lattice")
-local rooms = require("./rooms")
+local lattice = require("@game/dungeon/lattice")
+local rooms = require("@game/dungeon/rooms")
 
 local COLUMN, FLOOR = lattice.COLUMN_CELLS, lattice.FLOOR_CELLS
 local HALF_WIDTH, HEIGHT = lattice.PASSAGE_HALF_WIDTH, lattice.PASSAGE_HEIGHT

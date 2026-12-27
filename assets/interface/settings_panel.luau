@@ -2,7 +2,7 @@
 -- time. A change takes effect at once, unless the setting is only read at the
 -- start, and is saved. A slider's is saved when it is released.
 
-local ui = require("./ui")
+local ui = require("@game/interface/ui")
 local settings = require("@settings")
 
 local panel = {}

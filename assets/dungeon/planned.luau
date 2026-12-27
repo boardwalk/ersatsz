@@ -1,9 +1,9 @@
 -- Makes dungeons from a plan of rooms and passages. Tries layouts until one fits.
 
-local lattice = require("./lattice")
-local layouts = require("./layout")
-local levels = require("./level")
-local plans = require("./plan")
+local lattice = require("@game/dungeon/lattice")
+local layouts = require("@game/dungeon/layout")
+local levels = require("@game/dungeon/level")
+local plans = require("@game/dungeon/plan")
 local types = require("@dungeon")
 
 local planned = {}

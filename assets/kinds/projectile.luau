@@ -3,7 +3,7 @@
 -- its attacker sees where it went.
 
 local types = require("@sim")
-local health = require("./shared/health")
+local health = require("@game/kinds/shared/health")
 
 type Projectile = {
     -- Its speed and direction, in metres a second.

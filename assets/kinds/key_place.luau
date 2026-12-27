@@ -3,7 +3,7 @@
 -- key place is.
 
 local types = require("@sim")
-local health = require("./shared/health")
+local health = require("@game/kinds/shared/health")
 
 type KeyPlace = {
     -- The number of the key, which gives it its colour.

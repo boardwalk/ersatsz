@@ -2,9 +2,9 @@
 -- bound to show_menu. The game goes on behind it.
 
 local host = require("@host")
-local ui = require("./ui")
-local controls_panel = require("./controls_panel")
-local settings_panel = require("./settings_panel")
+local ui = require("@game/interface/ui")
+local controls_panel = require("@game/interface/controls_panel")
+local settings_panel = require("@game/interface/settings_panel")
 
 local menu = {}
 

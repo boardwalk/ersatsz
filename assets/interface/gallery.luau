@@ -3,7 +3,7 @@
 -- widget shows its focus.
 
 local host = require("@host")
-local ui = require("./ui")
+local ui = require("@game/interface/ui")
 
 local volume = 0.6
 local shadows = true

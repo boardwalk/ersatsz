@@ -1,6 +1,6 @@
 # The interface toolkit
 
-`assets/interface/ui.luau` draws windows and widgets: `local ui = require("./ui")`. A script describes a window's contents as a tree of widgets, made by a function called the view. The toolkit lays the tree out and draws it every frame until the script asks for a new one.
+`assets/interface/ui.luau` draws windows and widgets: `local ui = require("@game/interface/ui")`. A script describes a window's contents as a tree of widgets, made by a function called the view. The toolkit lays the tree out and draws it every frame until the script asks for a new one.
 
 ```lua
 local lit = false

@@ -1,9 +1,9 @@
 -- Puts the rooms and passages of a plan into the lattice. docs/dungeons.md
 -- explains how.
 
-local lattice = require("./lattice")
-local plans = require("./plan")
-local rooms = require("./rooms")
+local lattice = require("@game/dungeon/lattice")
+local plans = require("@game/dungeon/plan")
+local rooms = require("@game/dungeon/rooms")
 local types = require("@dungeon")
 
 type Side = types.Side

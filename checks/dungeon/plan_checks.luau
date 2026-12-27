@@ -1,7 +1,7 @@
 -- Checks the plans of dungeons (assets/dungeon/plan.luau).
 
-local crypt = require("./crypt")
-local plans = require("./plan")
+local crypt = require("@game/dungeon/crypt")
+local plans = require("@game/dungeon/plan")
 
 -- Makes simple random numbers (Park and Miller's method), which are good enough
 -- to vary plans.

@@ -4,14 +4,14 @@
 
 local host = require("@host")
 local settings = require("@settings")
-local ui = require("./ui")
-local controls_panel = require("./controls_panel")
-local game_menu = require("./game_menu")
-local health_bars = require("./health_bars")
-local inventory_panel = require("./inventory_panel")
-local join_panel = require("./join_panel")
-local main_menu = require("./main_menu")
-local settings_panel = require("./settings_panel")
+local ui = require("@game/interface/ui")
+local controls_panel = require("@game/interface/controls_panel")
+local game_menu = require("@game/interface/game_menu")
+local health_bars = require("@game/interface/health_bars")
+local inventory_panel = require("@game/interface/inventory_panel")
+local join_panel = require("@game/interface/join_panel")
+local main_menu = require("@game/interface/main_menu")
+local settings_panel = require("@game/interface/settings_panel")
 
 local SIZE = 13
 

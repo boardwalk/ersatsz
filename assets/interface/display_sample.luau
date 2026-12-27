@@ -3,7 +3,7 @@
 -- finer fields: see src/text/field.h.
 
 local host = require("@host")
-local ui = require("./ui")
+local ui = require("@game/interface/ui")
 
 local white = { 0.96, 0.96, 0.94 }
 local dark = { 0.02, 0.02, 0.03 }

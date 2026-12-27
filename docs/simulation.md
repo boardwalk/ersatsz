@@ -55,7 +55,7 @@ The camera and the interface are outside the simulation, and run on each client 
 - A body can go anywhere in the world with `sim:travel`, when the tick ends. It takes the same way as a character in a portal, so clients follow it there. `sim:set_place` is for places close by.
 - A player's choices in a panel, such as dropping an object, are requests. The kind declares each one in `requests`, with the types of its values, and reads them with `sim:get_requests`. They come from other machines, which may send anything, so the host ignores all others and logs it once for each client. The script still has to check that a request makes sense, for example that the character holds the object.
 - An error in a script stops the program in every build, on the host and on clients, and the log says where it was. Scripts are part of the game, so an error is a bug, and the game cannot go on without what the script should have done. Asking about an object that is gone is not an error: its fields are nil.
-- Kinds share scripts in `assets/kinds/shared`, with `require("./shared/NAME")`.
+- Kinds share scripts in `assets/kinds/shared`, with `require("@game/kinds/shared/NAME")`. A path always starts from `@game`, which stands for `assets`, so it means the same file in every script. `.luaurc` says the same to the type checker and to editors.
 
 ## Hits
 

@@ -2,7 +2,7 @@
 -- again some time later.
 
 local types = require("@sim")
-local coins = require("./shared/coins")
+local coins = require("@game/kinds/shared/coins")
 
 type Chest = {
     -- Its size in metres.

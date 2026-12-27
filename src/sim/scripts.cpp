@@ -33,8 +33,8 @@ struct ValueReader;
 
 // The scripts that all kinds share, and the turn being taken.
 struct ScriptState {
-    explicit ScriptState(std::filesystem::path folder)
-        : machine(kLog, std::move(folder), "@sim"), state(machine.get_state()) {}
+    explicit ScriptState(std::filesystem::path game)
+        : machine(kLog, std::move(game), "@sim"), state(machine.get_state()) {}
 
     script::Machine machine;
     lua_State* state;
@@ -449,11 +449,11 @@ std::map<std::string, ValueType, std::less<>> read_value_types(const script::Mac
     return types;
 }
 
-// Loads and runs the script of a kind.
-Functions load_functions(const script::Machine& machine, const std::string& name) {
-    const std::string script = name + ".luau";
+// Loads and runs the script of a kind. `path` is from the game's folder.
+Functions load_functions(const script::Machine& machine, const std::string& path) {
+    const std::string script = path + ".luau";
     lua_State* L = machine.get_state();
-    machine.run(name);
+    machine.run(path);
     if (!lua_istable(L, -1)) {
         machine.stop(script + " does not return a table");
     }
@@ -691,11 +691,12 @@ Kinds load_kinds(const std::filesystem::path& folder) {
         return kinds;
     }
     std::ranges::sort(files);
-    const std::shared_ptr<ScriptState> vm = std::make_shared<ScriptState>(folder);
+    const std::shared_ptr<ScriptState> vm = std::make_shared<ScriptState>(folder.parent_path());
     add_functions(*vm);
     for (const std::filesystem::path& file : files) {
-        const std::string name = file.stem().string();
-        kinds.emplace(name, std::make_unique<ScriptedKind>(vm, load_functions(vm->machine, name)));
+        const std::string path = (folder.filename() / file.stem()).generic_string();
+        kinds.emplace(file.stem().string(),
+                      std::make_unique<ScriptedKind>(vm, load_functions(vm->machine, path)));
     }
     return kinds;
 }

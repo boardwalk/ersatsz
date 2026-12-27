@@ -30,8 +30,8 @@ const Machine& get_machine(lua_State* L) {
 
 } // namespace
 
-Machine::Machine(const logging::Tag& tag, std::filesystem::path folder, std::string types)
-    : tag_(tag), folder_(std::move(folder)), types_(std::move(types)), state_(make_lua_state()),
+Machine::Machine(const logging::Tag& tag, std::filesystem::path game, std::string types)
+    : tag_(tag), game_(std::move(game)), types_(std::move(types)), state_(make_lua_state()),
       math_(state_) {
     lua_State* L = state_;
     lua_pushlightuserdata(L, this);
@@ -54,8 +54,8 @@ Machine::~Machine() {
     lua_close(state_);
 }
 
-void Machine::run(const std::string& name) const {
-    if (!load(state_, name)) {
+void Machine::run(const std::string& path) const {
+    if (!load(state_, path)) {
         const char* message = lua_tostring(state_, -1);
         stop(message != nullptr ? message : "no message");
     }
@@ -92,8 +92,8 @@ int Machine::print(lua_State* L) {
     return 0;
 }
 
-bool Machine::load(lua_State* L, const std::string& name) const {
-    const std::filesystem::path file = folder_ / (name + ".luau");
+bool Machine::load(lua_State* L, const std::string& path) const {
+    const std::filesystem::path file = game_ / (path + ".luau");
     const std::optional<std::string> source = files::read(file);
     if (!source) {
         lua_pushfstring(L, "%s does not exist", file.string().c_str());
@@ -112,27 +112,27 @@ int Machine::require(lua_State* L) {
         lua_pushnil(L);
         return 1;
     }
-    constexpr std::string_view kHere = "./";
-    const std::string name(path.substr(std::min(path.size(), kHere.size())));
-    const bool is_plain = !name.empty() && std::ranges::all_of(name, [](char c) {
+    constexpr std::string_view kGame = "@game/";
+    const std::string script(path.substr(std::min(path.size(), kGame.size())));
+    const bool is_plain = !script.empty() && std::ranges::all_of(script, [](char c) {
         return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '/';
     });
-    if (!path.starts_with(kHere) || !is_plain) {
-        luaL_error(L, "require: \"%s\" must be %s, or ./NAME for another script",
+    if (!path.starts_with(kGame) || !is_plain) {
+        luaL_error(L, "require: \"%s\" must be %s, or @game/PATH for another script",
                    std::string(path).c_str(), machine.types_.c_str());
     }
     lua_getref(L, machine.modules_ref_);
-    lua_getfield(L, -1, name.c_str());
+    lua_getfield(L, -1, script.c_str());
     if (!lua_isnil(L, -1)) {
         return 1;
     }
     lua_pop(L, 1);
-    if (!machine.load(L, name)) {
+    if (!machine.load(L, script)) {
         lua_error(L);
     }
     lua_call(L, 0, 1);
     lua_pushvalue(L, -1);
-    lua_setfield(L, -3, name.c_str());
+    lua_setfield(L, -3, script.c_str());
     return 1;
 }
 

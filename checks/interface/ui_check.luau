@@ -4,7 +4,7 @@
 -- that the program can check their order.
 
 local host = require("@host")
-local ui = require("./ui")
+local ui = require("@game/interface/ui")
 
 local failed = {}
 

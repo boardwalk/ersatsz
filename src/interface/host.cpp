@@ -84,6 +84,9 @@ Stamp get_stamp(const std::filesystem::path& folder) {
     return stamp;
 }
 
+// The start of the path of every script, which stands for the host's folder.
+constexpr std::string_view kScripts = "@game/interface/";
+
 // Keeps scripts from loading files outside the folder.
 bool is_plain_name(std::string_view name) {
     if (name.empty() || name.front() < 'a' || name.front() > 'z') {
@@ -437,7 +440,7 @@ struct Host::Scripts {
 
         deadline.emplace(kMaxStartTime);
         lua_pushcfunction(L, require, "require");
-        const std::string path = "./" + entry;
+        const std::string path = std::string(kScripts) + entry;
         lua_pushlstring(L, path.data(), path.size());
         const int status = lua_pcall(L, 1, 1, 0);
         deadline.reset();
@@ -607,30 +610,18 @@ struct Host::Scripts {
 
     // Runs each script once, with its own globals.
     static int require(lua_State* L) {
-        std::size_t length = 0;
-        const char* event = luaL_checklstring(L, 1, &length);
-        const std::string_view path(event, length);
+        const std::string path = luaL_checkstring(L, 1);
         lua_getfield(L, LUA_REGISTRYINDEX, kModules);
-        if (path.starts_with('@')) {
-            lua_getfield(L, -1, std::string(path).c_str());
-            if (lua_isnil(L, -1)) {
-                luaL_error(L, "require: %s does not exist; use @host or @settings",
-                           std::string(path).c_str());
-            }
-            return 1;
-        }
-        if (!path.starts_with("./") || !is_plain_name(path.substr(2))) {
-            luaL_error(L,
-                       "require: \"%s\" must be ./NAME for a script in the same folder, @host or "
-                       "@settings",
-                       std::string(path).c_str());
-        }
-        const std::string name(path.substr(2));
-        lua_getfield(L, -1, name.c_str());
+        lua_getfield(L, -1, path.c_str());
         if (!lua_isnil(L, -1)) {
             return 1;
         }
         lua_pop(L, 1);
+        const std::string name = path.substr(std::min(path.size(), kScripts.size()));
+        if (!path.starts_with(kScripts) || !is_plain_name(name)) {
+            luaL_error(L, "require: \"%s\" must be @game/interface/NAME, @host or @settings",
+                       path.c_str());
+        }
         if (is_running(L, name)) {
             luaL_error(L, "require: %s.luau requires itself", name.c_str());
         }
@@ -667,7 +658,7 @@ struct Host::Scripts {
             lua_pushboolean(L, 1);
         }
         lua_pushvalue(L, -1);
-        lua_setfield(L, -4, name.c_str());
+        lua_setfield(L, -4, path.c_str());
         return 1;
     }
 

@@ -495,9 +495,9 @@ void push_check(lua_State* L, Made& made) {
 }
 
 // Runs the scripts in one of the folders of checks, or only the one named `only`.
-// `folder` is the one that the scripts require others from. Returns their number.
-std::size_t run_scripts(const std::filesystem::path& checks, const std::filesystem::path& folder,
-                        const char* types, std::string_view only) {
+// Returns their number.
+std::size_t run_scripts(const std::filesystem::path& checks, const char* types,
+                        std::string_view only) {
     std::vector<std::filesystem::path> files;
     for (const auto& entry : std::filesystem::directory_iterator(checks)) {
         if (entry.path().extension() == ".luau" && (only.empty() || entry.path().stem() == only)) {
@@ -506,10 +506,12 @@ std::size_t run_scripts(const std::filesystem::path& checks, const std::filesyst
     }
     std::ranges::sort(files);
     Made made;
-    const script::Machine machine(kLog, folder, types);
+    const std::filesystem::path game =
+        std::filesystem::absolute(assets::find("kinds")).parent_path();
+    const script::Machine machine(kLog, game, types);
     lua_State* L = machine.get_state();
     for (const std::filesystem::path& file : files) {
-        machine.run(file.lexically_relative(std::filesystem::absolute(folder)).generic_string());
+        machine.run(file.lexically_relative(game).generic_string());
         push_check(L, made);
         machine.call(1, 0);
         made = {};
@@ -519,9 +521,8 @@ std::size_t run_scripts(const std::filesystem::path& checks, const std::filesyst
 
 int run(std::string_view only) {
     const physics::Runtime runtime;
-    const std::size_t count =
-        run_scripts("checks/game", "checks/game", "@check", only) +
-        run_scripts("checks/dungeon", assets::find("dungeon"), "@dungeon", only);
+    const std::size_t count = run_scripts("checks/game", "@check", only) +
+                              run_scripts("checks/dungeon", "@dungeon", only);
     check::expect(count > 0, "there are checks to run");
     return check::print_summary(std::format("ersatsz-gamecheck {}", only));
 }

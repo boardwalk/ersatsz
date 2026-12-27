@@ -1,10 +1,10 @@
 -- Turns a plan and its layout into the parts of a level, all in cells from the
 -- lowest corner of the envelope.
 
-local lattice = require("./lattice")
-local layouts = require("./layout")
-local plans = require("./plan")
-local rooms = require("./rooms")
+local lattice = require("@game/dungeon/lattice")
+local layouts = require("@game/dungeon/layout")
+local plans = require("@game/dungeon/plan")
+local rooms = require("@game/dungeon/rooms")
 local types = require("@dungeon")
 
 type Side = types.Side

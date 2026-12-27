@@ -4,7 +4,7 @@
 
 local host = require("@host")
 local settings = require("@settings")
-local ui = require("./ui")
+local ui = require("@game/interface/ui")
 
 local panel = {}
 

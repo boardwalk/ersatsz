@@ -3,7 +3,7 @@
 -- someone is joining, and asks the game for everything they choose.
 
 local host = require("@host")
-local ui = require("./ui")
+local ui = require("@game/interface/ui")
 
 local panel = {}
 

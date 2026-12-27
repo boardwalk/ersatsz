@@ -2,7 +2,7 @@
 -- cells from the north-west corner of the lowest floor. docs/dungeons.md
 -- explains the parts of a design.
 
-local lattice = require("./lattice")
+local lattice = require("@game/dungeon/lattice")
 local types = require("@dungeon")
 
 type Side = types.Side

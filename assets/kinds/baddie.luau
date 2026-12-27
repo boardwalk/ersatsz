@@ -5,13 +5,13 @@
 -- baddie carried.
 
 local types = require("@sim")
-local animations = require("./shared/animations")
-local coins = require("./shared/coins")
-local health = require("./shared/health")
-local looks = require("./shared/looks")
-local made = require("./shared/made")
-local melee_attack = require("./shared/melee_attack")
-local movement = require("./shared/movement")
+local animations = require("@game/kinds/shared/animations")
+local coins = require("@game/kinds/shared/coins")
+local health = require("@game/kinds/shared/health")
+local looks = require("@game/kinds/shared/looks")
+local made = require("@game/kinds/shared/made")
+local melee_attack = require("@game/kinds/shared/melee_attack")
+local movement = require("@game/kinds/shared/movement")
 
 type Baddie = movement.Moving & melee_attack.Attacking & health.Living & made.Made & {
     -- The place that it goes back to.

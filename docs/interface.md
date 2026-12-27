@@ -77,4 +77,4 @@ They can reach a quarter of the text size, or an eighth for text of 40 pixels an
 
 ## Modules
 
-`require("./name")` runs `name.luau` from the same folder once and returns its result. The scripts run in a sandbox: they cannot change the libraries or use files, and each has its own globals.
+`require("@game/interface/name")` runs `assets/interface/name.luau` once and returns its result. `@game` stands for `assets`, or for the folder of another game. The scripts run in a sandbox: they cannot change the libraries or use files, and each has its own globals.

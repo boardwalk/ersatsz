@@ -1,9 +1,9 @@
 -- The kinds of dungeon. To add one, add it here and to assets/planner.luau.
 
-local crypt = require("./crypt")
-local lattice = require("./lattice")
-local planned = require("./planned")
-local plans = require("./plan")
+local crypt = require("@game/dungeon/crypt")
+local lattice = require("@game/dungeon/lattice")
+local planned = require("@game/dungeon/planned")
+local plans = require("@game/dungeon/plan")
 local types = require("@dungeon")
 
 export type Kind = {

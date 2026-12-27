@@ -81,7 +81,7 @@ std::vector<render::Quad> draw_frame(interface::Host& host,
 void check_drawing(const std::filesystem::path& folder, text::Fonts& fonts, text::FaceId face) {
     write(folder / "main.luau", R"(
 local host = require("@host")
-local shapes = require("./shapes")
+local shapes = require("@game/interface/shapes")
 return {
     frame = function(facts, width, height)
         shapes.box(0, 0, width, height)
@@ -156,7 +156,7 @@ return {
     expect(has_text(host.get_error(), "ran too long"),
            "a script that runs too long is stopped even if it catches the error");
 
-    write(folder / "shapes.luau", "return require(\"./main\")\n");
+    write(folder / "shapes.luau", "return require(\"@game/interface/main\")\n");
     drawn = draw_frame(host, facts);
     expect(has_text(host.get_error(), "main.luau requires itself"),
            "a script that requires itself is an error");
@@ -171,7 +171,7 @@ local ok = pcall(function() string.upper = nil end)
 return { box = function() if ok then error("the library changed") end end }
 )");
     write(folder / "main.luau", R"(
-local shapes = require("./shapes")
+local shapes = require("@game/interface/shapes")
 return {
     frame = function()
         if shared ~= nil then error("a global was shared") end

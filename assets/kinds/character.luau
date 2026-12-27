@@ -5,12 +5,12 @@
 -- there for a moment, and then goes back to its bind place with full health.
 
 local types = require("@sim")
-local animations = require("./shared/animations")
-local health = require("./shared/health")
-local looks = require("./shared/looks")
-local melee_attack = require("./shared/melee_attack")
-local movement = require("./shared/movement")
-local ranged_attack = require("./shared/ranged_attack")
+local animations = require("@game/kinds/shared/animations")
+local health = require("@game/kinds/shared/health")
+local looks = require("@game/kinds/shared/looks")
+local melee_attack = require("@game/kinds/shared/melee_attack")
+local movement = require("@game/kinds/shared/movement")
+local ranged_attack = require("@game/kinds/shared/ranged_attack")
 
 type Character = movement.Moving & melee_attack.Attacking & ranged_attack.Attacking & health.Living & {
     -- The object that `use` would use now, for the client to show.

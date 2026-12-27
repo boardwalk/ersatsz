@@ -1,7 +1,7 @@
 -- A pile of coins. A character that uses it adds it to the coins it has.
 
 local types = require("@sim")
-local coins = require("./shared/coins")
+local coins = require("@game/kinds/shared/coins")
 
 type Coins = {
     amount: number,

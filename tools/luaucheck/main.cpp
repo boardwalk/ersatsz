@@ -83,28 +83,28 @@ public:
     }
 
     std::optional<Luau::ModuleInfo>
-    resolveModule(const Luau::ModuleInfo* context, Luau::AstExpr* expr,
+    resolveModule(const Luau::ModuleInfo* /*context*/, Luau::AstExpr* expr,
                   const Luau::TypeCheckLimits& /*limits*/) override {
         const auto* given = expr->as<Luau::AstExprConstantString>();
-        if (given == nullptr || context == nullptr) {
+        if (given == nullptr) {
             return std::nullopt;
         }
         const std::string_view path(given->value.data, given->value.size);
-        std::filesystem::path file;
-        if (path.starts_with('@')) {
-            std::string alias(path.substr(1));
-            std::ranges::transform(alias, alias.begin(), [](char c) {
-                return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            });
-            const Luau::Config::AliasInfo* info = config_.aliases.find(alias);
-            if (info == nullptr) {
-                return std::nullopt;
-            }
-            file = folder_ / info->value;
-        } else if (path.starts_with("./")) {
-            file = std::filesystem::path(context->name).parent_path() / path.substr(2);
-        } else {
+        if (!path.starts_with('@')) {
             return std::nullopt;
+        }
+        const std::size_t end = std::min(path.find('/'), path.size());
+        std::string alias(path.substr(1, end - 1));
+        std::ranges::transform(alias, alias.begin(), [](char c) {
+            return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        });
+        const Luau::Config::AliasInfo* info = config_.aliases.find(alias);
+        if (info == nullptr) {
+            return std::nullopt;
+        }
+        std::filesystem::path file = folder_ / info->value;
+        if (end < path.size()) {
+            file /= path.substr(end + 1);
         }
         file += ".luau";
         file = file.lexically_normal();

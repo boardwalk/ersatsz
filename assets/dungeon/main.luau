@@ -2,9 +2,9 @@
 -- must always give the same dungeon, because only the request is saved and sent.
 -- docs/dungeons.md explains how it works.
 
-local kinds = require("./kinds")
-local levels = require("./level")
-local rooms = require("./rooms")
+local kinds = require("@game/dungeon/kinds")
+local levels = require("@game/dungeon/level")
+local rooms = require("@game/dungeon/rooms")
 local types = require("@dungeon")
 
 local function find_kind(name: string): kinds.Kind

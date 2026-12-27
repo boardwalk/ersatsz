@@ -2,6 +2,7 @@
     "languageMode": "strict",
     "lintErrors": true,
     "aliases": {
+        "game": "../",
         "host": "./types/host",
         "settings": "./types/settings"
     }

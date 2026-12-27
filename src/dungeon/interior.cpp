@@ -236,7 +236,7 @@ private:
 
 class Generator {
 public:
-    Generator() : machine_(kLog, assets::find("dungeon"), "@dungeon") {
+    Generator() : machine_(kLog, assets::find("dungeon").parent_path(), "@dungeon") {
         lua_State* L = machine_.get_state();
         lua_createtable(L, 0, 1);
         lua_createtable(L, 0, 1);
@@ -244,7 +244,7 @@ public:
         lua_setfield(L, -2, "choose_below");
         lua_setfield(L, -2, "__index");
         lua_setuserdatametatable(L, kChanceTag);
-        machine_.run("main");
+        machine_.run("dungeon/main");
         if (!lua_istable(L, -1)) {
             machine_.stop("main.luau does not return a table");
         }

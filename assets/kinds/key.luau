@@ -2,8 +2,8 @@
 -- made for, not one that replaces it, and is used up by that.
 
 local types = require("@sim")
-local looks = require("./shared/looks")
-local made = require("./shared/made")
+local looks = require("@game/kinds/shared/looks")
+local made = require("@game/kinds/shared/made")
 
 type Key = made.Made & {
     -- The number that gives it its colour, the same as its door's.
