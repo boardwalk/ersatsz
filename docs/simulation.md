@@ -88,7 +88,7 @@ Scripts choose between two kinds of time. The question is whether something shou
 
 Each world has its own tick rate, which is saved with it. A new world runs at 60 ticks a second. Any whole number from 15 to 120 works (`src/timing/tick_rate.h`).
 
-- `game::Host::set_tick_rate` changes it while the world runs. The host sends the change `ClockSet` between two ticks, like its other changes, so every machine changes at the same tick. A client that joins gets it before its first tick. Nothing calls it yet.
+- `game::Host::set_tick_rate` changes it while the world runs. The host sends the change `ClockSet` between two ticks, like its other changes, so every machine changes at the same tick. A client that joins gets it before its first tick. An admin does it with the command `set_tick_rate` ([commands.md](commands.md)).
 - While the world is closed, set it with `ersatsz-store put FOLDER world/tick_rate 30`.
 - The simulation is the only one that keeps the rate. Everything else asks it each tick, such as the server's loop, the connections and the client's clock. A wait that was already counted in ticks, such as one for a lost packet, gets longer or shorter once.
 - More ticks make movement and hits finer and cost more processor time. Everything takes the same time and goes as far at every rate, except for rounding to whole ticks. The results are not exactly the same.

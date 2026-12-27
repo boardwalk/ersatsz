@@ -26,6 +26,7 @@
 #include "sim/sim.h"
 #include "timing/timing.h"
 #include "tracy/Tracy.hpp"
+#include "user/folder.h"
 #include "work/work.h"
 
 #include <SDL3/SDL.h>
@@ -79,7 +80,7 @@ bool save_frame(render::Renderer& renderer, const char* path) {
 // Saves to the next free screenshots/ersatsz-NNNN.png in the user's folder.
 void save_screenshot(render::Renderer& renderer) {
     ZoneScopedN("screenshot");
-    const std::optional<std::filesystem::path> user_folder = client::get_user_folder();
+    const std::optional<std::filesystem::path> user_folder = user::get_user_folder();
     if (!user_folder) {
         logging::log_error(kLog, "could not find the user's folder for screenshots");
         return;
@@ -594,7 +595,7 @@ void start_recording(const client::Options& options, client::Stage& stage,
                      client::Recorder& recorder, Session& session) {
     session.recorder = nullptr;
     const std::optional<std::string> initial_tape = stage.take_tape();
-    const std::optional<std::filesystem::path> user_folder = client::get_user_folder();
+    const std::optional<std::filesystem::path> user_folder = user::get_user_folder();
     if (!initial_tape || (!options.record && !user_folder)) {
         return;
     }
@@ -709,7 +710,7 @@ std::optional<std::filesystem::path> start_log(const client::Options& options) {
             file = *options.log;
         }
     } else if (!options.headless) {
-        if (const std::optional<std::filesystem::path> user_folder = client::get_user_folder()) {
+        if (const std::optional<std::filesystem::path> user_folder = user::get_user_folder()) {
             file = client::prepare_dated_path(*user_folder / "logs", ".log", kMaxLogs);
         }
     }

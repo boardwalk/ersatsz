@@ -1,4 +1,4 @@
-#include "client/logins.h"
+#include "user/logins.h"
 
 #include "files/files.h"
 #include "logging/logging.h"
@@ -12,11 +12,11 @@
 #include <system_error>
 #include <utility>
 
-namespace client {
+namespace user {
 
 namespace {
 
-const logging::Tag kLog("client.logins");
+const logging::Tag kLog("user.logins");
 
 std::filesystem::path get_logins_path(const std::filesystem::path& user_folder) {
     return user_folder / "logins.txt";
@@ -108,4 +108,4 @@ void remove_login(const std::optional<std::filesystem::path>& user_folder,
     }
 }
 
-} // namespace client
+} // namespace user

@@ -621,7 +621,7 @@ believe, the encryption step"). My split: (a) sealing; (b) accounts.
     `account::normalize_character_name`, `is_same_name`. World store format 3,
     `remote::kBuild` 3. `host::kept_world` (what a recording holds)
     blanks accounts' `kept`, so played again any proof is taken.
-  - Client: `client/logins.{h,cpp}`, logins.txt keyed by the host's
+  - Client: `user/logins.{h,cpp}`, logins.txt keyed by the host's
     realm (hex), rewritten whole; `client::Who{first, asks, replayed}`
     and `First{login, password, character}`; `Reach::runs_host()` in
     place of `may_fly`/`usual_character`; finding a host no longer logs

@@ -4,8 +4,10 @@
 // is enough. Usage: ersatsz-hostcheck MAP
 
 #include "account/account.h"
+#include "admin.h"
 #include "assets/assets.h"
 #include "chance/chance.h"
+#include "command_checks.h"
 #include "common/check.h"
 #include "common/scripts.h"
 #include "crash_checks.h"
@@ -1153,7 +1155,7 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
             ask(host, *one, {game::SetMode{.seat = 1, .mode = sim::kFlying, .on = true}}));
         expect(host.get_simulation().get_character(who).modes == 0,
                "an account without permission cannot fly");
-        // The host's own player also logs in, and may fly.
+        // The host's own player also logs in, and is no admin either.
         const Answered own = ask(host, *host.get_link(),
                                  {
                                      game::Join{.seat = 1, .character = {}, .name = "Cat"},
@@ -1162,9 +1164,8 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
                                      game::SetMode{.seat = 1, .mode = sim::kFlying, .on = true},
                                  });
         expect(own.refused == 1 && own.logged_in && own.welcomes.size() == 1 &&
-                   host.get_simulation().get_character(own.welcomes.front().character).modes ==
-                       sim::kFlying,
-               "a player on the host itself logs in too, and may fly");
+                   host.get_simulation().get_character(own.welcomes.front().character).modes == 0,
+               "a player on the host itself logs in too, and cannot fly without permission");
         host.run_tick();
     }
     std::optional<game::OpenedWorld> again = game::open_world(*map, setup);
@@ -1172,17 +1173,13 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
         expect(false, "the world with accounts is opened again");
         return;
     }
-    // Makes the account an admin, as the store tool would.
     account::Account kept;
     const std::optional<std::string> bytes = again->state.store->get(account::make_key("ann"));
     const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
     expect(value && record::read_value(*value, kept) && kept.characters == std::vector{anns} &&
                again->state.realm == realm,
            "the world keeps the account, its characters and the realm");
-    kept.flags.emplace_back(account::kAdmin);
-    store::Batch batch;
-    batch.put(account::make_key("ann"), record::write_cbor(record::make_value(kept)));
-    again->state.store->write(std::move(batch));
+    hostcheck::make_admin(*again->state.store, "ann");
     session::Server host(game::create_host(std::move(again->level), std::move(again->state), map,
                                            check::get_scripts(), false));
     const std::shared_ptr<session::Link> link = host.connect();
@@ -1770,6 +1767,7 @@ check_player_progress(const std::shared_ptr<const land::MapLand>& map,
         expect(false, "a world is created, for a player to finish sites in");
         return {};
     }
+    hostcheck::make_admin(*opened->state.store, "ann");
     session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
                                            check::get_scripts(), false));
     Follower follower(host);
@@ -1974,6 +1972,8 @@ int run(const char* map_path) {
     keep.clear();
     hostcheck::check_characters(map);
     hostcheck::check_tick_rate_changed(map, keep.get_path());
+    keep.clear();
+    hostcheck::check_commands(map, keep.get_path());
     keep.clear();
     check_sites(map, keep.get_path());
     keep.clear();

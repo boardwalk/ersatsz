@@ -70,8 +70,7 @@ public:
         return clients_.front().link;
     }
 
-    // The game decides what a `trusted` client may do. The first client is
-    // trusted.
+    // A `trusted` client may try as many passwords as it likes. The first one is trusted.
     [[nodiscard]] std::shared_ptr<Link> connect(bool trusted = false);
 
     // Ignores the first client, which cannot leave.

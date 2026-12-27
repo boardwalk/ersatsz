@@ -240,6 +240,8 @@ MODULES = [
     Module("store", libraries=("lmdb",)),
     # Accounts: names, passwords and their saved data.
     Module("account", libraries=("monocypher",)),
+    # The files of the person who plays: saved logins, and the servers they have met.
+    Module("user", built=("SDL",)),
     # The game's part of a session: its messages, their effects on the simulation, and
     # the worlds of clients.
     Module("game", libraries=("Luau",)),
@@ -278,6 +280,7 @@ MODULES = [
             "record",
             "store",
             "account",
+            "user",
             "session",
             "game",
             "net",
@@ -342,6 +345,8 @@ MODULES = [
     define_tool("mapgen", "ersatsz-mapgen", uses=("logging", "assets", "record", "script", "world", "land", "dungeon", "places", "image")),
     # Shows and changes the contents of a store as text.
     define_tool("store", "ersatsz-store", name="storetool", uses=("logging", "record", "store", "account", "net")),
+    # Sends a command to a running server, as an account that the game has saved.
+    define_tool("command", "ersatsz-command", name="commandtool", uses=("logging", "fault", "work", "assets", "record", "store", "script", "world", "land", "dungeon", "places", "physics", "sim", "bot", "account", "user", "session", "game", "net"), built=("SDL",)),
     # Seals a file that the game downloads, for `build.py publish`.
     define_tool("seal", "ersatsz-seal", name="sealtool", uses=("seal",)),
     # Measures how dungeons play. Run it by hand (docs/measuring-dungeons.md).

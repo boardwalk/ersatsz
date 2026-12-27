@@ -5,6 +5,7 @@
 #include "dungeon/generator.h"
 #include "files/files.h"
 #include "game/column_store.h"
+#include "game/commands.h"
 #include "game/object_messages.h"
 #include "game/planner.h"
 #include "game/seam.h"
@@ -15,6 +16,7 @@
 #include "places/places.h"
 #include "places/site.h"
 #include "places/trail.h"
+#include "record/value.h"
 #include "script/scripts.h"
 #include "session/server.h"
 #include "sim/sim.h"
@@ -25,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <expected>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -43,7 +46,7 @@ namespace game {
 // The host saves at least this often while there are players.
 constexpr double kSaveSeconds = 60.0;
 
-// The host asks this once a second for new scripts. Null means that there are none.
+// Gives the host new scripts while it runs. The checks have their own.
 using ScriptSource = std::function<script::SharedScripts()>;
 
 // The state of the world besides its level.
@@ -155,6 +158,15 @@ private:
                                       std::string_view flag) const;
     void log_in(session::ClientId client, const Login& login);
     void save_account(const account::Account& account);
+    using CommandResult = std::expected<record::Value, std::string>;
+    void handle_command(session::ClientId client, const Command& message);
+    [[nodiscard]] static CommandResult run_command(const ListCommands& list);
+    [[nodiscard]] CommandResult run_command(const SetTickRate& set);
+    [[nodiscard]] CommandResult run_command(const ReloadScripts& reload);
+    [[nodiscard]] CommandResult run_command(const SetFlag& set);
+    [[nodiscard]] CommandResult run_command(const RemoveFlag& remove);
+    [[nodiscard]] CommandResult update_flag(const std::string& name, const std::string& flag,
+                                            bool on);
     [[nodiscard]] std::uint64_t get_new_number(const std::vector<CharacterInfo>& all) const;
     // Returns the reason a player may not join, which may be empty, or nothing
     // if they may. Sets `name` for a new character.
@@ -211,8 +223,9 @@ private:
     };
     [[nodiscard]] static script::SharedScripts choose_client_scripts(script::Scripts scripts);
     [[nodiscard]] ClockSet make_clock_change() const;
-    void check_for_scripts();
-    void prepare_scripts(script::Scripts scripts);
+    void check_coming_scripts();
+    // Returns their version.
+    std::uint32_t prepare_scripts(script::Scripts scripts);
     void send_coming_scripts(session::ClientId client);
     void replace_scripts(ComingScripts coming);
     // Sends each client the sites that its players can see.
@@ -278,6 +291,6 @@ private:
 [[nodiscard]] std::unique_ptr<session::Game>
 create_host(world::Level level, std::optional<WorldState> world,
             std::shared_ptr<const land::MapLand> map, script::SharedScripts scripts, bool bot,
-            Recipe recipe = {}, ScriptSource script_source = {});
+            Recipe recipe = {}, ScriptSource script_source = script::read_scripts);
 
 } // namespace game

@@ -3,11 +3,14 @@
 #include "common/check.h"
 #include "common/scripts.h"
 #include "far.h"
+#include "game/commands.h"
 #include "game/host.h"
 #include "game/level.h"
 #include "game/messages.h"
 #include "game/seam.h"
+#include "record/variant.h"
 #include "session/lag.h"
+#include "session/link.h"
 #include "session/replica.h"
 #include "session/server.h"
 #include "session/wire.h"
@@ -62,16 +65,25 @@ script::SharedScripts make_slower_scripts() {
     return std::make_shared<const script::Scripts>(std::move(scripts));
 }
 
-// Gets a host with the first dungeon, which finds `found` as soon as it looks.
+// Gets a host with the first dungeon, which finds `found` when it is told to reload.
 std::unique_ptr<session::Server> create_switching_host(script::SharedScripts found) {
     const game::Recipe recipe = game::make_first_dungeon_recipe();
     std::optional<game::Level> made = game::make_level(recipe, {}, check::get_scripts());
     if (!made) {
         return nullptr;
     }
-    return std::make_unique<session::Server>(game::create_host(
-        std::move(made->level), std::nullopt, nullptr, check::get_scripts(), false, recipe,
-        [found = std::move(found)] mutable { return std::exchange(found, nullptr); }));
+    return std::make_unique<session::Server>(
+        game::create_host(std::move(made->level), std::nullopt, nullptr, check::get_scripts(),
+                          false, recipe, [found = std::move(found)] { return found; }));
+}
+
+// This host has no accounts, so everyone may send commands.
+void send_reload(session::Link& link) {
+    link.to_host.emplace_back(game::Command{
+        .seat = 1,
+        .number = 1,
+        .value = record::make_variant_value(game::AdminCommand(game::ReloadScripts())),
+    });
 }
 
 } // namespace
@@ -95,6 +107,9 @@ void check_scripts_switched() {
     std::unique_ptr<Far> late;
     std::uint64_t switched_at = 0;
     for (int tick = 0; tick < 260; ++tick) {
+        if (tick == 60) {
+            send_reload(*host->get_link());
+        }
         if (tick == 90) {
             late = make_far(6);
         }
@@ -106,7 +121,7 @@ void check_scripts_switched() {
             switched_at = host->get_simulation().get_tick();
         }
     }
-    expect(switched_at == 120, "a host uses new scripts a second after it finds them");
+    expect(switched_at == 120, "a host uses new scripts a second after it is told to");
     for (const Far* each : {far.get(), late.get()}) {
         const session::PredictionStats stats = each->ahead.get_stats();
         expect(stats.mismatches == 0 && stats.confirmed > 200 &&
@@ -122,6 +137,7 @@ void check_waiting_for_scripts() {
     }
     const std::shared_ptr<session::Link> link = host->connect();
     link->to_host.emplace_back(session::Follow{});
+    send_reload(*link);
     std::unique_ptr<session::Replica> replica;
     std::optional<session::HostMessage> coming;
     bool has_waited = false;

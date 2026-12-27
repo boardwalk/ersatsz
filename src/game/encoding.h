@@ -91,6 +91,17 @@ template <typename Fields> void describe(Fields& fields, JoinRefused& refused) {
     fields("reason", refused.reason);
 }
 
+template <typename Fields> void describe(Fields& fields, Command& command) {
+    fields("seat", command.seat);
+    fields("number", command.number);
+    fields("value", command.value);
+}
+template <typename Fields> void describe(Fields& fields, CommandAnswer& answer) {
+    fields("seat", answer.seat);
+    fields("number", answer.number);
+    fields("error", answer.error);
+    fields("value", answer.value);
+}
 template <typename Fields> void describe(Fields& fields, LoginDenied& denied) {
     fields("seat", denied.seat);
     fields("wait", denied.wait);

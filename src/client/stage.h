@@ -10,6 +10,7 @@
 #include "render/scene.h"
 #include "timing/tick_rate.h"
 #include "timing/timing.h"
+#include "user/servers.h"
 #include "world/position.h"
 
 #include <SDL3/SDL.h>
@@ -164,8 +165,7 @@ struct WorldSetup {
 
 // Any host is trusted if there is no `user_folder`.
 struct JoinSetup {
-    std::string host;
-    std::uint16_t port = 0;
+    user::ServerAddress server;
     std::string map;
     PlayerSetup players;
     bool deterministic = false;
@@ -185,8 +185,6 @@ make_connected_stage(render::Renderer& renderer, std::unique_ptr<HostConnection>
 
 // Accepts "port" or "address:port".
 [[nodiscard]] std::optional<ListenAddress> parse_listen_address(std::string_view text);
-// Accepts "host" or "host:port".
-void parse_join_address(std::string_view text, std::uint16_t default_port, JoinSetup& setup);
 
 class MenuStage : public Stage {
 public:

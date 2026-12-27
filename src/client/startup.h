@@ -60,8 +60,6 @@ struct Options {
 // Exits if they are wrong.
 [[nodiscard]] Options parse_options(int argc, char** argv);
 
-// Creates the folder if needed. On Linux it is ~/.local/share/ersatsz.
-[[nodiscard]] std::optional<std::filesystem::path> get_user_folder();
 [[nodiscard]] std::string get_map_path();
 
 // Returns nothing if the world is not to be saved.

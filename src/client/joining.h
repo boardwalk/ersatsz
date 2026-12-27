@@ -2,13 +2,13 @@
 
 #include "account/account.h"
 #include "bindings/bindings.h"
-#include "client/logins.h"
 #include "client/stage.h"
 #include "client/stage_state.h"
 #include "game/messages.h"
 #include "interface/facts.h"
 #include "interface/requests.h"
 #include "session/link.h"
+#include "user/logins.h"
 #include "work/work.h"
 
 #include <SDL3/SDL.h>
@@ -86,7 +86,7 @@ private:
         work::Task<account::Proof> pending_proof;
         std::string pending_name;
         bool remember = false;
-        std::vector<SavedLogin> saved_logins;
+        std::vector<user::SavedLogin> saved_logins;
         std::vector<game::CharacterInfo> characters;
     };
 

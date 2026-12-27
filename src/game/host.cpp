@@ -470,7 +470,7 @@ Rules Host::get_rules() const {
 // Players' trails are updated once a second.
 void Host::finish_tick() {
     handle_rule_messages();
-    check_for_scripts();
+    check_coming_scripts();
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
         if (!active->out_of_world) {
             update_trail(*active);
@@ -623,7 +623,7 @@ std::optional<account::Account> Host::get_account(session::ClientId client, Seat
 }
 
 bool Host::has_permission(session::ClientId client, Seat seat, std::string_view flag) const {
-    if (!has_accounts() || server_->is_trusted(client)) {
+    if (!has_accounts()) {
         return true;
     }
     const std::optional<account::Account> account = get_account(client, seat);
@@ -858,12 +858,14 @@ void Host::handle_message(session::ClientId client, const session::ClientMessage
                               });
     } else if (const Login* login = std::get_if<Login>(&message)) {
         log_in(client, *login);
+    } else if (const Command* command = std::get_if<Command>(&message)) {
+        handle_command(client, *command);
     } else if (const Join* join = std::get_if<Join>(&message)) {
         join_player(client, *join);
     } else if (const Leave* leave = std::get_if<Leave>(&message)) {
         remove_player(client, leave->seat);
     } else if (const SetMode* mode = std::get_if<SetMode>(&message)) {
-        // Only admins and the host's own player may do this.
+        // Only admins may do this, also in the host's own program.
         if (ActivePlayer* active = find_player_in_seat(client, mode->seat);
             active != nullptr && simulation_->has_character(active->character) &&
             has_permission(client, mode->seat, account::kAdmin)) {

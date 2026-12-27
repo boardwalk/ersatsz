@@ -27,11 +27,11 @@ Account names have 3 to 24 letters, digits, hyphens and underscores, and are sav
 
 ## Flags
 
-An account can have flags, which are words that allow it to do more. `admin` allows everything.
+An account can have flags, which are words that allow it to do more. `admin` allows everything, such as flying, going back to the start and sending [commands](commands.md). Nobody has it unless it is given to them, and playing on the host itself makes no difference.
 
 ## Changing accounts
 
-`ersatsz-store account` works on the folder `world` of a host. While the host is running, it can show accounts but not change them.
+`ersatsz-store account` works on the folder `world` of a host. While the host is running, it can show accounts but not change them. An admin can then change flags with [commands](commands.md).
 
 | Command | |
 |---|---|

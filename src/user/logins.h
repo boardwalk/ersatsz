@@ -7,9 +7,9 @@
 #include <string>
 #include <vector>
 
-// Accounts remembered on this machine, in logins.txt in the player's folder: a
+// Accounts remembered on this machine, in logins.txt in the user's folder: a
 // host's realm, the account name and a password proof on each line.
-namespace client {
+namespace user {
 
 struct SavedLogin {
     std::string name;
@@ -26,4 +26,4 @@ void save_login(const std::optional<std::filesystem::path>& user_folder,
 void remove_login(const std::optional<std::filesystem::path>& user_folder,
                   const account::Realm& realm, const std::string& name);
 
-} // namespace client
+} // namespace user

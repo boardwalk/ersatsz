@@ -42,27 +42,17 @@ script::SharedScripts Host::choose_client_scripts(script::Scripts scripts) {
     return std::make_shared<const script::Scripts>(std::move(scripts));
 }
 
-void Host::check_for_scripts() {
-    const std::uint64_t tick = simulation_->get_tick();
-    if (coming_scripts_) {
-        if (coming_scripts_->due <= tick) {
-            ComingScripts due = *std::move(coming_scripts_);
-            coming_scripts_.reset();
-            replace_scripts(std::move(due));
-        }
-        return;
-    }
-    if (!script_source_ || tick % simulation_->get_tick_rate().get_per_second() != 0) {
-        return;
-    }
-    if (const script::SharedScripts found = script_source_()) {
-        prepare_scripts(*found);
+void Host::check_coming_scripts() {
+    if (coming_scripts_ && coming_scripts_->due <= simulation_->get_tick()) {
+        ComingScripts due = *std::move(coming_scripts_);
+        coming_scripts_.reset();
+        replace_scripts(std::move(due));
     }
 }
 
 // Loads them at once, so that a mistake in one ends the program before anyone else has
 // them. The switch is a second later, so that clients have them by then.
-void Host::prepare_scripts(script::Scripts scripts) {
+std::uint32_t Host::prepare_scripts(script::Scripts scripts) {
     keep_dungeon_scripts(scripts, *scripts_);
     const auto all = std::make_shared<const script::Scripts>(std::move(scripts));
     ComingScripts coming{
@@ -73,12 +63,14 @@ void Host::prepare_scripts(script::Scripts scripts) {
         .planner = planner_ ? std::make_unique<Planner>(*planner_world_, all, dungeons_) : nullptr,
         .due = simulation_->get_tick() + simulation_->get_tick_rate().get_per_second(),
     };
-    logging::log_info(kLog, "read {} new scripts, version {}, for tick {}", all->size(),
-                      coming.kinds->version, coming.due);
+    const std::uint32_t version = coming.kinds->version;
+    logging::log_info(kLog, "read {} new scripts, version {}, for tick {}", all->size(), version,
+                      coming.due);
     coming_scripts_ = std::move(coming);
     for (const auto& [client, sites] : client_sites_) {
         send_coming_scripts(client);
     }
+    return version;
 }
 
 void Host::send_coming_scripts(session::ClientId client) {

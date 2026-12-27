@@ -6,7 +6,6 @@
 
 #include <optional>
 #include <stdexcept>
-#include <system_error>
 #include <utility>
 
 namespace script {
@@ -44,21 +43,6 @@ SharedScripts read_scripts() {
     auto scripts = std::make_shared<Scripts>();
     for (const char* place : {"kinds", "dungeon", "planner.luau"}) {
         add_scripts(*scripts, assets::find(place));
-    }
-    return scripts;
-}
-
-SharedScripts take_new_scripts() {
-    const std::optional<std::filesystem::path> trigger = assets::find_bundled("reload");
-    if (!trigger) {
-        return nullptr;
-    }
-    SharedScripts scripts = read_scripts();
-    std::error_code failed;
-    if (!std::filesystem::remove(*trigger, failed)) {
-        logging::log_error(kLog, "could not delete {}, so the new scripts are not used",
-                           trigger->string());
-        return nullptr;
     }
     return scripts;
 }

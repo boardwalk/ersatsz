@@ -1,4 +1,5 @@
 #include "forget_checks.h"
+#include "admin.h"
 #include "common/scripts.h"
 
 #include "follower.h"
@@ -201,6 +202,7 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
     if (!opened) {
         return {};
     }
+    make_admin(*opened->state.store, "ann");
     session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
                                            check::get_scripts(), false));
     Follower follower(host);

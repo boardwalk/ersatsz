@@ -45,10 +45,10 @@ Lines reach the file a little later, except errors, which are written at once. A
 Change the scripts of kinds or the planner in `assets`, and when all of them are in place:
 
 ```
-touch assets/reload
+ersatsz-command localhost NAME '["reload_scripts", {}]'
 ```
 
-Whoever runs the world, a server or a game that is not joined to one, looks for this file once a second, next to the scripts that it uses. It reads all of the scripts at once and deletes the file. A second later it and everyone who has joined change to them at the same tick. The log says when.
+The server reads all of its scripts at once. A second later it and everyone who has joined change to them at the same tick. The log says when. NAME is the account of an admin. A game that nobody can join cannot be told to do this, so host it on `127.0.0.1`. See [commands.md](commands.md).
 
 - A mistake in a script ends the program, as it always does.
 - The scripts of dungeons need a restart. The log warns if they have changed too.
@@ -104,8 +104,8 @@ All of these can be changed under Controls in the menu, or in `bindings.luau`.
 | Skills 5 to 8 | 5 to 8 | |
 | Inventory | I | d-pad down |
 | Map | M | d-pad up |
-| Fly, or stop flying | F | top face button |
-| Return to the start | R | back button |
+| Fly, or stop flying (admins) | F | top face button |
+| Return to the start (admins) | R | back button |
 | Leave, with several players | hold Backspace | hold the back button |
 | Full screen | F11 or Alt+Return | |
 | Screenshot | F12 | |

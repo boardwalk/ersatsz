@@ -20,8 +20,4 @@ void add_scripts(Scripts& scripts, const std::filesystem::path& place);
 // because every client has its own.
 [[nodiscard]] SharedScripts read_scripts();
 
-// Reads them only if the file "reload" is among them, and deletes that file. So all of the
-// scripts can be put in place before any is read. Returns null otherwise.
-[[nodiscard]] SharedScripts take_new_scripts();
-
 } // namespace script

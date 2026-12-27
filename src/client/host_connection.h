@@ -44,11 +44,6 @@ public:
         return std::nullopt;
     }
 
-    // Players on their own host may do anything, such as fly.
-    [[nodiscard]] virtual bool is_host_local() const {
-        return true;
-    }
-
     // Other machines need the host to keep time.
     [[nodiscard]] virtual bool can_slow_down() const {
         return false;

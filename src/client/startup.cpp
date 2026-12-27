@@ -8,6 +8,8 @@
 #include "script/scripts.h"
 #include "session/transport.h"
 #include "sim/sim.h"
+#include "user/folder.h"
+#include "user/servers.h"
 #include "world/position.h"
 
 #include <SDL3/SDL.h>
@@ -255,16 +257,6 @@ Options parse_options(int argc, char** argv) {
     return options;
 }
 
-std::optional<std::filesystem::path> get_user_folder() {
-    char* folder = SDL_GetPrefPath("", "ersatsz");
-    if (folder == nullptr) {
-        return std::nullopt;
-    }
-    std::filesystem::path path(folder);
-    SDL_free(folder);
-    return path;
-}
-
 std::string get_map_path() {
     return assets::find("world.map").string();
 }
@@ -279,7 +271,7 @@ std::optional<std::filesystem::path> get_save_folder(const Options& options) {
     if (options.headless) {
         return std::nullopt;
     }
-    return get_user_folder();
+    return user::get_user_folder();
 }
 
 std::optional<std::filesystem::path> get_config_path(const Options& options,
@@ -294,7 +286,7 @@ std::optional<std::filesystem::path> get_config_path(const Options& options,
     if (options.headless && !options.replay) {
         return std::nullopt;
     }
-    const std::optional<std::filesystem::path> user_folder = get_user_folder();
+    const std::optional<std::filesystem::path> user_folder = user::get_user_folder();
     if (!user_folder) {
         return std::nullopt;
     }
@@ -311,8 +303,7 @@ bool should_show_menu(const Options& options) {
 
 JoinSetup make_join_setup(const Options& options) {
     JoinSetup setup{
-        .host = {},
-        .port = session::kPort,
+        .server = {},
         .map = get_map_path(),
         .players = make_player_setup(options),
         .deterministic = options.headless,
@@ -320,7 +311,7 @@ JoinSetup make_join_setup(const Options& options) {
         .record = should_record(options),
         .user_folder = get_save_folder(options),
     };
-    parse_join_address(options.join.value_or(std::string()), session::kPort, setup);
+    setup.server = user::parse_server_address(options.join.value_or(std::string()), session::kPort);
     return setup;
 }
 

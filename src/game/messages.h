@@ -4,6 +4,7 @@
 #include "game/level.h"
 #include "game/simulation_types.h"
 #include "places/places.h"
+#include "record/value.h"
 #include "script/scripts.h"
 #include "session/messages.h"
 #include "world/level.h"
@@ -76,6 +77,14 @@ struct Login {
     account::Proof proof{};
 };
 
+// Only for admins. The value is one of game/commands.h, and the answer has the same number.
+struct Command {
+    static constexpr std::string_view kName = "command";
+    Seat seat = 0;
+    std::uint32_t number = 0;
+    record::Value value;
+};
+
 // Messages from the host.
 
 // Always the first message. The level is not sent to other machines, which make it from
@@ -114,6 +123,15 @@ struct LoginDenied {
     Seat seat = 0;
     // The proof was not checked, because of too many wrong ones. Try later.
     bool wait = false;
+};
+
+// Only one of `error` and `value` is set.
+struct CommandAnswer {
+    static constexpr std::string_view kName = "command_answer";
+    Seat seat = 0;
+    std::uint32_t number = 0;
+    std::string error;
+    record::Value value;
 };
 
 struct CharacterInfo {

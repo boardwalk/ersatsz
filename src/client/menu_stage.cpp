@@ -3,6 +3,7 @@
 #include "client/stage.h"
 #include "files/files.h"
 #include "session/transport.h"
+#include "user/servers.h"
 
 #include <charconv>
 #include <cstdint>
@@ -32,20 +33,6 @@ std::optional<ListenAddress> parse_listen_address(std::string_view text) {
             colon == std::string_view::npos ? std::string() : std::string(text.substr(0, colon)),
         .port = static_cast<std::uint16_t>(number),
     };
-}
-
-void parse_join_address(std::string_view text, std::uint16_t default_port, JoinSetup& setup) {
-    const std::size_t colon = text.rfind(':');
-    setup.host = std::string(text.substr(0, colon));
-    setup.port = default_port;
-    if (colon != std::string_view::npos) {
-        const std::string_view port = text.substr(colon + 1);
-        unsigned number = 0;
-        const auto read = std::from_chars(port.data(), port.data() + port.size(), number);
-        if (read.ec == std::errc() && number <= 65535) {
-            setup.port = static_cast<std::uint16_t>(number);
-        }
-    }
 }
 
 namespace {
@@ -154,7 +141,7 @@ private:
             return;
         }
         JoinSetup setup = join_;
-        parse_join_address(address_, session::kPort, setup);
+        setup.server = user::parse_server_address(address_, session::kPort);
         auto started = start_connecting(setup);
         message_ = started ? std::string() : format_sentence(started.error());
         attempt_ = std::move(started).value_or(nullptr);

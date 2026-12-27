@@ -35,7 +35,7 @@ void check_tick_rate_changed(const std::shared_ptr<const land::MapLand>& map,
     {
         auto game = std::make_unique<game::Host>(std::move(opened->level), std::move(opened->state),
                                                  map, check::get_scripts(), false, game::Recipe(),
-                                                 game::ScriptSource());
+                                                 script::read_scripts);
         game::Host& changing = *game;
         session::Server host(std::move(game));
         Far far(host, {.delay = 3, .jitter = 1, .loss = 0.05F, .seed = 3});

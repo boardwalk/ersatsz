@@ -161,7 +161,7 @@ void Joining::fill_facts(interface::Facts& facts) const {
     joining.busy = is_waiting();
     joining.account = joiner.account;
     joining.name = joiner.name;
-    for (const SavedLogin& saved : joiner.saved_logins) {
+    for (const user::SavedLogin& saved : joiner.saved_logins) {
         joining.accounts.push_back(saved.name);
     }
     for (const game::CharacterInfo& character : joiner.characters) {
@@ -226,9 +226,9 @@ std::optional<Device> Joining::finish_joining(session::Seat seat) {
     return device;
 }
 
-// On a remote host with accounts, only admins may fly.
+// The host decides. This is for not trying in vain.
 bool Joining::can_fly(session::Seat seat) const {
-    if (!accounts_.enabled || state_.connection->is_host_local()) {
+    if (!accounts_.enabled) {
         return true;
     }
     const auto flags = account_flags_.find(seat);
@@ -299,13 +299,13 @@ bool Joining::log_in_and_wait(session::Seat seat, const std::string& name,
 // Tries the saved login, then the password given at startup.
 Joining::LoginResult Joining::log_in_first_player(session::Seat seat, const std::string& name) {
     LoginResult known;
-    const std::vector<SavedLogin> saved = load_logins(user_folder_, accounts_.realm);
-    const auto kept = std::ranges::find(saved, name, &SavedLogin::name);
+    const std::vector<user::SavedLogin> saved = user::load_logins(user_folder_, accounts_.realm);
+    const auto kept = std::ranges::find(saved, name, &user::SavedLogin::name);
     if (kept != saved.end()) {
         known = {.succeeded = log_in_and_wait(seat, name, kept->proof), .attempted = true};
         // The host may refuse to look at a correct one for a while.
         if (!known.succeeded && !told_to_wait_) {
-            remove_login(user_folder_, accounts_.realm, name);
+            user::remove_login(user_folder_, accounts_.realm, name);
         }
     }
     const std::optional<std::string> password = !known.succeeded && player_setup_.first.password
@@ -382,7 +382,7 @@ Joining::Joiner& Joining::start_joiner(std::optional<Device> device) {
     Joiner& joiner = joiner_.emplace();
     joiner.device = device;
     joiner.seat = find_free_seat();
-    joiner.saved_logins = load_logins(user_folder_, accounts_.realm);
+    joiner.saved_logins = user::load_logins(user_folder_, accounts_.realm);
     joiner.page = get_first_page(joiner);
     return joiner;
 }
@@ -483,7 +483,7 @@ void Joining::handle_refusal(const game::JoinRefused& refusal) {
 }
 
 void Joining::log_in_with_saved(const Joiner& joiner, std::string_view name) {
-    const auto saved_login = std::ranges::find(joiner.saved_logins, name, &SavedLogin::name);
+    const auto saved_login = std::ranges::find(joiner.saved_logins, name, &user::SavedLogin::name);
     if (saved_login != joiner.saved_logins.end()) {
         send_login(joiner.seat, saved_login->name, saved_login->proof, true, false);
     }
@@ -536,7 +536,7 @@ void Joining::handle_login_answer(session::Seat seat, bool accepted, bool wait) 
     Joiner& joiner = *joiner_;
     if (accepted) {
         if (attempt.remember) {
-            save_login(user_folder_, accounts_.realm, attempt.name, attempt.proof);
+            user::save_login(user_folder_, accounts_.realm, attempt.name, attempt.proof);
         }
         joiner.account = attempt.name;
         if (joiner.page != Page::Characters) {
@@ -549,9 +549,9 @@ void Joining::handle_login_answer(session::Seat seat, bool accepted, bool wait) 
     }
     if (attempt.was_saved && !wait) {
         // The password has changed.
-        remove_login(user_folder_, accounts_.realm, attempt.name);
+        user::remove_login(user_folder_, accounts_.realm, attempt.name);
         std::erase_if(joiner.saved_logins,
-                      [&](const SavedLogin& each) { return each.name == attempt.name; });
+                      [&](const user::SavedLogin& each) { return each.name == attempt.name; });
     }
     if (joiner.saved_logins.empty()) {
         // The accounts page would be empty.

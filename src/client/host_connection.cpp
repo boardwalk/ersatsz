@@ -2,7 +2,6 @@
 
 #include "client/hosts.h"
 #include "client/tape.h"
-#include "files/files.h"
 #include "logging/logging.h"
 
 #include "net/udp.h"
@@ -10,6 +9,7 @@
 #include "session/predictor.h"
 #include "session/transport.h"
 #include "timing/timing.h"
+#include "user/servers.h"
 
 #include <algorithm>
 #include <array>
@@ -22,8 +22,8 @@
 #include <optional>
 #include <random>
 #include <ranges>
-#include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -55,37 +55,6 @@ net::KeyPair load_keys(const std::optional<std::filesystem::path>& user_folder) 
 
 net::KeyPair load_host_keys(const HostOptions& options) {
     return load_keys(options.user_folder);
-}
-
-// Each line is an address and the key that host had.
-std::filesystem::path get_hosts_path(const std::filesystem::path& user_folder) {
-    return user_folder / "hosts.txt";
-}
-
-std::optional<net::Key> find_known_key(const std::optional<std::filesystem::path>& user_folder,
-                                       const std::string& where) {
-    if (!user_folder) {
-        return std::nullopt;
-    }
-    std::istringstream in(files::read(get_hosts_path(*user_folder)).value_or(""));
-    std::string at;
-    std::string key;
-    while (in >> at >> key) {
-        if (at == where) {
-            return net::parse_key(key);
-        }
-    }
-    return std::nullopt;
-}
-
-void save_known_key(const std::optional<std::filesystem::path>& user_folder,
-                    const std::string& where, const net::Key& key) {
-    if (!user_folder) {
-        return;
-    }
-    if (!files::append(get_hosts_path(*user_folder), where + ' ' + net::format_key(key) + '\n')) {
-        logging::log_warning(kLog, "could not save the key of {}", where);
-    }
 }
 
 bool is_simulation_message(const session::HostMessage& told) {
@@ -332,8 +301,8 @@ class RemoteConnection final : public HostConnection {
 public:
     RemoteConnection(std::unique_ptr<net::Udp> socket, const net::Address& host,
                      const JoinSetup& setup)
-        : address_(setup.host + ":" + std::to_string(setup.port)),
-          known_key_(find_known_key(setup.user_folder, address_)),
+        : address_(setup.server.format()),
+          known_key_(user::find_known_key(setup.user_folder, address_)),
           tape_(setup.record ? std::optional(Tape()) : std::nullopt),
           joining_(std::move(socket), host, setup.map, std::random_device()(),
                    load_keys(setup.user_folder), known_key_),
@@ -351,7 +320,7 @@ public:
         if (has_simulation()) {
             // Trust the first key seen at an address.
             if (!known_key_ && joining_.get_host_key()) {
-                save_known_key(setup.user_folder, address_, *joining_.get_host_key());
+                user::save_known_key(setup.user_folder, address_, *joining_.get_host_key());
             }
             phase_ = Phase::Found;
         } else if (is_lost() || waited_ticks_ > timing::TickRate().convert_to_ticks(kMaxSeconds)) {
@@ -383,24 +352,13 @@ public:
     [[nodiscard]] bool has_simulation() const {
         return ahead_.get_simulation() != nullptr;
     }
-    [[nodiscard]] bool is_host_local() const override {
-        return false;
-    }
     [[nodiscard]] std::optional<net::Key> get_host_key() const override {
         return joining_.get_host_key();
     }
-    [[nodiscard]] const char* get_failure_reason() const {
-        switch (joining_.get_refusal()) {
-        case net::Refusal::Protocol:
-        case net::Refusal::Build:
-            return "the server is running a different build of the game";
-        case net::Refusal::Full:
-            return "the server is full";
-        case net::Refusal::WrongKey:
-            return "this is not the server you met before: its key has changed. If that is "
-                   "expected, delete its line from hosts.txt in the game's own folder";
-        case net::Refusal::None:
-            break;
+    [[nodiscard]] std::string get_failure_reason() const {
+        const std::string_view refusal = user::get_refusal_reason(joining_.get_refusal());
+        if (!refusal.empty()) {
+            return std::string(refusal);
         }
         return joining_.has_timed_out() ? "the server is not answering"
                                         : "the server did not send its world";
@@ -701,9 +659,10 @@ private:
 
 std::expected<std::unique_ptr<ConnectionAttempt>, std::string>
 start_connecting(const JoinSetup& setup) {
-    const std::optional<net::Address> host = net::find_address(setup.host, setup.port);
+    const std::optional<net::Address> host =
+        net::find_address(setup.server.host, setup.server.port);
     if (!host) {
-        return std::unexpected("could not find a machine called " + setup.host);
+        return std::unexpected("could not find a machine called " + setup.server.host);
     }
     std::expected<std::unique_ptr<net::Udp>, std::string> socket =
         net::open_udp({.ip = 0, .port = 0});
@@ -721,7 +680,7 @@ std::unique_ptr<HostConnection> connect_to_remote_host(const JoinSetup& setup) {
         return nullptr;
     }
     const std::unique_ptr<ConnectionAttempt>& finding = *started;
-    logging::log_info(kLog, "connecting to {}, port {}", setup.host, setup.port);
+    logging::log_info(kLog, "connecting to {}, port {}", setup.server.host, setup.server.port);
     while (finding->step()) {
         if (!setup.keep_time) {
             std::this_thread::sleep_for(timing::TickRate().get_length());
