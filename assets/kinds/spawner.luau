@@ -7,8 +7,8 @@ local health = require("@game/kinds/shared/health")
 type Spawner = {
     -- The kind that it makes.
     makes: string,
-    -- The site that it belongs to. Its baddies go when the site does.
-    site: number?,
+    -- The dungeon that it belongs to, if any.
+    dungeon: types.Object?,
     -- True in a level for a bot, which cannot fight. Then it makes none.
     for_bot: boolean?,
     -- The last one that it made.
@@ -56,7 +56,7 @@ local spawner: types.Kind<Spawner> = {
         self.made = sim:make(self.makes, place, {
             walks = true,
             home = place,
-            site = self.site,
+            dungeon = self.dungeon,
             made_by = self,
             made_at = place,
         })

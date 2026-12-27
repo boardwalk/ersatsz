@@ -179,13 +179,6 @@ world::Cell get_entrance(const Site& site) {
     return get_cell(dungeon::get_entrance(site.envelope));
 }
 
-world::Box join(const world::Box& a, const world::Box& b) {
-    const world::Cell low = {std::min(a.low.x, b.low.x), 0, std::min(a.low.z, b.low.z)};
-    const world::Cell high = {std::max(a.low.x + a.size.x, b.low.x + b.size.x), 0,
-                              std::max(a.low.z + a.size.z, b.low.z + b.size.z)};
-    return {.low = low, .size = high - low};
-}
-
 world::Box add_margin(const world::Box& box, std::int32_t margin) {
     return {
         .low = box.low - world::Cell(margin, 0, margin),
@@ -194,37 +187,6 @@ world::Box add_margin(const world::Box& box, std::int32_t margin) {
 }
 
 } // namespace
-
-bool is_valid(const Site& site) {
-    constexpr std::int32_t kHalfWorld = (world::kWorldSectors / 2) * world::kSectorCells;
-    constexpr std::int32_t kHighest = 1'048'576;
-    constexpr std::int32_t kWidest = 4096;
-    constexpr std::size_t kMostTower = 16;
-    const auto is_in_world = [](world::Cell cell) {
-        return std::abs(cell.x) <= kHalfWorld && std::abs(cell.z) <= kHalfWorld &&
-               std::abs(cell.y) <= kHighest;
-    };
-    const auto is_height_valid = [](std::int32_t cell) { return std::abs(cell) <= kHighest; };
-    const world::Cell size = site.envelope.size;
-    const dungeon::Cutting& cutting = site.cutting;
-    const bool is_envelope_valid =
-        is_in_world(site.envelope.low) && size.x > 0 && size.y > 0 && size.z > 0 &&
-        size.x <= (dungeon::kMaxEnvelopeColumns + 1) * dungeon::kColumnCells &&
-        size.z <= (dungeon::kMaxEnvelopeColumns + 1) * dungeon::kColumnCells &&
-        size.y <= (dungeon::kMaxEnvelopeFloors + 1) * dungeon::kFloorCells;
-    const bool is_cutting_valid =
-        cutting.length > 0 && cutting.length <= kWidest &&
-        cutting.wall_tops.size() <= static_cast<std::size_t>(kWidest / dungeon::kCuttingStep) &&
-        is_height_valid(cutting.ramp_top) && is_height_valid(cutting.back_top) &&
-        is_in_world(cutting.exit) && std::ranges::all_of(cutting.wall_tops, is_height_valid);
-    const bool is_tower_valid =
-        site.tower.size() <= kMostTower &&
-        std::ranges::all_of(site.tower, [&](const world::Box& box) {
-            return is_in_world(box.low) && box.size.x > 0 && box.size.y > 0 && box.size.z > 0 &&
-                   box.size.x <= kWidest && box.size.y <= kWidest && box.size.z <= kWidest;
-        });
-    return is_envelope_valid && is_cutting_valid && is_tower_valid;
-}
 
 std::vector<world::Box> get_site_obstacles(const Site& site) {
     const world::Cell entrance = get_entrance(site);
@@ -254,45 +216,30 @@ world::Cell get_free_corner(const Site& site) {
             entrance.z - kCuttingHalfWidth - kCuttingWall - kBeside};
 }
 
-world::Box get_site_area(const Site& site) {
-    world::Box area = site.envelope;
-    for (const world::Box& obstacle : get_site_obstacles(site)) {
-        area = join(area, obstacle);
-    }
-    const world::Cell exit = site.cutting.exit;
-    const world::Box exit_area = {
-        .low = exit - world::Cell(kCuttingHalfWidth, 0, kCuttingHalfWidth),
-        .size = {2 * kCuttingHalfWidth, 0, 2 * kCuttingHalfWidth},
-    };
-    area = join(area, exit_area);
-    area.low.y = 0;
-    area.size.y = 0;
-    return area;
-}
-
 world::Cell get_site_room_size(const dungeon::Kind& kind) {
     const world::Cell usual_size = dungeon::make_envelope(kind, {}).size;
     return {usual_size.x + kMaxCuttingLength, 0, usual_size.z};
 }
 
-std::optional<Site> make_site(const world::Land& land, const Room& room,
-                              const dungeon::Kind& kind) {
-    if (land.map == nullptr) {
+std::optional<Site> make_site(world::Land land, const world::Box& area, const dungeon::Kind& kind) {
+    // There is no surface to measure in a hole, which may be this site's own.
+    land.holes.clear();
+    const world::Cell needed = get_site_room_size(kind);
+    if (land.map == nullptr || area.size.x < needed.x || area.size.z < needed.z) {
         return std::nullopt;
     }
     const auto align = [](std::int32_t at) { return world::divide_down(at, kAlign) * kAlign; };
     const world::Box usual_envelope = dungeon::make_envelope(kind, {});
-    // The envelope is at the east end of the room. It is the cutting that must
+    // The envelope is at the east end of the area. It is the cutting that must
     // be aligned, not the envelope.
     const std::int32_t cutting_offset =
         get_cell(dungeon::get_entrance(usual_envelope)).z - kCuttingHalfWidth;
-    const world::Cell corner = {align(room.area.low.x + room.area.size.x - usual_envelope.size.x),
-                                0, align(room.area.low.z + cutting_offset) - cutting_offset};
+    const world::Cell corner = {align(area.low.x + area.size.x - usual_envelope.size.x), 0,
+                                align(area.low.z + cutting_offset) - cutting_offset};
     const HeightRange envelope_ground = measure_surface(
         land, corner,
         corner + world::Cell(usual_envelope.size.x + kCuttingWall, 0, usual_envelope.size.z));
     Site site;
-    site.kind = kind.name;
     site.envelope = {
         .low =
             {
@@ -373,10 +320,10 @@ find_way_to_site(const world::Land& land, world::Cell from, const Site& site,
     return path;
 }
 
-dungeon::GeneratedDungeon make_site_dungeon(const dungeon::Generator& dungeons, const Site& site,
-                                            std::uint64_t seed, std::uint32_t first_attempt) {
-    dungeon::GeneratedDungeon result =
-        dungeons.generate(site.kind, seed, site.envelope, site.cutting, first_attempt);
+dungeon::GeneratedDungeon make_site_dungeon(const dungeon::Generator& dungeons,
+                                            std::string_view plan, const Site& site,
+                                            std::uint64_t seed) {
+    dungeon::GeneratedDungeon result = dungeons.generate(plan, seed, site.envelope, site.cutting);
     for (const world::Box& box : site.tower) {
         result.level.pieces.push_back(make_grid_piece(world::Shape::Box, box));
     }
@@ -391,10 +338,11 @@ world::Level make_site_exterior(const Site& site) {
     return exterior;
 }
 
-std::uint64_t make_site_seed(const Site& site) {
-    const auto x = static_cast<std::uint32_t>(site.envelope.low.x);
-    const auto z = static_cast<std::uint32_t>(site.envelope.low.z);
-    return chance::scramble((std::uint64_t{x} << 32U) | z);
+std::uint64_t make_site_seed(const world::Box& area) {
+    const auto x = static_cast<std::uint32_t>(area.low.x);
+    const auto z = static_cast<std::uint32_t>(area.low.z);
+    // The bits that a double has room for.
+    return chance::scramble((std::uint64_t{x} << 32U) | z) >> 11U;
 }
 
 void add_spaces(world::Level& level, const world::Level& dungeon) {

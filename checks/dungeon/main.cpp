@@ -385,7 +385,8 @@ void check_threads() {
         for (std::uint64_t seed = first; seed < first + 100; ++seed) {
             const dungeon::GeneratedDungeon made =
                 check::get_dungeons()->generate("hall", seed, envelope);
-            sizes.push_back(made.level.pieces.size() + (std::size_t{1000} * made.attempt));
+            sizes.push_back(made.level.pieces.size() +
+                            (std::size_t{1000} * made.room_names.size()));
         }
         return sizes;
     };

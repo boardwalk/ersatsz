@@ -34,7 +34,7 @@ public:
     // Call once the level is there, without any sites.
     void set_base_level();
 
-    // Replaces any site with the same number. With `aside`, it is made on
+    // Replaces any site with the same id. With `aside`, it is made on
     // another thread.
     void add_site(const game::SiteShown& site, std::vector<world::Box>& holes, bool aside);
 
@@ -42,11 +42,11 @@ public:
     // every one instead of stopping when the frame is out of time.
     void finish_pending_sites(std::vector<world::Box>& holes, bool all);
 
-    void remove_site(std::uint32_t number, std::vector<world::Box>& holes);
+    void remove_site(places::SiteId id, std::vector<world::Box>& holes);
 
 private:
     struct PendingSite {
-        std::uint32_t number = 0;
+        places::SiteId id = 0;
         work::Task<std::optional<MadeSite>> made;
     };
 
@@ -57,10 +57,10 @@ private:
         std::vector<render::MeshId> places;
     };
 
-    void forget_pending_site(std::uint32_t number);
+    void forget_pending_site(places::SiteId id);
     [[nodiscard]] render::MeshId add_site_mesh(render::PackedMesh mesh_data);
     void insert_site(std::optional<MadeSite> made, std::vector<world::Box>& holes);
-    void erase_site(std::uint32_t number, std::vector<world::Box>& holes);
+    void erase_site(places::SiteId id, std::vector<world::Box>& holes);
     void rebuild_level();
 
     StageState& state_;
@@ -70,7 +70,7 @@ private:
     // The level without any sites, and the number of meshes it has.
     world::Level base_level_;
     std::size_t base_piece_count_ = 0;
-    std::map<std::uint32_t, ShownSite> sites_;
+    std::map<places::SiteId, ShownSite> sites_;
     std::vector<render::MeshId> spare_meshes_;
 };
 

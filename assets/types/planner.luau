@@ -9,8 +9,8 @@ export type At = { read __at: true }
 
 -- A place that is in the world.
 export type Place = {
-    read kind: string,
-    read number: number,
+    -- The plan of its dungeon.
+    read plan: string,
     -- The middle of the place.
     read at: At,
     -- The position that its exit leads to.
@@ -19,8 +19,8 @@ export type Place = {
 
 -- Ground where a place could go.
 export type Spot = {
-    -- The kind of place that fits here.
-    read kind: string,
+    -- The plan that fits here.
+    read plan: string,
     -- The middle of the spot.
     read at: At,
     -- How many seconds players have seen this ground empty, or 100,000 if
@@ -49,14 +49,14 @@ export type Player = {
 export type World = {
     -- Returns the places within a distance, nearest first.
     read find_near: (self: World, at: At, metres: number) -> { Place },
-    -- Returns the spots where one of the kinds could go, between two distances
-    -- in metres. This is slow: the turn waits for it, but the game goes on.
-    read find: (self: World, kinds: { string }, from: At, nearest: number, furthest: number) -> { Spot },
+    -- Returns the spots where a dungeon with one of the plans could go, between
+    -- two distances in metres. This is slow: the turn waits for it, but the game goes on.
+    read find: (self: World, plans: { string }, from: At, nearest: number, furthest: number) -> { Spot },
     -- Returns true if the player could walk to the spot. Slow, like find.
     read can_walk: (self: World, from: At, spot: Spot) -> boolean,
-    -- Places the spot's kind there. Returns nil if the ground is unsuitable or
+    -- Makes an object of this kind, which brings the dungeon. Returns nil if the ground is unsuitable or
     -- something else has been placed there since.
-    read place: (self: World, spot: Spot) -> Place?,
+    read place: (self: World, kind: string, spot: Spot) -> Place?,
 }
 
 -- The script returns one of these.

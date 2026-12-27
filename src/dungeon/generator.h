@@ -31,8 +31,6 @@ struct Kind {
 
 struct GeneratedDungeon {
     world::Level level;
-    // The number of the attempt that worked, from 0.
-    std::uint32_t attempt = 0;
     std::vector<std::string> room_names;
     // For tests: places to stand below and above each drop, and beside each door.
     std::vector<std::array<world::Position, 2>> drops;
@@ -101,8 +99,8 @@ public:
 
     // Puts a cutting beside it instead. Also throws if that is too steep or too low.
     [[nodiscard]] GeneratedDungeon generate(std::string_view kind, std::uint64_t seed,
-                                            const world::Box& envelope, const Cutting& cutting,
-                                            std::uint32_t first_attempt = 0) const;
+                                            const world::Box& envelope,
+                                            const Cutting& cutting) const;
 
     [[nodiscard]] std::vector<RoomSample> make_room_samples(world::Cell low) const;
 
@@ -111,8 +109,8 @@ private:
     template <typename Work> auto use_designer(const Work& work) const;
 
     [[nodiscard]] GeneratedDungeon generate_with(std::string_view kind, std::uint64_t seed,
-                                                 const world::Box& envelope, const Cutting* cutting,
-                                                 std::uint32_t first_attempt) const;
+                                                 const world::Box& envelope,
+                                                 const Cutting* cutting) const;
 
     script::SharedScripts scripts_;
     mutable std::mutex mutex_;

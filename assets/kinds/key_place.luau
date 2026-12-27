@@ -14,8 +14,8 @@ type KeyPlace = {
     is_carried: boolean?,
     -- True in a level for a bot, which cannot fight. Then the key lies here.
     for_bot: boolean?,
-    -- The site that it belongs to, if any.
-    site: number?,
+    -- The dungeon that it belongs to, if any.
+    dungeon: types.Object?,
     -- The door that the last key was made for, that key, and the baddie that has it.
     door: types.Object?,
     key: types.Object?,
@@ -64,7 +64,7 @@ local function make_key(self: Self, sim: types.Sim, place: types.Place, door: ty
             holder = sim:make("baddie", place, {
                 walks = true,
                 home = place,
-                site = self.site,
+                dungeon = self.dungeon,
                 key_lock = self.lock,
                 made_by = self,
                 made_at = place,
@@ -77,7 +77,7 @@ local function make_key(self: Self, sim: types.Sim, place: types.Place, door: ty
         opens = door,
         made_by = self,
         made_at = place,
-        site = self.site,
+        dungeon = self.dungeon,
     })
     self.door = door
     self.due = nil

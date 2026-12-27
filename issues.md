@@ -9,7 +9,7 @@ Decisions and explanations belong in the code and the commits, and things that m
 - **Sites are read on the main thread.** A site is read from the disk the first time a character comes within two columns of it, a client needs to see it (2.2 km), or a search looks near it. The tick waits for the disk, as it does for the objects of a column, and making each site takes another 0.2 ms. Reading ahead would solve both.
 - **Every player's whole record is read to list characters and to find trails.** The menu's list of characters and the planner's trails both scan all `player/N` records, which also hold each character and what it holds. A small record for each purpose would avoid that.
 - **A site stays in memory until the host stops.**
-- **A saved site is skipped silently if its dungeon can no longer be made,** for example after the rules change. Before 2026-12-20 the whole world failed to open.
+- **A saved site is left out if its dungeon can no longer be made,** for example after the rules change. Only the log says so, and the object that brings it stays. Before 2026-12-20 the whole world failed to open.
 - **On flat land, dungeons appear in plain sight.** There is nothing to hide them, so a tower is visible from everywhere nearby. The planner waits until the player is underground while there is something left to do nearby. A player who walks past everything gets a dungeon 400 to 550 m in front of them: 4 times in a walk of 4.2 km (2026-12-22). It fades in. Accepted for now (2026-12-16), because later changes to the shape of the land should give more hidden places.
 - **Near the coast on the map's land, sites go into the sea.** The sea counts as ground and is perfectly level, so it is found first. In 8 of 8 tests on the coast, the site was in the sea (2026-12-22). The flat land has no sea.
 - **Searching for spots in hills is slow.** On the map's land it takes about 0.15 s after an hour of walking, on another thread (2026-12-22), compared to 3 ms on flat land. Nearly all of that time is for checking whether 64 places were visible from where players have been. If a player is outdoors with one thing left to do, the search runs again every ten seconds and its result is not used.
@@ -17,10 +17,10 @@ Decisions and explanations belong in the code and the commits, and things that m
 - **Sites are searched for one at a time for all players,** so that two do not get the same ground. With a dozen players, they would wait for each other.
 - **A site can be placed on top of a player.** The search prefers places that no present player would notice, but uses others if there are none. Nothing keeps a site away from players.
 - **A new character waits for its first sites.** It starts where something can be placed nearby, and that has to be there when the player first looks. So the host's tick waits for the planner: a few ms on flat land, and well under a second on the map's land.
-- **Only sites can be placed on the land.** They cannot be changed or removed. The host could do both when a script asked, but nothing in the game did, so that was taken out on 2026-12-25 (`33ab073` still has it).
-- **A character looks for a usable object in every tick,** so that the client can show which one `use` would use. Like the site script below, it checks everything nearby each time.
+- **Only sites can be placed on the land.** They cannot be changed or removed, and a script that destroys the object of one leaves its ground behind. The host could do both when a script asked, but nothing in the game did, so that was taken out on 2026-12-25 (`33ab073` still has it).
+- **A character looks for a usable object in every tick,** so that the client can show which one `use` would use. Like the dungeon script below, it checks everything nearby each time.
 - **A baddie's turn takes longer with more baddies near it,** because each one looks at everything within reach. Measured in release on 2026-12-24 with 100 idle ones close together: 1.1 ms a tick, about 45% in looking for a target (each goes through the list from `find_near`, and every value it reads is a separate call that looks the object up again) and 45% in moving, mostly Jolt, though they stand still. Repeating ticks after a wrong prediction multiplies this. The user wants `find_near` left alone until more scripts show what they need from it; looking less often or cheaper reads would help any script.
-- **The site script checks everything near it in every tick,** to find the characters. That matters on a remote client, which simulates about nine ticks for each one that it receives. Every script that only needs characters has this cost.
+- **The dungeon script checks everything near it in every tick,** to find the characters. That matters on a remote client, which simulates about nine ticks for each one that it receives. Every script that only needs characters has this cost.
 - **A site only remembers who was inside while it is awake.** If a character is taken out of a dungeon and is later put directly at its exit, which only an admin can do, that counts as completing it.
 
 ## Several players on one screen
@@ -56,7 +56,6 @@ Decisions and explanations belong in the code and the commits, and things that m
   - No dictionary helps with new data: the twelve numbers of each camera (over 20 bytes a player), the hash (8 bytes) and the tick numbers.
   - Still to do: let the build make that dictionary from a session, send one message a tick from a client, and put two ticks into a packet, because the packet's own 53 bytes are nearly half of it.
 - **A lost tick arrives a round trip late,** and one that is lost twice arrives two round trips late, because the host only sends a tick again when it is overdue. With 20% loss, a client can fall a second behind. Sending each tick together with the previous one would cover single losses without waiting.
-- **A site is made several times:** when the message is read, by each of a remote client's two simulations, and by the host. They could share one.
 - **Late inputs are combined.** The next tick uses the newest direction and all pressed buttons. No press is lost, but a press and a release that arrive together count as one tick.
 - **The client's lead is counted in ticks, not in time.** It keeps two spare ticks, and drops one after a second with more. This has not been tested on a real network, where the clocks of two machines also drift apart.
 
@@ -82,7 +81,7 @@ Decisions and explanations belong in the code and the commits, and things that m
 ## What a client sees
 
 - **Sites pop into view at 2 km.** A client gets a whole site within 256 m of its players (and keeps it to 384 m), and only the outside up to 2 km (and keeps it to 2.2 km). From high ground a tower could be seen from further away. The outside is about a twentieth of the memory of the whole, but still 5 MB, mostly for the tower.
-- **A client makes a site again each time it needs one,** which takes 0.2 ms on the main thread. The client's stage makes the same dungeon a second time for drawing.
+- **A client makes a site again each time it needs one,** because it forgets one that nothing uses.
 
 ## The transport
 

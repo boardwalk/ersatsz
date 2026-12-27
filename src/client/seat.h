@@ -189,7 +189,7 @@ private:
     world::Position feet_before_;
     // `progress` goes from 0 to 1.
     struct FadingSite {
-        std::uint32_t number = 0;
+        std::uint64_t id = 0;
         float progress = 0.0F;
     };
     std::vector<FadingSite> fading_sites_;

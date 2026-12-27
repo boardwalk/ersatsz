@@ -74,12 +74,12 @@ Host::FollowerSites Host::find_follower_sites(const std::vector<PartId>& parts) 
     };
     visit_near(kSiteMargin, [&](const places::KnownSite* site) {
         if (site->made) {
-            found.wanted.insert(site->number);
+            found.wanted.insert(site->id);
         }
     });
     visit_near(kSiteMargin + world::kSectorCells, [&](const places::KnownSite* site) {
-        if (!found.wanted.contains(site->number)) {
-            found.coming.emplace(site->number, site->placement);
+        if (!found.wanted.contains(site->id)) {
+            found.coming.emplace(site->id, site->placement);
         }
     });
     return found;
@@ -105,28 +105,27 @@ std::vector<Change> Host::collect_follower_changes(session::ClientId client,
         changes.emplace_back(make_clock_change());
         changes.emplace_back(ScriptsSwitched{.version = simulation_->get_kinds()->version});
     }
-    for (const std::uint32_t number : sites.followed) {
-        if (!wanted.contains(number)) {
-            changes.emplace_back(SiteRemoved{.number = number});
-            sites.announced.erase(number);
+    for (const places::SiteId id : sites.followed) {
+        if (!wanted.contains(id)) {
+            changes.emplace_back(SiteRemoved{.id = id});
+            sites.announced.erase(id);
         }
     }
-    for (const std::uint32_t number : sites.announced) {
-        if (!coming.contains(number) && !wanted.contains(number)) {
-            changes.emplace_back(SiteRemoved{.number = number});
+    for (const places::SiteId id : sites.announced) {
+        if (!coming.contains(id) && !wanted.contains(id)) {
+            changes.emplace_back(SiteRemoved{.id = id});
         }
     }
-    for (const std::uint32_t number : wanted) {
-        if (!sites.followed.contains(number)) {
-            changes.emplace_back(
-                SiteAdded{.number = number, .placement = get_sites().at(number).placement});
+    for (const places::SiteId id : wanted) {
+        if (!sites.followed.contains(id)) {
+            changes.emplace_back(SiteAdded{.id = id, .placement = get_sites().at(id).placement});
         }
     }
-    std::set<std::uint32_t> announced;
-    for (const auto& [number, placement] : coming) {
-        announced.insert(number);
-        if (!sites.announced.contains(number)) {
-            changes.emplace_back(SiteComing{.number = number, .placement = placement});
+    std::set<places::SiteId> announced;
+    for (const auto& [id, placement] : coming) {
+        announced.insert(id);
+        if (!sites.announced.contains(id)) {
+            changes.emplace_back(SiteComing{.id = id, .placement = placement});
         }
     }
     sites.followed = std::move(wanted);
@@ -150,12 +149,12 @@ void Host::load_sites_near(const world::Position& at) {
     bool changed = false;
     for (const places::KnownSite* site : places.find_in_area(near.low, near.high)) {
         if (is_waiting(site)) {
-            changed = make_site(site->number, site->placement) || changed;
+            changed = make_site(site->id, site->placement) || changed;
         }
     }
     for (const places::KnownSite* site : places.find_in_area(soon.low, soon.high)) {
         if (is_waiting(site)) {
-            site_maker_.start(site->number, site->placement);
+            site_maker_.start(site->id, site->placement);
         }
     }
     if (changed) {
@@ -171,8 +170,8 @@ void Host::load_sites_near_players() {
     }
 }
 
-const std::map<std::uint32_t, places::KnownSite>& Host::get_sites() const {
-    static const std::map<std::uint32_t, places::KnownSite> kNone;
+const std::map<places::SiteId, places::KnownSite>& Host::get_sites() const {
+    static const std::map<places::SiteId, places::KnownSite> kNone;
     return world_ ? world_->places->get_sites() : kNone;
 }
 
@@ -182,7 +181,7 @@ void Host::update_ground() {
     sites_version_ += 1;
     if (level_.land) {
         level_.land->holes.clear();
-        for (const auto& [number, site] : get_sites()) {
+        for (const auto& [id, site] : get_sites()) {
             if (site.made) {
                 level_.land->holes.push_back(site.made->hole);
             }
@@ -195,41 +194,60 @@ void Host::update_ground() {
 
 // Waits for the dungeon if it is not ready. If it cannot be made, removes the site
 // and returns false.
-bool Host::make_site(std::uint32_t number, const places::Placement& placement) {
+bool Host::make_site(places::SiteId id, const places::Placement& placement) {
     if (!world_) {
         return false;
     }
-    const std::shared_ptr<const places::PlacedSite> made = site_maker_.finish(number, placement);
+    const std::shared_ptr<const places::PlacedSite> made = site_maker_.finish(id, placement);
     if (made) {
         world_->places->put(made);
         return true;
     }
-    world_->places->remove_invalid(number);
+    world_->places->remove_invalid(id);
     return false;
 }
 
-// The site appears after a second of ticks, so that everyone has made its
-// dungeon by then and nobody has to wait.
-void Host::add_coming_site(std::uint32_t number, const places::Placement& placement) {
-    coming_sites_.emplace(number,
+// The ground of the new object appears after a second of ticks, so that everyone has made
+// its dungeon by then and nobody has to wait.
+places::SiteId Host::add_site(std::string kind, const places::Placement& placement,
+                              const places::Site& site) {
+    if (!world_) {
+        return 0;
+    }
+    WorldState& world = *world_;
+    const places::SiteId id = simulation_->take_object_id();
+    const sim::Object object = make_site_object(id, std::move(kind), placement, site);
+    const PartId column = get_column(object.position);
+    report_change(ContentsAdded{.column = column, .values = {}, .objects = {object}},
+                  std::vector{column});
+    simulation_->load_column({.column = column, .values = {}, .objects = {object}});
+    world.places->add(id, placement);
+    world.unsaved_sites.insert(id);
+    world.new_sites.insert(id);
+    // They get the objects inside once the site is there.
+    for (const world::Sector each : places::get_columns(placement.area)) {
+        columns_->set_bare(each);
+    }
+    coming_sites_.emplace(id,
                           simulation_->get_tick() + simulation_->get_tick_rate().get_per_second());
-    site_maker_.start(number, placement);
+    site_maker_.start(id, placement);
     sites_version_ += 1;
+    return id;
 }
 
 // False while its dungeon is still coming.
 bool Host::is_placed(const places::KnownSite& site) const {
-    return !coming_sites_.contains(site.number);
+    return !coming_sites_.contains(site.id);
 }
 
 void Host::finish_coming_sites() {
-    std::vector<std::uint32_t> due;
-    for (const auto& [number, due_tick] : coming_sites_) {
+    std::vector<places::SiteId> due;
+    for (const auto& [id, due_tick] : coming_sites_) {
         if (due_tick <= simulation_->get_tick()) {
-            due.push_back(number);
+            due.push_back(id);
         }
     }
-    std::ranges::for_each(due, [this](std::uint32_t number) { finish_site(number); });
+    std::ranges::for_each(due, [this](places::SiteId id) { finish_site(id); });
     if (!due.empty()) {
         save();
     }
@@ -248,7 +266,7 @@ std::vector<PartitionMessage> collect_messages(const world::Level& level,
 
 } // namespace
 
-// Returns false if the dungeon of a site there is not made yet.
+// Returns false if a site there is still coming or not made yet.
 bool Host::fill_column(world::Sector column) {
     if (!world_) {
         return false;
@@ -258,11 +276,7 @@ bool Host::fill_column(world::Sector column) {
     static_cast<void>(places.load_area(cells.low, cells.high));
     std::vector<PartitionMessage> messages;
     for (const places::KnownSite* site : places.find_in_area(cells.low, cells.high)) {
-        // One that is still coming brings its objects itself.
-        if (!is_placed(*site)) {
-            continue;
-        }
-        if (!site->made) {
+        if (!is_placed(*site) || !site->made) {
             return false;
         }
         for (PartitionMessage& each : collect_messages(level_, *site->made)) {
@@ -296,22 +310,15 @@ void Host::fill_bare_columns() {
     }
 }
 
-// The site's objects appear at once. Later, fill_bare_columns makes them again.
-void Host::finish_site(std::uint32_t number) {
+// The objects inside come from fill_bare_columns.
+void Host::finish_site(places::SiteId id) {
     if (!world_) {
         return;
     }
-    WorldState& world = *world_;
-    coming_sites_.erase(number);
-    const places::Placement placement = world.places->find(number)->placement;
-    if (!make_site(number, placement)) {
-        return;
+    coming_sites_.erase(id);
+    if (make_site(id, world_->places->find(id)->placement)) {
+        update_ground();
     }
-    const places::PlacedSite& site = *world.places->find(number)->made;
-    world.unsaved_sites.insert(number);
-    world.new_sites.insert(number);
-    send_all_to_partitions(collect_messages(level_, site));
-    update_ground();
 }
 
 void Host::send_sites() {
@@ -354,25 +361,26 @@ void Host::send_sites_to(session::ClientId client, ClientSites& sites) {
     // Remove the ones that are gone or too far away.
     std::erase_if(sites.shown, [&](const auto& shown) {
         const places::KnownSite* site = places.find(shown.first);
-        if (site != nullptr && get_distance(site->area, sites.positions) <= kKeepShownWithin) {
+        if (site != nullptr &&
+            get_distance(site->placement.area, sites.positions) <= kKeepShownWithin) {
             return false;
         }
-        server_->send(client, SiteHidden{.number = shown.first});
+        server_->send(client, SiteHidden{.id = shown.first});
         return true;
     });
-    std::map<std::uint32_t, const places::KnownSite*> nearby;
+    std::map<places::SiteId, const places::KnownSite*> nearby;
     const world::Cell reach(kKeepShownWithin, 0, kKeepShownWithin);
     for (const world::Cell at : sites.positions) {
         for (const places::KnownSite* site :
              places.find_in_area(at - reach, at + reach + world::Cell(1, 0, 1))) {
             if (is_placed(*site)) {
-                nearby.emplace(site->number, site);
+                nearby.emplace(site->id, site);
             }
         }
     }
-    for (const auto& [number, found] : nearby) {
-        const double distance = get_distance(found->area, sites.positions);
-        const auto old = sites.shown.find(number);
+    for (const auto& [id, found] : nearby) {
+        const double distance = get_distance(found->placement.area, sites.positions);
+        const auto old = sites.shown.find(id);
         const bool was_shown = old != sites.shown.end();
         const bool is_whole = distance <= kShowWholeWithin ||
                               (was_shown && old->second && distance <= kKeepWholeWithin);
@@ -380,11 +388,11 @@ void Host::send_sites_to(session::ClientId client, ClientSites& sites) {
             continue;
         }
         server_->send(client, SiteShown{
-                                  .number = number,
+                                  .id = id,
                                   .placement = found->placement,
                                   .is_complete = is_whole,
                               });
-        sites.shown.insert_or_assign(number, is_whole);
+        sites.shown.insert_or_assign(id, is_whole);
     }
 }
 

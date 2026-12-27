@@ -7,9 +7,9 @@ local MINUTES = 10
 
 -- The two shapes are a shaft and a gallery.
 local SETS: { { kind: string, seeds: number, shape: vector? } } = {
-    { kind = "dungeon", seeds = 16 },
-    { kind = "dungeon", seeds = 4, shape = vector.create(2, 16, 2) },
-    { kind = "dungeon", seeds = 4, shape = vector.create(8, 5, 2) },
+    { kind = "random", seeds = 16 },
+    { kind = "random", seeds = 4, shape = vector.create(2, 16, 2) },
+    { kind = "random", seeds = 4, shape = vector.create(8, 5, 2) },
     { kind = "crypt", seeds = 2 },
 }
 

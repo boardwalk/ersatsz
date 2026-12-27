@@ -18,8 +18,6 @@ export type Request = {
     read size: vector,
     -- The middle of the bottom edge of the entrance, on the west side.
     read entrance: vector,
-    -- The attempt to start with. The ones before it are known to fail.
-    read first_attempt: number,
     -- Makes random numbers that depend only on the dungeon's seed and on
     -- `stream`, a whole number.
     read make_chance: (self: Request, stream: number) -> Chance,
@@ -46,8 +44,6 @@ export type Object = {
 
 -- What is inside the envelope. Everything that is not air is rock.
 export type Level = {
-    -- The number of the attempt that worked.
-    attempt: number,
     -- The air of each room and passage.
     spaces: { { Box } },
     parts: { Part },

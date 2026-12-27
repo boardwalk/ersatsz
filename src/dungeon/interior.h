@@ -40,7 +40,6 @@ struct Exit {
 
 // The type Level in assets/types/dungeon.luau describes these.
 struct Interior {
-    std::uint32_t attempt = 0;
     std::vector<std::vector<world::Box>> spaces;
     std::vector<Part> parts;
     std::vector<InteriorObject> objects;
@@ -56,7 +55,6 @@ struct Request {
     std::uint64_t seed = 0;
     world::Cell size;
     world::Cell entrance;
-    std::uint32_t first_attempt = 0;
 };
 
 // The scripts in a Lua state of their own, which only one thread at a time can use.
@@ -66,7 +64,7 @@ public:
 
     [[nodiscard]] std::vector<Kind> read_kinds() const;
 
-    // Returns nothing if no attempt works out.
+    // Returns nothing if the scripts find no way to make it.
     [[nodiscard]] std::optional<Interior> make_interior(const Request& request) const;
 
     // Returns every room design by itself, for tests.

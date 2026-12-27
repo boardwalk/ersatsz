@@ -1,14 +1,19 @@
--- A site with a dungeon, at the lowest corner of the dungeon's envelope. It
--- tells the host when a character enters the dungeon and when one leaves by
--- its exit.
+-- A dungeon under the land, with its tower and the way down. The host makes its ground from
+-- the object's place, plan, seed and claim, and only for as long as the object exists. The
+-- object lies at the corner of the ground that it claims, as low as the lowest room. It
+-- tells the host when a character goes in, and when one leaves by the exit.
 
 local types = require("@sim")
 
-type Site = {
-    site: number,
-    -- The size of the envelope, in metres.
-    size: vector,
-    -- The exit's position, from this object.
+type Dungeon = {
+    -- One of those in assets/dungeon/kinds.luau.
+    plan: string,
+    seed: number,
+    -- The size of the ground that nothing else may use, in metres.
+    claim: vector,
+    -- The lowest corner of its rooms and the exit, both from here, and the size of the rooms.
+    inside_from: vector,
+    inside_size: vector,
     exit: vector,
     -- The ids of the characters inside last turn, separated by commas.
     characters_inside: string?,
@@ -29,26 +34,26 @@ local function is_listed(list: string?, id: string): boolean
     return list ~= nil and string.find("," .. list .. ",", "," .. id .. ",", 1, true) ~= nil
 end
 
-local site: types.Kind<Site> = {
+local dungeon: types.Kind<Dungeon> = {
     step = function(self, sim)
-        local size, exit = self.size, self.exit
+        local from, size, exit = self.inside_from, self.inside_size, self.exit
         local before = self.characters_inside
         local now: string? = nil
         -- Far enough to see everyone in the dungeon and at its exit.
-        local reach = math.max(vector.magnitude(size), vector.magnitude(exit) + EXIT_RADIUS)
+        local reach = math.max(vector.magnitude(from + size), vector.magnitude(exit) + EXIT_RADIUS)
         for _, other in sim:find_near(self, reach) do
             if other.kind == "character" then
                 local offset = sim:get_offset(self, other)
                 local id = tostring(other)
-                if is_inside(offset, size) then
+                if is_inside(offset - from, size) then
                     now = if now then now .. "," .. id else id
                     if not is_listed(before, id) then
-                        sim:send_to_world("site_entered", { site = self.site, character = other })
+                        sim:send_to_world("site_entered", { character = other })
                     end
                 elseif is_listed(before, id) then
                     local from_exit = offset - exit
                     if math.sqrt(from_exit.x * from_exit.x + from_exit.z * from_exit.z) <= EXIT_RADIUS then
-                        sim:send_to_world("site_finished", { site = self.site, character = other })
+                        sim:send_to_world("site_finished", { character = other })
                     end
                 end
             end
@@ -59,4 +64,4 @@ local site: types.Kind<Site> = {
     end,
 }
 
-return site
+return dungeon

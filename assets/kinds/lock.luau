@@ -12,8 +12,8 @@ type Lock = {
     door_size: vector,
     -- The way through the door to its far side, where it opens without a key.
     into: vector,
-    -- The site that it belongs to, if any.
-    site: number?,
+    -- The dungeon that it belongs to, if any.
+    dungeon: types.Object?,
     -- The last one that it made.
     door: types.Object?,
     -- The world time when it comes back, while it is gone.
@@ -43,7 +43,7 @@ local function make_door(self: Self, sim: types.Sim, place: types.Place)
         box = self.door_size,
         into = self.into,
         lock = self.lock,
-        site = self.site,
+        dungeon = self.dungeon,
     })
     self.door_due = nil
 end

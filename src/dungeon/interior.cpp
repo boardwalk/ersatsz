@@ -57,7 +57,6 @@ public:
 
     [[nodiscard]] Interior read_interior() const {
         return {
-            .attempt = static_cast<std::uint32_t>(read_field("attempt", &Reader::read_number)),
             .spaces =
                 read_field("spaces", &Reader::read_list<&Reader::read_list<&Reader::read_box>>),
             .parts = read_field("parts", &Reader::read_list<&Reader::read_part>),
@@ -261,15 +260,13 @@ std::vector<Kind> Designer::read_kinds() const {
 std::optional<Interior> Designer::make_interior(const Request& request) const {
     lua_State* L = machine_.get_state();
     push_function("generate");
-    lua_createtable(L, 0, 5);
+    lua_createtable(L, 0, 4);
     lua_pushlstring(L, request.kind.data(), request.kind.size());
     lua_setfield(L, -2, "kind");
     push_cell(L, request.size);
     lua_setfield(L, -2, "size");
     push_cell(L, request.entrance);
     lua_setfield(L, -2, "entrance");
-    lua_pushnumber(L, request.first_attempt);
-    lua_setfield(L, -2, "first_attempt");
     lua_pushlightuserdata(L, std::bit_cast<void*>(request.seed));
     lua_pushcclosure(L, make_chance, "make_chance", 1);
     lua_setfield(L, -2, "make_chance");
@@ -319,8 +316,6 @@ export type Request = {
     read size: vector,
     -- The middle of the bottom edge of the entrance, on the west side.
     read entrance: vector,
-    -- The attempt to start with. The ones before it are known to fail.
-    read first_attempt: number,
     -- Makes random numbers that depend only on the dungeon's seed and on
     -- `stream`, a whole number.
     read make_chance: (self: Request, stream: number) -> Chance,
@@ -347,8 +342,6 @@ export type Object = {
 
 -- What is inside the envelope. Everything that is not air is rock.
 export type Level = {
-    -- The number of the attempt that worked.
-    attempt: number,
     -- The air of each room and passage.
     spaces: { { Box } },
     parts: { Part },

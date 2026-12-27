@@ -20,15 +20,15 @@ export type MakePlan = (request: types.Request, failed: number) -> plans.Plan
 
 function planned.generate(request: types.Request, make_plan: MakePlan): types.Level?
     local size = lattice.get_spot(request.size)
-    local plan = make_plan(request, request.first_attempt // LAYOUTS)
-    for attempt = request.first_attempt, MAX_ATTEMPTS - 1 do
-        if attempt > request.first_attempt and attempt % LAYOUTS == 0 then
+    local plan = make_plan(request, 0)
+    for attempt = 0, MAX_ATTEMPTS - 1 do
+        if attempt > 0 and attempt % LAYOUTS == 0 then
             plan = make_plan(request, attempt // LAYOUTS)
         end
         local chance = request:make_chance(LAYOUT_STREAMS + attempt)
         local layout = layouts.find(plan, size, lattice.get_spot(request.entrance), chance)
         if layout then
-            return levels.make(plan, layout, request.entrance, attempt, chance)
+            return levels.make(plan, layout, request.entrance, chance)
         end
     end
     return nil

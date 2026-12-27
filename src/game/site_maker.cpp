@@ -12,27 +12,25 @@ namespace {
 
 const logging::Tag kLog("game.sites");
 
-// The attempt does not matter, because it is found again.
-bool is_same_dungeon(const places::Placement& a, const places::Placement& b) {
-    return a.site == b.site && a.seed == b.seed;
-}
-
-std::shared_ptr<const places::PlacedSite> make_site(const dungeon::Generator& dungeons,
-                                                    std::uint32_t number,
-                                                    const places::Placement& placement) {
+template <typename Make>
+std::shared_ptr<const places::PlacedSite> make_or_log(places::SiteId id, const Make& make) {
     try {
-        return std::make_shared<const places::PlacedSite>(
-            places::make_placed_site(dungeons, number, placement));
+        return std::make_shared<const places::PlacedSite>(make());
     } catch (const std::exception& error) {
-        logging::log_warning(kLog, "could not make the dungeon of site {}: {}", number,
-                             error.what());
+        logging::log_warning(kLog, "could not make the site {}: {}", id, error.what());
         return nullptr;
     }
 }
 
 } // namespace
 
-std::shared_ptr<const places::PlacedSite> SharedSites::make(std::uint32_t number,
+std::shared_ptr<const places::PlacedSite>
+SharedSites::make_exterior(places::SiteId id, const places::Placement& placement) const {
+    return make_or_log(
+        id, [&] { return places::make_placed_exterior(*dungeons_, land_, id, placement); });
+}
+
+std::shared_ptr<const places::PlacedSite> SharedSites::make(places::SiteId id,
                                                             const places::Placement& placement) {
     std::shared_ptr<Entry> entry;
     {
@@ -41,7 +39,7 @@ std::shared_ptr<const places::PlacedSite> SharedSites::make(std::uint32_t number
         std::erase_if(entries_, [](const auto& each) {
             return each.second.use_count() == 1 && each.second->made.expired();
         });
-        std::shared_ptr<Entry>& known = entries_[number];
+        std::shared_ptr<Entry>& known = entries_[id];
         if (!known) {
             known = std::make_shared<Entry>();
         }
@@ -49,40 +47,40 @@ std::shared_ptr<const places::PlacedSite> SharedSites::make(std::uint32_t number
     }
     const std::scoped_lock lock(entry->mutex);
     if (std::shared_ptr<const places::PlacedSite> made = entry->made.lock();
-        made && is_same_dungeon(entry->placement, placement)) {
+        made && entry->placement == placement) {
         return made;
     }
-    std::shared_ptr<const places::PlacedSite> made = make_site(*dungeons_, number, placement);
+    std::shared_ptr<const places::PlacedSite> made =
+        make_or_log(id, [&] { return places::make_placed_site(*dungeons_, land_, id, placement); });
     entry->placement = placement;
     entry->made = made;
     return made;
 }
 
-void SiteMaker::start(std::uint32_t number, const places::Placement& placement) {
-    if (const auto job = jobs_.find(number);
-        job != jobs_.end() && is_same_dungeon(job->second.placement, placement)) {
+void SiteMaker::start(places::SiteId id, const places::Placement& placement) {
+    if (const auto job = jobs_.find(id); job != jobs_.end() && job->second.placement == placement) {
         return;
     }
     jobs_.insert_or_assign(
-        number, Job{
-                    .placement = placement,
-                    .task = work::start_task([sites = sites_, number, placement = placement] {
-                        return sites->make(number, placement);
-                    }),
-                });
+        id, Job{
+                .placement = placement,
+                .task = work::start_task([sites = sites_, id, placement = placement] {
+                    return sites->make(id, placement);
+                }),
+            });
 }
 
-std::shared_ptr<const places::PlacedSite> SiteMaker::finish(std::uint32_t number,
+std::shared_ptr<const places::PlacedSite> SiteMaker::finish(places::SiteId id,
                                                             const places::Placement& placement) {
-    const auto job = jobs_.extract(number);
-    if (job.empty() || !is_same_dungeon(job.mapped().placement, placement)) {
-        return sites_->make(number, placement);
+    const auto job = jobs_.extract(id);
+    if (job.empty() || job.mapped().placement != placement) {
+        return sites_->make(id, placement);
     }
     return job.mapped().task.take();
 }
 
-void SiteMaker::cancel(std::uint32_t number) {
-    jobs_.erase(number);
+void SiteMaker::cancel(places::SiteId id) {
+    jobs_.erase(id);
 }
 
 } // namespace game

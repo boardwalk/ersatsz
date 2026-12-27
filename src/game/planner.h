@@ -57,8 +57,10 @@ public:
         [[nodiscard]] virtual places::Viewpoints find_remembered(world::Cell near,
                                                                  std::int32_t reach) const = 0;
         [[nodiscard]] virtual double get_world_time() const = 0;
-        // Returns the number of the new site.
-        virtual std::uint32_t add_site(const places::Placement& placement) = 0;
+        [[nodiscard]] virtual bool has_kind(std::string_view kind) const = 0;
+        // Adds an object of this kind, which brings the site.
+        virtual places::SiteId add_site(std::string_view kind, const places::Placement& placement,
+                                        const places::Site& site) = 0;
     };
 
     Planner(WorldAccess& access, script::SharedScripts scripts, dungeon::SharedGenerator dungeons);
@@ -104,7 +106,8 @@ private:
     void continue_turn();
     void resume(int values);
     void end_turn(double wait);
-    std::optional<std::uint32_t> fill_spot(SpotState& held);
+    std::optional<places::SiteId> fill_spot(std::string_view kind, SpotState& held);
+    [[nodiscard]] world::Position get_middle(const places::KnownSite& site) const;
 
     WorldAccess& access_;
     dungeon::SharedGenerator dungeons_;

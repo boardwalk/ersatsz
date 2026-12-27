@@ -37,6 +37,8 @@ public:
     // Only true for awake columns.
     [[nodiscard]] bool is_bare(world::Sector column) const;
     void set_filled(world::Sector column);
+    // For a column where the world now places more.
+    void set_bare(world::Sector column);
 
 private:
     [[nodiscard]] sim::ColumnContents load_column(world::Sector column);

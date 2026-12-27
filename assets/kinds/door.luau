@@ -14,8 +14,8 @@ type Door = {
     into: vector,
     -- The number of its key, which gives it its colour. Barred doors have none.
     lock: number?,
-    -- The site's number, if it belongs to one.
-    site: number?,
+    -- The dungeon that it belongs to, if any.
+    dungeon: types.Object?,
 }
 type Self = types.Self<Door>
 

@@ -88,9 +88,10 @@ struct CharacterRemoved {
     static constexpr std::string_view kName = "character_removed";
     sim::CharacterId character = 0;
 };
-// The contents of a column that wakes at the next tick.
-struct ColumnWoken {
-    static constexpr std::string_view kName = "column_woken";
+// More contents for a column: those stored of one that wakes at the next tick, or a new
+// object that the host brings.
+struct ContentsAdded {
+    static constexpr std::string_view kName = "contents_added";
     world::Sector column;
     sim::Values values;
     std::vector<sim::Object> objects;
@@ -113,18 +114,18 @@ struct RequestMade {
 // background. It changes nothing yet.
 struct SiteComing {
     static constexpr std::string_view kName = "site_coming";
-    std::uint32_t number = 0;
+    places::SiteId id = 0;
     places::Placement placement;
 };
 // Followers only have the sites over the parts they hold.
 struct SiteAdded {
     static constexpr std::string_view kName = "site_added";
-    std::uint32_t number = 0;
+    places::SiteId id = 0;
     places::Placement placement;
 };
 struct SiteRemoved {
     static constexpr std::string_view kName = "site_removed";
-    std::uint32_t number = 0;
+    places::SiteId id = 0;
 };
 // More ids for the objects created over a column.
 struct IdsGranted {
@@ -154,7 +155,7 @@ struct ModesSet {
     sim::CharacterId character = 0;
     std::uint8_t modes = 0;
 };
-using Change = std::variant<CharacterAdded, CharacterRemoved, ColumnWoken, PartitionMessage,
+using Change = std::variant<CharacterAdded, CharacterRemoved, ContentsAdded, PartitionMessage,
                             RequestMade, SiteComing, SiteAdded, SiteRemoved, ModesSet, IdsGranted,
                             ScriptsSwitched, ClockSet>;
 

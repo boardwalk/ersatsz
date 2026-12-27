@@ -1,6 +1,5 @@
 #pragma once
 
-#include "dungeon/encoding.h"
 #include "places/places.h"
 #include "places/site.h"
 #include "places/trail.h"
@@ -9,17 +8,10 @@
 // Saves and sends sites and players.
 namespace places {
 
-template <typename Fields> void describe(Fields& fields, Site& site) {
-    fields("kind", site.kind);
-    fields("envelope", site.envelope);
-    fields("cutting", site.cutting);
-    fields("tower", site.tower);
-}
-
 template <typename Fields> void describe(Fields& fields, Placement& placement) {
-    fields("site", placement.site);
+    fields("plan", placement.plan);
+    fields("area", placement.area);
     fields("seed", placement.seed);
-    fields("attempt", placement.attempt);
 }
 
 template <typename Fields> void describe(Fields& fields, Stay& stay) {

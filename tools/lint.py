@@ -132,7 +132,7 @@ def check_clock_reads(sources: list[str]) -> None:
 # part in. The ordinary words also have other meanings in the engine, such as a key of
 # the keyboard, so they are only wrong as the kind of an object.
 ENGINE_KINDS = {"character", "partition", "portal"}
-ORDINARY_WORDS = {"door", "key", "lock", "site"}
+ORDINARY_WORDS = {"door", "dungeon", "key", "lock"}
 
 
 def check_game_names(sources: list[str]) -> None:
@@ -164,7 +164,7 @@ MAX_LINES = 1000
 LINE_CEILINGS = {
     "src/render/renderer.cpp": 2950,
     "checks/world/main.cpp": 2050,
-    "checks/host/main.cpp": 2000,
+    "checks/host/main.cpp": 1700,
     "build.py": 1150,
     "assets/interface/ui.luau": 1650,
     "src/sim/sim.cpp": 1440,

@@ -2,21 +2,20 @@
 
 A host saves its world in the folder `world`, inside the folder given with `--keep` or the user's folder. It is an LMDB store that only one program at a time can have open to change it. `store::Store::open_to_write` takes a lock (`open.lock` in the folder) and holds it until the store is closed. `open` needs no lock, and its store cannot be written to. `src/game/host.cpp` reads and writes it, and `ersatsz-store dump FOLDER` prints what is in it.
 
-Numbers in keys have ten digits, so that keys sort by number. Values are encoded as described below.
+Numbers in keys have at least ten digits. Values are encoded as described below.
 
 | Key | Value |
 |---|---|
 | `world/format` | The version of this format, `kFormat` in `host.cpp`. |
 | `world/realm` | The world's own random number, which is mixed into the passwords of its accounts. |
-| `world/next_site` | The number of the next site. Numbers are never reused. |
 | `world/objects` | What the simulation keeps besides the objects themselves: unused ids, and messages not handled yet (`sim::ObjectsState`). |
 | `world/time` | The world time in seconds, and the date when it was saved (`game::SavedTime`). |
 | `world/tick_rate` | The ticks a second. 60 if it is missing. |
 | `account/NAME` | An account (`account::Account`). |
 | `world/forget_times` | The sleeping columns that are to be forgotten, each with the world time when. See Forgetting. |
 | `column/EAST/SOUTH` | The contents of a column of sectors, if it has any (`sim::ColumnContents`), and whether it was forgotten. Read when the column wakes. |
-| `site/N` | The placement of site N (`places::Placement`). Read when the site is first needed. |
-| `column_site/EAST/SOUTH/N` | Empty. Says that site N is over that column, which is how sites are found. |
+| `site/ID` | What the ground of the dungeon with this id depends on (`places::Placement`): a copy of the values of its object, written together with it. Read when the site is first needed. |
+| `column_site/EAST/SOUTH/ID` | Empty. Says that this site claims ground in that column, which is how sites are found. |
 | `player/N` | Player N: what the host knows of them (`places::Player`), their `character` as an object, and the `held_objects` that it holds, including objects inside objects. |
 
 Old worlds are not converted. Any change to what is saved raises `kFormat`, and then a world with another format is renamed to `world-format-N` and a new one is made.
@@ -25,7 +24,7 @@ Old worlds are not converted. Any change to what is saved raises `kFormat`, and 
 
 The host works in memory, and a thread of the store writes to the disk, so ticks never wait for it. Changes are given in batches. A batch is written completely or not at all, and batches are written in order. If the program or the machine stops, the newest batches may be lost, but nothing is left half written.
 
-The host saves when a player joins or leaves, when sites change, and when it closes. While there are players it also saves at least once a minute (`kSaveTicks`), so a crash loses at most about a minute.
+The host saves when a player joins or leaves, when sites are placed, and when it closes. While there are players it also saves at least once a minute (`kSaveTicks`), so a crash loses at most about a minute.
 
 ## Forgetting
 
@@ -40,7 +39,7 @@ An object says with its value `decays_at` if it should stay ([simulation.md](sim
 | `math.huge` | stays | stays |
 
 - An object that holds another stays as long as that does, and the other way round. The values of the partition itself always stay.
-- When a player comes to a column that is new or was forgotten, the host sends the objects of its sites again (`Host::fill_bare_columns`). The partition ignores those that are still there, by site and index. So a placed object that is to be gone for good must leave something behind that stays, with its site and index, such as an empty chest.
+- When a player comes to a column that is new or was forgotten, the host sends the objects of its sites again (`Host::fill_bare_columns`). The partition ignores those that are still there, by dungeon and index. So a placed object that is to be gone for good must leave something behind that stays, with its dungeon and index, such as an empty chest.
 - Sites, players and accounts are not in columns, and are never forgotten.
 - At most one column is forgotten in a tick, because it may have to be read from the disk first.
 - Columns are forgotten one by one, so a lock may be made again while its old key still lies in the next column. The objects that others make know their maker, and go when it is gone (`assets/kinds/shared/made.luau`).

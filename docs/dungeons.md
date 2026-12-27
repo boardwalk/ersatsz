@@ -8,7 +8,7 @@ A dungeon is made from a seed, inside a box of the world called its envelope. Th
 
 `src/dungeon` runs the scripts, cuts what they return out of the rock, and adds what is outside the envelope. `src/dungeon/first.h` is separate: a small dungeon placed by hand, which tests use a lot.
 
-There are two kinds of dungeon, listed in `kinds.luau` with the size of the envelope and the function that makes it. A new kind needs an entry there and a rule in `assets/planner.luau` for where it goes, but no C++. Both are made from a plan (`planned.luau`), in the three steps above. A small one, named `dungeon`, has a plan grown from its seed, as described below. A crypt has a plan made by hand (`crypt.luau`), with 25 rooms and a larger envelope, and only its layout depends on the seed. [dungeon-reasons.md](dungeon-reasons.md) says what a crypt is. A third kind, with rooms around a chasm, was taken out again ([stacked-dungeons.md](stacked-dungeons.md)).
+Every dungeon in the world is an object of the kind `dungeon`, and its value `plan` says how it is made. There are two, listed in `kinds.luau` with the size of the envelope and the function that makes the dungeon. A new one needs an entry there and a rule in `assets/planner.luau` for where it goes, but no C++. The plan `random` is for small dungeons, whose rooms and connections grow from the seed, as described below. The plan `crypt` is made by hand (`crypt.luau`), with 25 rooms and a larger envelope. Its rooms, connections and locks are always the same, but where they are and who guards them depends on the seed. [dungeon-reasons.md](dungeon-reasons.md) says what a crypt is. A third kind, with rooms around a chasm, was taken out again ([stacked-dungeons.md](stacked-dungeons.md)).
 
 ## The scripts
 
@@ -57,7 +57,7 @@ Most dungeons take about a millisecond, but a few take fifty or more, which is t
 - After each room, every room must still have enough doorways with space in front of them for the passages to come. If it does not, or if a passage finds no route, the room is taken back and put somewhere else.
 - A drop comes out 4 m up the wall of the room it leads to, which is too high to jump back up.
 - An attempt ends after two placements for each room and six more, because starting over is faster than trying every way to go on from a bad start. If a plan does not fit after 24 attempts, another is made with fewer rooms. After eight plans, the smallest plan is used. About 98 in 100 dungeons get their first plan.
-- The attempt that worked is saved and sent along with the seed, so that a known dungeon is made again without the failed ones. If the rules have changed and it no longer works, the attempts go on from there.
+- Failed attempts are made again each time, because only the seed is saved. Half of the crypts take less than 7 ms with all of their attempts, and the slowest of 150 took 50 (2026-12-27).
 
 ## Room designs
 

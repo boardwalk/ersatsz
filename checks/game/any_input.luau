@@ -50,7 +50,7 @@ return function(check: types.Check)
             for index, object in OBJECTS do
                 local place = choose_vector() * 4
                 local values = table.clone(object.values)
-                values.site, values.index = 1, index
+                values.dungeon, values.index = 1, index
                 world:add_object(object.kind, vector.create(place.x, 0, place.z), values)
             end
         end

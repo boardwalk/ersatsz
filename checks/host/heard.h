@@ -1,0 +1,84 @@
+#pragma once
+
+#include "follower.h"
+#include "game/messages.h"
+#include "places/places.h"
+#include "session/link.h"
+#include "session/server.h"
+
+#include <cstddef>
+#include <deque>
+#include <map>
+#include <variant>
+#include <vector>
+
+// The host's answers on its own link.
+namespace hostcheck {
+
+// The host's messages since the last look, sorted by type.
+struct Heard {
+    std::vector<game::Welcome> welcomes;
+    std::vector<game::JoinRefused> refused;
+    std::vector<game::CharacterList> lists;
+    std::size_t placed = 0;
+    // The sites shown and hidden.
+    std::vector<places::SiteId> sites;
+    std::vector<places::SiteId> gone;
+    Placements told_sites;
+    // True for a site that was last shown whole.
+    std::map<places::SiteId, bool> whole;
+    std::size_t worlds = 0;
+    int logged_in = 0;
+    std::vector<session::SeatCleared> left;
+};
+
+[[nodiscard]] inline Heard receive_all(session::Server& host) {
+    host.receive_messages();
+    Heard all;
+    std::deque<session::HostMessage>& told = sort_messages(host.get_link()).said;
+    for (; !told.empty(); told.pop_front()) {
+        const session::HostMessage& each = told.front();
+        if (const auto* welcome = std::get_if<game::Welcome>(&each)) {
+            all.welcomes.push_back(*welcome);
+        } else if (const auto* no = std::get_if<game::JoinRefused>(&each)) {
+            all.refused.push_back(*no);
+        } else if (const auto* list = std::get_if<game::CharacterList>(&each)) {
+            all.lists.push_back(*list);
+        } else if (const auto* placed = std::get_if<game::SiteShown>(&each)) {
+            all.placed += 1;
+            all.sites.push_back(placed->id);
+            all.told_sites[placed->id] = placed->placement;
+            all.whole[placed->id] = placed->is_complete;
+        } else if (const auto* unplaced = std::get_if<game::SiteHidden>(&each)) {
+            all.gone.push_back(unplaced->id);
+        } else if (std::holds_alternative<game::WorldInfo>(each)) {
+            all.worlds += 1;
+        } else if (const auto* gone = std::get_if<session::SeatCleared>(&each)) {
+            all.left.push_back(*gone);
+        } else if (std::holds_alternative<game::LoginAccepted>(each)) {
+            all.logged_in += 1;
+        }
+    }
+    return all;
+}
+
+[[nodiscard]] inline Heard send_request(session::Server& host, const session::ClientMessage& what) {
+    host.get_link()->to_host.push_back(what);
+    return receive_all(host);
+}
+
+// For a seat of the host's own client.
+[[nodiscard]] inline std::vector<game::CharacterInfo> request_characters(session::Server& host,
+                                                                         session::Seat seat) {
+    const Heard all = send_request(host, game::ListCharacters{.seat = seat});
+    return all.lists.size() == 1 ? all.lists.front().characters
+                                 : std::vector<game::CharacterInfo>();
+}
+
+// The host only compares proofs, so any will do here.
+[[nodiscard]] inline bool log_in(session::Server& host, session::Seat seat, const char* name) {
+    return send_request(host, game::Login{.seat = seat, .name = name, .proof = {1, 2, 3}})
+               .logged_in == 1;
+}
+
+} // namespace hostcheck

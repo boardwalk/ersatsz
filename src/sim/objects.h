@@ -151,6 +151,8 @@ public:
     void use_granted_ids();
     void grant_ids(world::Sector column, IdRange range);
     void set_grant_callback(std::function<void(world::Sector, IdRange)> on_grant);
+    // For a new object that the host adds with load_column. Followers never call it.
+    [[nodiscard]] ObjectId take_id();
 
     // The columns that will be awake in the next tick.
     [[nodiscard]] std::set<world::Sector> find_waking_columns() const;
@@ -173,8 +175,8 @@ public:
         return crossings_;
     }
 
-    // Adds the contents of a column that is about to wake. Ignores objects
-    // that are not in that column or already exist.
+    // Adds to the contents of a column, which goes to the storage if it does not wake.
+    // Ignores objects that are not in that column or already exist.
     void load_column(ColumnContents contents);
     [[nodiscard]] std::vector<ColumnContents> get_column_contents() const;
 

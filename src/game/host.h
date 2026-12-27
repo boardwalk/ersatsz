@@ -59,8 +59,8 @@ struct WorldState {
     std::unique_ptr<store::Store> store;
     std::unique_ptr<places::SiteStorage> stored_sites;
     // The sites that were placed since the last save, and since the world was opened.
-    std::set<std::uint32_t> unsaved_sites;
-    std::set<std::uint32_t> new_sites;
+    std::set<places::SiteId> unsaved_sites;
+    std::set<places::SiteId> new_sites;
     std::optional<world::Cell> start;
     // Mixed into the passwords of accounts (account/account.h).
     account::Realm realm{};
@@ -200,13 +200,15 @@ private:
     void move_player(ActivePlayer& active, const world::Position& feet);
     // Does not wait for the disk.
     void save();
-    [[nodiscard]] const std::map<std::uint32_t, places::KnownSite>& get_sites() const;
+    [[nodiscard]] const std::map<places::SiteId, places::KnownSite>& get_sites() const;
     struct ClientSites;
-    [[nodiscard]] bool make_site(std::uint32_t number, const places::Placement& placement);
-    void add_coming_site(std::uint32_t number, const places::Placement& placement);
+    [[nodiscard]] bool make_site(places::SiteId id, const places::Placement& placement);
+    // Adds an object of this kind at once, and its site a second later.
+    places::SiteId add_site(std::string kind, const places::Placement& placement,
+                            const places::Site& site);
     [[nodiscard]] bool is_placed(const places::KnownSite& site) const;
     void finish_coming_sites();
-    void finish_site(std::uint32_t number);
+    void finish_site(places::SiteId id);
     void load_sites_near(const world::Position& at);
     void load_sites_near_players();
     // Creates what the world places in the columns near players, if they are new or
@@ -251,23 +253,23 @@ private:
     std::map<session::ClientId, ClientInfo> clients_;
     bool bot_;
     // Sites that are placed at a later tick, with that tick.
-    std::map<std::uint32_t, std::uint64_t> coming_sites_;
+    std::map<places::SiteId, std::uint64_t> coming_sites_;
     std::shared_ptr<SharedSites> shared_sites_;
     SiteMaker site_maker_;
     // Raised whenever there are more sites, or one is made.
     std::uint64_t sites_version_ = 0;
     struct FollowerSites {
-        std::set<std::uint32_t> wanted;
-        std::map<std::uint32_t, places::Placement> coming;
+        std::set<places::SiteId> wanted;
+        std::map<places::SiteId, places::Placement> coming;
     };
     [[nodiscard]] FollowerSites find_follower_sites(const std::vector<PartId>& parts) const;
     // The sites that a client simulates and draws, and those it was told may come.
     struct ClientSites {
-        std::set<std::uint32_t> followed;
-        std::set<std::uint32_t> announced;
+        std::set<places::SiteId> followed;
+        std::set<places::SiteId> announced;
         std::vector<PartId> followed_parts;
         std::uint64_t followed_version = 0;
-        std::map<std::uint32_t, bool> shown; // true if whole
+        std::map<places::SiteId, bool> shown; // true if whole
         std::vector<world::Cell> positions;
         std::uint64_t shown_version = 0;
     };

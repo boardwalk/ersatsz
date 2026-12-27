@@ -335,6 +335,12 @@ void Objects::set_grant_callback(std::function<void(world::Sector, IdRange)> on_
     on_grant_ = std::move(on_grant);
 }
 
+ObjectId Objects::take_id() {
+    const IdRange range = allocator_.allocate();
+    allocator_.release({{.first = range.first + 1, .end = range.end}});
+    return range.first;
+}
+
 std::set<world::Sector> Objects::find_waking_columns() const {
     std::set<world::Sector> awake;
     // Characters have the lowest ids.

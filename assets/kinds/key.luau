@@ -10,8 +10,8 @@ type Key = made.Made & {
     lock: number,
     -- The door that it was made for.
     opens: types.Object?,
-    -- The site's number, if it belongs to one.
-    site: number?,
+    -- The dungeon that it belongs to, if any.
+    dungeon: types.Object?,
     decays_at: number?,
 }
 

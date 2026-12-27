@@ -343,9 +343,8 @@ local function add_barriers(level: types.Level, plan: Plan, passages: { PlacedPa
     end
 end
 
-local function make_empty(attempt: number): types.Level
+local function make_empty(): types.Level
     return {
-        attempt = attempt,
         spaces = {},
         parts = {},
         objects = {},
@@ -361,10 +360,9 @@ function levels.make(
     plan: Plan,
     layout: Layout,
     entrance: vector,
-    attempt: number,
     chance: types.Chance
 ): types.Level
-    local level = make_empty(attempt)
+    local level = make_empty()
     for index = 1, plan.room_count do
         local room = layout.rooms[index]
         add_room(level, room.design, get_origin(room))

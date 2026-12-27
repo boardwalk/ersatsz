@@ -5,7 +5,6 @@
 #include "world/level.h"
 #include "world/position.h"
 
-#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -19,25 +18,32 @@
 // explains how sites are saved and loaded.
 namespace places {
 
-// The part of a site that is saved.
+// The id of the object that brings the site, which is never reused.
+using SiteId = std::uint64_t;
+
+// A copy of the object's values that the ground depends on, for while it is asleep. They
+// never change.
 struct Placement {
-    Site site;
+    // The kind of dungeon, which the scripts may not know.
+    std::string plan;
+    // Nothing else is placed here. Seen from above, without any height.
+    world::Box area;
     std::uint64_t seed = 0;
-    // The attempt that makes the dungeon, so that no failed ones are repeated.
-    std::uint32_t attempt = 0;
 
     bool operator==(const Placement&) const = default;
 };
 
+[[nodiscard]] bool is_valid(const Placement& placement);
+
 struct PlacedSite {
-    std::uint32_t number = 0;
+    SiteId id = 0;
     Placement placement;
+    Site site;
     // If false, the dungeon has only what can be seen from outside.
     bool is_complete = true;
     world::Level dungeon;
     // The surface of the land is left out here, for the cutting.
     world::Box hole;
-    world::Box area;
     struct Group {
         // Unique among the groups of all sites.
         std::uint64_t id = 0;
@@ -47,15 +53,18 @@ struct PlacedSite {
     std::vector<Group> groups;
 };
 
-// Both of these work on any thread, and throw if the dungeon cannot be made in
-// the site.
-[[nodiscard]] PlacedSite make_placed_site(const dungeon::Generator& dungeons, std::uint32_t number,
+// These work on any thread. The last two throw if it cannot be made.
+[[nodiscard]] std::optional<Site> make_site(const dungeon::Generator& dungeons,
+                                            const world::Land& land, const Placement& placement);
+[[nodiscard]] PlacedSite make_placed_site(const dungeon::Generator& dungeons,
+                                          const world::Land& land, SiteId id,
                                           const Placement& placement);
+[[nodiscard]] PlacedSite make_placed_exterior(const dungeon::Generator& dungeons,
+                                              const world::Land& land, SiteId id,
+                                              const Placement& placement);
 
-[[nodiscard]] PlacedSite make_placed_exterior(std::uint32_t number, const Placement& placement);
-
-// Returns the columns of sectors that the site touches, sorted.
-[[nodiscard]] std::vector<world::Sector> get_site_columns(const Site& site);
+// Returns the columns of sectors that the area touches, sorted.
+[[nodiscard]] std::vector<world::Sector> get_columns(const world::Box& area);
 
 class SiteStorage {
 public:
@@ -66,16 +75,14 @@ public:
     SiteStorage(SiteStorage&&) = delete;
     SiteStorage& operator=(SiteStorage&&) = delete;
 
-    // Returns the sites that touch the column.
-    [[nodiscard]] virtual std::vector<std::uint32_t> get_numbers(world::Sector column) = 0;
-    [[nodiscard]] virtual std::optional<Placement> load(std::uint32_t number) = 0;
+    [[nodiscard]] virtual std::vector<SiteId> get_ids(world::Sector column) = 0;
+    [[nodiscard]] virtual std::optional<Placement> load(SiteId id) = 0;
 };
 
 // A site that is in the world. Its dungeon is only made when it is needed.
 struct KnownSite {
-    std::uint32_t number = 0;
+    SiteId id = 0;
     Placement placement;
-    world::Box area;
     std::shared_ptr<const PlacedSite> made; // or null
 };
 
@@ -86,74 +93,64 @@ public:
         storage_ = &storage;
     }
 
-    // Adds a site that is not made yet. Returns its number, which is the next one.
-    std::uint32_t add(const Placement& placement);
-    // Adds a site that is made, or replaces the one with its number.
+    void add(SiteId id, const Placement& placement);
+    // Replaces any site with the same id.
     void put(const std::shared_ptr<const PlacedSite>& made);
-    // Returns false if there was no such site.
-    bool remove(std::uint32_t number);
+    bool remove(SiteId id);
 
     // Removes a site that cannot be made, and does not load it again.
-    void remove_invalid(std::uint32_t number);
+    void remove_invalid(SiteId id);
 
-    [[nodiscard]] const std::map<std::uint32_t, KnownSite>& get_sites() const {
+    [[nodiscard]] const std::map<SiteId, KnownSite>& get_sites() const {
         return sites_;
     }
     // This and the functions below return pointers that are valid until that
     // site changes or is removed.
-    [[nodiscard]] const KnownSite* find(std::uint32_t number) const {
-        const auto found = sites_.find(number);
+    [[nodiscard]] const KnownSite* find(SiteId id) const {
+        const auto found = sites_.find(id);
         return found == sites_.end() ? nullptr : &found->second;
     }
-    [[nodiscard]] std::uint32_t get_next_number() const {
-        return next_number_;
-    }
-    void raise_next_number(std::uint32_t next) {
-        next_number_ = std::max(next_number_, next);
-    }
 
-    [[nodiscard]] const KnownSite* find_or_load(std::uint32_t number);
+    [[nodiscard]] const KnownSite* find_or_load(SiteId id);
 
     // Loads the sites that touch the area. `high` is exclusive, here and
     // below. Returns true if there were new ones.
     bool load_area(world::Cell low, world::Cell high);
 
-    // Returns the loaded sites, sorted by number.
+    // Only the loaded ones, sorted by id.
     [[nodiscard]] std::vector<const KnownSite*> find_in_area(world::Cell low,
                                                              world::Cell high) const;
     // Returns the pieces of the sites that are made.
     [[nodiscard]] std::vector<const PlacedSite::Group*> find_groups_in_area(world::Cell low,
                                                                             world::Cell high) const;
 
-    // These two load the area first.
+    // Loads the area first. Returns what the sites claim.
     [[nodiscard]] std::vector<world::Box> get_areas(world::Cell low, world::Cell high);
-    [[nodiscard]] std::vector<world::Box> get_obstacles(world::Cell low, world::Cell high);
 
 private:
     void insert(KnownSite site);
 
-    std::map<std::uint32_t, KnownSite> sites_;
-    std::map<world::Sector, std::vector<std::uint32_t>> numbers_by_column_;
+    std::map<SiteId, KnownSite> sites_;
+    std::map<world::Sector, std::vector<SiteId>> ids_by_column_;
     std::set<world::Sector> loaded_columns_;
     // Saved sites that are not valid or cannot be made.
-    std::set<std::uint32_t> invalid_;
+    std::set<SiteId> invalid_;
     SiteStorage* storage_ = nullptr;
-    std::uint32_t next_number_ = 1;
 };
 
 struct Player {
     std::uint64_t number = 0;
     std::string name;
     world::Position start;
-    // Site numbers, each once, in the order of the first visit.
-    std::vector<std::uint32_t> sites_entered;
-    std::vector<std::uint32_t> sites_finished;
+    // Each once, in the order of the first visit.
+    std::vector<SiteId> sites_entered;
+    std::vector<SiteId> sites_finished;
     Trail trail;
 };
 
 // These two return false if the site was already there.
-bool add_entered_site(Player& player, std::uint32_t site);
-bool add_finished_site(Player& player, std::uint32_t site);
+bool add_entered_site(Player& player, SiteId site);
+bool add_finished_site(Player& player, SiteId site);
 
 // Checks a player that was loaded.
 [[nodiscard]] bool is_valid(const Player& player);

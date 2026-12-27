@@ -121,10 +121,10 @@ template <typename Fields> void describe(Fields& fields, CharacterRemoved& remov
     fields("character", removed.character);
 }
 
-template <typename Fields> void describe(Fields& fields, ColumnWoken& woken) {
-    fields("column", woken.column);
-    fields("values", woken.values);
-    fields("objects", woken.objects);
+template <typename Fields> void describe(Fields& fields, ContentsAdded& added) {
+    fields("column", added.column);
+    fields("values", added.values);
+    fields("objects", added.objects);
 }
 
 template <typename Fields> void describe(Fields& fields, PartitionMessage& message) {
@@ -150,15 +150,15 @@ template <typename Fields> void describe(Fields& fields, ModesSet& set) {
 }
 
 template <typename Fields> void describe(Fields& fields, SiteShown& shown) {
-    fields("number", shown.number);
+    fields("id", shown.id);
     fields("placement", shown.placement);
     fields("is_complete", shown.is_complete);
 }
 template <typename Fields> void describe(Fields& fields, SiteHidden& hidden) {
-    fields("number", hidden.number);
+    fields("id", hidden.id);
 }
 template <typename Fields> void describe(Fields& fields, SiteRemoved& removed) {
-    fields("number", removed.number);
+    fields("id", removed.id);
 }
 
 template <typename Fields> void describe(Fields& fields, ScriptsSwitched& switched) {
@@ -170,11 +170,11 @@ template <typename Fields> void describe(Fields& fields, ClockSet& set) {
     fields("time", set.time);
 }
 template <typename Fields> void describe(Fields& fields, SiteComing& coming) {
-    fields("number", coming.number);
+    fields("id", coming.id);
     fields("placement", coming.placement);
 }
 template <typename Fields> void describe(Fields& fields, SiteAdded& added) {
-    fields("number", added.number);
+    fields("id", added.id);
     fields("placement", added.placement);
 }
 

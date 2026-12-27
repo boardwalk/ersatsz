@@ -1,4 +1,4 @@
--- The kinds of dungeon. To add one, add it here and to assets/planner.luau.
+-- The plans that a dungeon can have. To add one, add it here and to assets/planner.luau.
 
 local crypt = require("@game/dungeon/crypt")
 local lattice = require("@game/dungeon/lattice")
@@ -37,7 +37,7 @@ end
 local kinds: { Kind } = {
     -- Small, and without a reason to be there.
     {
-        name = "dungeon",
+        name = "random",
         shape = vector.create(4, 8, 4),
         generate = function(request)
             return planned.generate(request, make_random_plan)

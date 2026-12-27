@@ -36,11 +36,13 @@ A portal is an upright doorway in the air, 2 m wide and 3 m high. Whatever goes 
 ## Sites
 
 - A site is a dungeon underground, with a cutting that leads down to it and a tower that can be seen from far away.
-- `find_rooms` looks for level, unoccupied rectangles of land. `SpotSearch` does this for each kind of site, and adds what the planner needs to choose between them. `make_site` then fits a site into a room, if the ground there is suitable.
+- An object brings each site: one of the kind `dungeon`, which the planner makes (`Host::add_site`). The site is known by the object's id. The object never moves, stays for good, and has its plan, its seed and the size of the ground that it claims among its values.
+- `find_rooms` looks for level, unoccupied rectangles of land. `SpotSearch` does this for each plan, and adds what the planner needs to choose between them. `make_site` then fits a site into the rectangle, if the ground there is suitable.
 - All of this uses integers and depends only on the land, so every machine finds the same rooms and makes the same sites.
-- Each placed site has a number that is never reused. What is saved is its `Placement`: where everything is, and the seed of its dungeon with the attempt that worked. The dungeon is made again from those each time, inside the saved envelope, so newer rules for dungeons still fit the site.
-- Sites are loaded when someone comes near or when they are asked for by number. Opening a world loads none. A loaded site has only its `Placement` until its dungeon is needed (see [dungeons.md](dungeons.md)).
-- Placed sites can be changed and removed, so the world depends on what has been done to it, and not only on the map.
+- The object may be asleep while its ground is needed, for a tower that is seen from afar for example. So the host keeps and saves a copy of the values that the ground depends on, the site's `Placement`: the plan, the rectangle and the seed. The way down, the tower and the dungeon are worked out from those each time.
+- The rectangle is claimed: whatever comes first has it, and nothing else is placed there. A site has to stay inside its own, also after its rules change.
+- The object is there at once, and its ground a second later, when everyone has made it. Then the host tells the partitions of the objects inside.
+- Sites are loaded when someone comes near or when they are asked for by id. Opening a world loads none. A loaded site has only its `Placement` until its dungeon is needed (see [dungeons.md](dungeons.md)).
 
 ## Trails
 

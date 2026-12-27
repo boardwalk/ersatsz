@@ -363,8 +363,8 @@ const Kind* Generator::find_kind(std::string_view name) const {
 }
 
 GeneratedDungeon Generator::generate_with(std::string_view kind, std::uint64_t seed,
-                                          const world::Box& envelope, const Cutting* cutting,
-                                          std::uint32_t first_attempt) const {
+                                          const world::Box& envelope,
+                                          const Cutting* cutting) const {
     if (find_kind(kind) == nullptr) {
         throw std::invalid_argument("there is no such kind of dungeon");
     }
@@ -380,7 +380,6 @@ GeneratedDungeon Generator::generate_with(std::string_view kind, std::uint64_t s
         .seed = seed,
         .size = envelope.size,
         .entrance = get_entrance_cell(envelope),
-        .first_attempt = first_attempt,
     };
     const std::optional<Interior> interior = use_designer(
         [&request](const Designer& designer) { return designer.make_interior(request); });
@@ -404,7 +403,6 @@ GeneratedDungeon Generator::generate_with(std::string_view kind, std::uint64_t s
     };
     return {
         .level = std::move(builder.get_level()),
-        .attempt = interior->attempt,
         .room_names = interior->room_names,
         .drops = place(interior->drops),
         .doors = place(interior->doors),
@@ -413,14 +411,13 @@ GeneratedDungeon Generator::generate_with(std::string_view kind, std::uint64_t s
 
 GeneratedDungeon Generator::generate(std::string_view kind, std::uint64_t seed,
                                      const world::Box& envelope) const {
-    return generate_with(kind, seed, envelope, nullptr, 0);
+    return generate_with(kind, seed, envelope, nullptr);
 }
 
 GeneratedDungeon Generator::generate(std::string_view kind, std::uint64_t seed,
-                                     const world::Box& envelope, const Cutting& cutting,
-                                     std::uint32_t first_attempt) const {
+                                     const world::Box& envelope, const Cutting& cutting) const {
     check_cutting(envelope, cutting);
-    return generate_with(kind, seed, envelope, &cutting, first_attempt);
+    return generate_with(kind, seed, envelope, &cutting);
 }
 
 std::vector<RoomSample> Generator::make_room_samples(world::Cell low) const {

@@ -116,6 +116,7 @@ public:
     void set_storage(ColumnStorage& storage);
 
     void load_column(ColumnContents contents);
+    [[nodiscard]] ObjectId take_object_id(); // only for the host
     // For followers, whose host sends them the ranges that it allocates.
     void use_granted_ids();
     void grant_ids(world::Sector column, IdRange range);

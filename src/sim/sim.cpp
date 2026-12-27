@@ -809,10 +809,6 @@ public:
         update_surroundings();
     }
 
-    void set_storage(ColumnStorage& storage) {
-        objects_.set_storage(storage);
-    }
-
     void load_column(ColumnContents contents) {
         objects_.load_column(std::move(contents));
         update_surroundings();
@@ -1241,11 +1237,15 @@ void Simulation::restore_objects(const ObjectsState& state) {
 }
 
 void Simulation::set_storage(ColumnStorage& storage) {
-    state_->set_storage(storage);
+    state_->get_objects().set_storage(storage);
 }
 
 void Simulation::load_column(ColumnContents contents) {
     state_->load_column(std::move(contents));
+}
+
+ObjectId Simulation::take_object_id() {
+    return state_->get_objects().take_id();
 }
 
 std::vector<ColumnContents> Simulation::get_column_contents() const {

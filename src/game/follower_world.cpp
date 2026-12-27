@@ -53,7 +53,7 @@ FollowerWorld::FollowerWorld(const WorldInfo& world)
 void FollowerWorld::update_sites() {
     if (level_.land) {
         level_.land->holes.clear();
-        for (const auto& [number, placed] : placed_sites_.get_sites()) {
+        for (const auto& [id, placed] : placed_sites_.get_sites()) {
             level_.land->holes.push_back(placed.made->hole);
         }
     }
@@ -62,12 +62,12 @@ void FollowerWorld::update_sites() {
 
 bool FollowerWorld::put_site(const SiteAdded& sited) {
     // Skip sites that are already the same.
-    if (const places::KnownSite* existing = placed_sites_.find(sited.number);
+    if (const places::KnownSite* existing = placed_sites_.find(sited.id);
         existing != nullptr && existing->placement == sited.placement) {
         return true;
     }
     const std::shared_ptr<const places::PlacedSite> made =
-        site_maker_.finish(sited.number, sited.placement);
+        site_maker_.finish(sited.id, sited.placement);
     if (!made) {
         return false;
     }
@@ -113,9 +113,12 @@ bool FollowerWorld::apply_change(const Change& change) {
         }
         // The host keeps the character and what it holds.
         static_cast<void>(simulation_->remove_character(removed->character));
-    } else if (const auto* woken = std::get_if<ColumnWoken>(&change)) {
-        simulation_->load_column(
-            {.column = woken->column, .values = woken->values, .objects = woken->objects});
+    } else if (const auto* contents = std::get_if<ContentsAdded>(&change)) {
+        simulation_->load_column({
+            .column = contents->column,
+            .values = contents->values,
+            .objects = contents->objects,
+        });
     } else if (const auto* message = std::get_if<PartitionMessage>(&change)) {
         simulation_->send_to_partition(message->at, message->name, message->values);
     } else if (const auto* request = std::get_if<RequestMade>(&change)) {
@@ -139,10 +142,10 @@ bool FollowerWorld::apply_change(const Change& change) {
     } else if (const auto* site = std::get_if<SiteAdded>(&change)) {
         return put_site(*site);
     } else if (const auto* coming = std::get_if<SiteComing>(&change)) {
-        site_maker_.start(coming->number, coming->placement);
+        site_maker_.start(coming->id, coming->placement);
     } else if (const auto* removed_site = std::get_if<SiteRemoved>(&change)) {
-        site_maker_.cancel(removed_site->number);
-        if (placed_sites_.remove(removed_site->number)) {
+        site_maker_.cancel(removed_site->id);
+        if (placed_sites_.remove(removed_site->id)) {
             update_sites();
         }
     }
@@ -175,18 +178,18 @@ void FollowerWorld::keep_only(const std::vector<PartId>& parts) {
 
 bool FollowerWorld::copy_from(const FollowerWorld& other) {
     // Usually the sites are the same already, and nothing is rebuilt.
-    std::vector<std::uint32_t> removed;
-    for (const auto& [number, each] : placed_sites_.get_sites()) {
-        if (other.placed_sites_.find(number) == nullptr) {
-            removed.push_back(number);
+    std::vector<places::SiteId> removed;
+    for (const auto& [id, each] : placed_sites_.get_sites()) {
+        if (other.placed_sites_.find(id) == nullptr) {
+            removed.push_back(id);
         }
     }
     bool changed = !removed.empty();
-    for (const std::uint32_t number : removed) {
-        static_cast<void>(placed_sites_.remove(number));
+    for (const places::SiteId id : removed) {
+        static_cast<void>(placed_sites_.remove(id));
     }
-    for (const auto& [number, each] : other.placed_sites_.get_sites()) {
-        const places::KnownSite* existing = placed_sites_.find(number);
+    for (const auto& [id, each] : other.placed_sites_.get_sites()) {
+        const places::KnownSite* existing = placed_sites_.find(id);
         if (existing == nullptr || existing->made != each.made) {
             placed_sites_.put(each.made);
             changed = true;

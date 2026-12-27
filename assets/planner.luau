@@ -10,9 +10,9 @@ local AHEAD = 2 -- places near each player that they have not entered
 local NEAR = 800 -- metres
 local HARDLY = 10 -- seconds that ground can be seen without being noticed
 
--- The first place near a player is a crypt, and the others are small dungeons.
+-- The first dungeon near a player is a crypt, and the others are small random ones.
 local function get_cost(spot: types.Spot, wanted: string): number
-    return (if spot.kind == wanted then 0 else 200)
+    return (if spot.plan == wanted then 0 else 200)
         + math.max(spot.noticed - HARDLY, 0) * 100
         + (if spot.seen then 0 else 50)
         + (if spot.faces then 0 else 4)
@@ -28,8 +28,8 @@ local planner: types.Planner = {
         local untried = 0
         local wanted = "crypt"
         for _, place in world:find_near(player.at, NEAR) do
-            if place.kind == "crypt" then
-                wanted = "dungeon"
+            if place.plan == "crypt" then
+                wanted = "random"
             end
             if not player:has_entered(place) then
                 untried += 1
@@ -41,7 +41,7 @@ local planner: types.Planner = {
 
         local inside = player.inside
         local from = if inside then inside.out else player.at
-        local spots = world:find({ "crypt", "dungeon" }, from, 400, 550)
+        local spots = world:find({ "crypt", "random" }, from, 400, 550)
         table.sort(spots, function(a, b)
             return get_cost(a, wanted) < get_cost(b, wanted)
         end)
@@ -50,7 +50,7 @@ local planner: types.Planner = {
             if spot.noticed > HARDLY and not player.inside and untried > 0 then
                 return 10
             end
-            if world:can_walk(from, spot) and world:place(spot) then
+            if world:can_walk(from, spot) and world:place("dungeon", spot) then
                 return nil
             end
         end

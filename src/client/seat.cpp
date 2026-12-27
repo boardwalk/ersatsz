@@ -593,18 +593,18 @@ void Seat::show_sites(bool fade) {
     std::vector<PieceGroup> pieces = state_.level_meshes.pieces;
     for (PieceGroup& each : pieces) {
         // A site gets new meshes when its exterior is swapped for the whole
-        // site, or back. That must not be seen, so go by its number.
+        // site, or back. That must not be seen, so go by its id.
         const auto shown = std::ranges::find(meshes_.pieces, each.site, &PieceGroup::site);
         if (shown != meshes_.pieces.end()) {
             each.shown = shown->shown;
         } else if (fade && each.site) {
             each.shown = 0.0F;
-            fading_sites_.push_back({.number = *each.site, .progress = 0.0F});
+            fading_sites_.push_back({.id = *each.site, .progress = 0.0F});
         }
     }
     meshes_.pieces = std::move(pieces);
     std::erase_if(fading_sites_, [&](const FadingSite& appearing) {
-        return std::ranges::find(meshes_.pieces, appearing.number, &PieceGroup::site) ==
+        return std::ranges::find(meshes_.pieces, appearing.id, &PieceGroup::site) ==
                meshes_.pieces.end();
     });
     // The indices of the spaces may have changed.
@@ -880,7 +880,7 @@ void Seat::move_camera(const FollowCamera::Subject& followed, float seconds) {
 void Seat::update_fades(float seconds) {
     for (FadingSite& appearing : fading_sites_) {
         appearing.progress = ease::move_toward(appearing.progress, 1.0F, seconds / kFadeInSeconds);
-        const auto piece = std::ranges::find(meshes_.pieces, appearing.number, &PieceGroup::site);
+        const auto piece = std::ranges::find(meshes_.pieces, appearing.id, &PieceGroup::site);
         if (piece != meshes_.pieces.end()) {
             piece->shown = ease::ease_in_out(appearing.progress);
         }

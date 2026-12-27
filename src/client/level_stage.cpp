@@ -507,7 +507,7 @@ private:
                 // The sites around a new character must be there from the start.
                 sites_.add_site(*site, holes, aside && !is_anyone_arriving());
             } else if (const auto* removed = std::get_if<game::SiteHidden>(&each)) {
-                sites_.remove_site(removed->number, holes);
+                sites_.remove_site(removed->id, holes);
             } else {
                 joining_.handle_message(each);
             }

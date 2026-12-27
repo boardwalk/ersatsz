@@ -3,6 +3,7 @@
 #include "dungeon/generator.h"
 #include "places/places.h"
 #include "work/work.h"
+#include "world/level.h"
 
 #include <cstdint>
 #include <map>
@@ -16,12 +17,18 @@ namespace game {
 // Every thread can use it.
 class SharedSites {
 public:
-    explicit SharedSites(dungeon::SharedGenerator dungeons) : dungeons_(std::move(dungeons)) {}
+    // The land's map must outlive it.
+    SharedSites(dungeon::SharedGenerator dungeons, world::Land land)
+        : dungeons_(std::move(dungeons)), land_(std::move(land)) {}
 
-    // Waits if another thread is making the same one. Returns null if the dungeon
-    // cannot be made there.
+    // Both return null if the site cannot be made there. This one waits if another
+    // thread is making the same one.
     [[nodiscard]] std::shared_ptr<const places::PlacedSite>
-    make(std::uint32_t number, const places::Placement& placement);
+    make(places::SiteId id, const places::Placement& placement);
+
+    // Without the dungeon's inside. Each call makes a new one.
+    [[nodiscard]] std::shared_ptr<const places::PlacedSite>
+    make_exterior(places::SiteId id, const places::Placement& placement) const;
 
 private:
     struct Entry {
@@ -31,9 +38,10 @@ private:
     };
 
     dungeon::SharedGenerator dungeons_;
+    world::Land land_;
     // Held only to find an entry, and never while a dungeon is made.
     std::mutex mutex_;
-    std::map<std::uint32_t, std::shared_ptr<Entry>> entries_;
+    std::map<places::SiteId, std::shared_ptr<Entry>> entries_;
 };
 
 // Makes sites in the background, before they are needed.
@@ -42,14 +50,14 @@ public:
     explicit SiteMaker(std::shared_ptr<SharedSites> sites) : sites_(std::move(sites)) {}
 
     // Does nothing if that dungeon has been started already.
-    void start(std::uint32_t number, const places::Placement& placement);
+    void start(places::SiteId id, const places::Placement& placement);
 
     // Waits if it is not ready, and makes it now if it was not started. Returns
     // null if the dungeon cannot be made there.
     [[nodiscard]] std::shared_ptr<const places::PlacedSite>
-    finish(std::uint32_t number, const places::Placement& placement);
+    finish(places::SiteId id, const places::Placement& placement);
 
-    void cancel(std::uint32_t number);
+    void cancel(places::SiteId id);
 
 private:
     std::shared_ptr<SharedSites> sites_;
@@ -57,7 +65,7 @@ private:
         places::Placement placement;
         work::Task<std::shared_ptr<const places::PlacedSite>> task;
     };
-    std::map<std::uint32_t, Job> jobs_;
+    std::map<places::SiteId, Job> jobs_;
 };
 
 } // namespace game

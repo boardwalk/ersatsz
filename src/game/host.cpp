@@ -36,7 +36,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 32;
+constexpr std::uint64_t kFormat = 33;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kObjectsKey = "world/objects";
@@ -44,7 +44,6 @@ constexpr std::string_view kTimeKey = "world/time";
 constexpr std::string_view kTickRateKey = "world/tick_rate";
 constexpr std::string_view kSitePrefix = "site/";
 constexpr std::string_view kSiteColumnPrefix = "column_site/";
-constexpr std::string_view kNextSiteKey = "world/next_site";
 constexpr std::string_view kPlayerPrefix = "player/";
 
 // Character numbers are also ids in the simulation, below those of objects.
@@ -134,31 +133,31 @@ std::string make_site_column_key(world::Sector column) {
     return std::format("{}{}/{}/", kSiteColumnPrefix, column.x, column.z);
 }
 
-std::string make_site_column_key(world::Sector column, std::uint32_t number) {
-    return std::format("{}{:010}", make_site_column_key(column), number);
+std::string make_site_column_key(world::Sector column, places::SiteId id) {
+    return make_key(make_site_column_key(column), id);
 }
 
 class StoredSites final : public places::SiteStorage {
 public:
     explicit StoredSites(store::Store& store) : store_(store) {}
 
-    [[nodiscard]] std::vector<std::uint32_t> get_numbers(world::Sector column) override {
+    [[nodiscard]] std::vector<places::SiteId> get_ids(world::Sector column) override {
         const std::string prefix = make_site_column_key(column);
-        std::vector<std::uint32_t> numbers;
+        std::vector<places::SiteId> ids;
         store_.scan(prefix, [&](std::string_view key, std::string_view) {
             const std::string_view digits = key.substr(prefix.size());
-            std::uint32_t number = 0;
-            const auto read = std::from_chars(digits.data(), digits.data() + digits.size(), number);
-            if (read.ec == std::errc() && number != 0) {
-                numbers.push_back(number);
+            places::SiteId id = 0;
+            const auto read = std::from_chars(digits.data(), digits.data() + digits.size(), id);
+            if (read.ec == std::errc() && id != 0) {
+                ids.push_back(id);
             }
             return true;
         });
-        return numbers;
+        return ids;
     }
 
-    [[nodiscard]] std::optional<places::Placement> load(std::uint32_t number) override {
-        const std::optional<std::string> bytes = store_.get(make_key(kSitePrefix, number));
+    [[nodiscard]] std::optional<places::Placement> load(places::SiteId id) override {
+        const std::optional<std::string> bytes = store_.get(make_key(kSitePrefix, id));
         places::Placement placement;
         if (!bytes || !read_record(*bytes, placement)) {
             return std::nullopt;
@@ -208,12 +207,6 @@ bool read_world(WorldState& state) {
     if (!good) {
         logging::log_error(kLog, "could not read the saved world");
     }
-    // Numbers are never reused, since objects refer to sites by number.
-    std::uint32_t next = 0;
-    if (const std::optional<std::string> saved_next = state.store->get(kNextSiteKey);
-        saved_next && read_record(*saved_next, next)) {
-        state.places->raise_next_number(next);
-    }
     return good;
 }
 
@@ -228,10 +221,7 @@ bool read_player(const WorldState& state, std::uint64_t number,
     SavedPlayer saved;
     if (!read_record(*bytes, saved) || !places::is_valid(saved.player) ||
         saved.player.number != number || saved.character.character.id != number ||
-        !is_in_world(saved.character.character.position) ||
-        std::ranges::any_of(saved.player.sites_entered, [&](std::uint32_t site) {
-            return site >= state.places->get_next_number();
-        })) {
+        !is_in_world(saved.character.character.position)) {
         logging::log_error(kLog, "could not read the saved player {}", number);
         return false;
     }
@@ -271,13 +261,6 @@ world::Cell choose_start_cell(const land::MapLand& map, std::uint64_t number, in
         cell = world::Cell(anywhere(), 0, anywhere());
     }
     return cell;
-}
-
-// Returns nothing if it is missing or negative.
-std::optional<double> get_number(const sim::Message& message, std::string_view name) {
-    const sim::Value* value = sim::find_value(message.values, name);
-    const double* number = value != nullptr ? std::get_if<double>(value) : nullptr;
-    return number != nullptr && *number >= 0.0 ? std::optional(*number) : std::nullopt;
 }
 
 } // namespace
@@ -356,10 +339,12 @@ public:
     [[nodiscard]] double get_world_time() const override {
         return host_.simulation_->get_world_time();
     }
-    std::uint32_t add_site(const places::Placement& placement) override {
-        const std::uint32_t number = placed_sites_.add(placement);
-        host_.add_coming_site(number, placement);
-        return number;
+    [[nodiscard]] bool has_kind(std::string_view kind) const override {
+        return host_.simulation_->get_kinds()->by_name.contains(kind);
+    }
+    places::SiteId add_site(std::string_view kind, const places::Placement& placement,
+                            const places::Site& site) override {
+        return host_.add_site(std::string(kind), placement, site);
     }
 
 private:
@@ -375,7 +360,8 @@ Host::Host(world::Level level, std::optional<WorldState> world,
       scripts_(std::move(scripts)), client_scripts_(choose_client_scripts(*scripts_)),
       script_source_(std::move(script_source)),
       dungeons_(std::make_shared<const dungeon::Generator>(scripts_)), world_(std::move(world)),
-      bot_(bot), shared_sites_(std::make_shared<SharedSites>(dungeons_)),
+      bot_(bot),
+      shared_sites_(std::make_shared<SharedSites>(dungeons_, level_.land.value_or(world::Land{}))),
       site_maker_(shared_sites_) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? game::make_land_ground(*level_.land)
@@ -389,7 +375,7 @@ Host::Host(world::Level level, std::optional<WorldState> world,
         world_ && world_->store ? world_->store.get() : nullptr, world_ ? world_->time : 0.0,
         [this](const sim::ColumnContents& woke) {
             report_change(
-                ColumnWoken{
+                ContentsAdded{
                     .column = woke.column,
                     .values = woke.values,
                     .objects = woke.objects,
@@ -1106,15 +1092,14 @@ void Host::save() {
     }
     store::Batch batch;
     batch.put(std::string(kFormatKey), encode_record(kFormat));
-    for (const std::uint32_t number : std::exchange(world_->unsaved_sites, {})) {
-        if (const places::KnownSite* site = world_->places->find(number)) {
-            batch.put(make_key(kSitePrefix, number), encode_record(site->placement));
-            for (const world::Sector column : places::get_site_columns(site->placement.site)) {
-                batch.put(make_site_column_key(column, number), std::string());
+    for (const places::SiteId id : std::exchange(world_->unsaved_sites, {})) {
+        if (const places::KnownSite* site = world_->places->find(id)) {
+            batch.put(make_key(kSitePrefix, id), encode_record(site->placement));
+            for (const world::Sector column : places::get_columns(site->placement.area)) {
+                batch.put(make_site_column_key(column, id), std::string());
             }
         }
     }
-    batch.put(std::string(kNextSiteKey), encode_record(world_->places->get_next_number()));
     batch.put(std::string(kTimeKey), encode_record(make_saved_time(simulation_->get_world_time())));
     batch.put(std::string(kTickRateKey),
               encode_record(simulation_->get_tick_rate().get_per_second()));
@@ -1133,23 +1118,21 @@ void Host::save() {
     world_->store->write(std::move(batch));
 }
 
-// The messages come from the scripts, when characters go in and out of a dungeon.
+// The object of a site sends these when a character goes in or out.
 void Host::handle_rule_messages() {
     for (const sim::Message& message : simulation_->get_world_messages()) {
         if (message.name != "site_entered" && message.name != "site_finished") {
             continue;
         }
         ActivePlayer* active = find_named_player(message, "character");
-        const std::optional<double> site = get_number(message, "site");
-        if (active == nullptr || !site || !world_) {
+        if (active == nullptr || !world_) {
             continue;
         }
-        const auto number = static_cast<std::uint32_t>(*site);
         const bool leaving = message.name == "site_finished";
-        if (leaving ? places::add_finished_site(active->player, number)
-                    : places::add_entered_site(active->player, number)) {
+        if (leaving ? places::add_finished_site(active->player, message.from)
+                    : places::add_entered_site(active->player, message.from)) {
             logging::log_debug(kLog, "player {} has {} site {}", active->player.number,
-                               leaving ? "left" : "entered", number);
+                               leaving ? "left" : "entered", message.from);
             save();
         }
     }

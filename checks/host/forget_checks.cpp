@@ -203,6 +203,7 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
         return {};
     }
     make_admin(*opened->state.store, "ann");
+    const world::Land land = opened->level.land.value_or(world::Land());
     session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
                                            check::get_scripts(), false));
     Follower follower(host);
@@ -225,11 +226,10 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
     // The first site takes a second to appear. Its objects are near enough to the exit.
     run(90);
     for (const session::HostMessage& each : sort_messages(host.get_link()).said) {
-        if (const auto* shown = std::get_if<game::SiteShown>(&each);
-            shown != nullptr && shown->number == 1) {
+        if (const auto* shown = std::get_if<game::SiteShown>(&each)) {
             host.get_link()->to_host.emplace_back(game::MoveCharacter{
                 .seat = 1,
-                .feet = world::make_position(shown->placement.site.cutting.exit),
+                .feet = world::make_position(make_site(land, shown->placement).cutting.exit),
             });
             break;
         }
@@ -255,10 +255,12 @@ void check_coming_back(const std::shared_ptr<const land::MapLand>& map,
         return;
     }
     const Visit later = make_visit(map, keep, 60);
-    const bool has_old = std::ranges::any_of(
-        first.seen, [&](const auto& each) { return later.seen.contains(each.first); });
-    expect(!has_old && get_sorted(later.seen) == get_sorted(first.seen),
-           "an hour later, the same things are in the same places, but new");
+    // The object that brings the site is there for good.
+    const bool is_right = std::ranges::all_of(first.seen, [&](const auto& each) {
+        return later.seen.contains(each.first) == (std::get<std::string>(each.second) == "site");
+    });
+    expect(is_right && get_sorted(later.seen) == get_sorted(first.seen),
+           "an hour later, the same things are in the same places, but new, except for the site");
     expect(first.in_step && soon.in_step && later.in_step,
            "a follower gets what is made again, and matches the host");
 }

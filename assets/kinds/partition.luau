@@ -1,28 +1,26 @@
 -- The rule of each partition of the world. The host tells it which objects there are,
--- and may tell it again. So an object that belongs to a site is not made again while
+-- and may tell it again. So an object that belongs to a dungeon is not made again while
 -- it is here. The messages are:
 -- * make_object: the object's kind, its place `at`, and its values.
--- * site_placed: the lowest corner `at` of a dungeon, its size, and the way to its exit.
--- * site_entrance_placed: a free place `at` beside the entrance, on the ground.
+-- * site_entrance_placed: a free place `at` beside a dungeon's entrance, on the ground.
 
 local types = require("@sim")
 
 -- The parts of a make_object message that are not values.
 local NOT_VALUES = { what = true, from = true, kind = true, at = true }
 
--- The objects of a dungeon are counted from zero.
-local SITE_INDEX = -1
-local BIND_POINT_INDEX = -2
+-- The other objects of a dungeon are counted from zero.
+local BIND_POINT_INDEX = -1
 
 -- In metres. Part of a bind point is below the ground, which may slope.
 local BIND_POINT_SIZE = vector.create(0.5, 1.75, 0.5)
 local BIND_POINT_DEPTH = 0.5
--- Only the first site has one outside, because one at every site would be too many.
-local SITE_WITH_BIND_POINT = 1
+-- Only dungeons with this plan have one outside, because one at each would be too many.
+local PLAN_WITH_BIND_POINT = "crypt"
 
-local function is_here(self: types.Handle, sim: types.Sim, site: number?, index: number): boolean
+local function is_here(self: types.Handle, sim: types.Sim, dungeon: types.Object?, index: number): boolean
     for _, object in sim:find_near(self, 0) do
-        if object.index == index and object.site == site then
+        if object.index == index and object.dungeon == dungeon then
             return true
         end
     end
@@ -44,23 +42,27 @@ local partition: types.Kind = {
         -- Changes take effect after the turn, so this turn's are remembered: a
         -- message may come twice.
         local made = {}
-        local function make(kind: string, at: types.Place, site: number?, index: number?, values: types.Values)
-            local key = `{site} {index}`
-            if index == nil or not made[key] and not is_here(self, sim, site, index) then
+        local function make(
+            kind: string,
+            at: types.Place,
+            dungeon: types.Object?,
+            index: number?,
+            values: types.Values
+        )
+            local key = `{dungeon} {index}`
+            if index == nil or not made[key] and not is_here(self, sim, dungeon, index) then
                 made[key] = true
-                values.site, values.index = site, index
+                values.dungeon, values.index = dungeon, index
                 sim:make(kind, at, values)
             end
         end
         for _, message in sim:get_messages(self) do
-            local site = message.site
+            local dungeon = message.dungeon
             if message.what == "make_object" then
-                make(message.kind, message.at, site, message.index, get_values(message))
-            elseif message.what == "site_placed" then
-                make("site", message.at, site, SITE_INDEX, { size = message.size, exit = message.exit })
-            elseif message.what == "site_entrance_placed" and site == SITE_WITH_BIND_POINT then
+                make(message.kind, message.at, dungeon, message.index, get_values(message))
+            elseif message.what == "site_entrance_placed" and message.plan == PLAN_WITH_BIND_POINT then
                 local at = sim:add_offset(message.at, vector.create(0, -BIND_POINT_DEPTH, 0))
-                make("bind_point", at, site, BIND_POINT_INDEX, { box = BIND_POINT_SIZE })
+                make("bind_point", at, dungeon, BIND_POINT_INDEX, { box = BIND_POINT_SIZE })
             end
         end
     end,

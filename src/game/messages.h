@@ -177,13 +177,13 @@ struct JoinRefused {
 // sent again when a player gets closer.
 struct SiteShown {
     static constexpr std::string_view kName = "site_shown";
-    std::uint32_t number = 0;
+    places::SiteId id = 0;
     places::Placement placement;
     bool is_complete = true;
 };
 struct SiteHidden {
     static constexpr std::string_view kName = "site_hidden";
-    std::uint32_t number = 0;
+    places::SiteId id = 0;
 };
 
 } // namespace game

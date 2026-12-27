@@ -6,9 +6,9 @@ local types = require("@check")
 type Set = { kind: string, seeds: number, shape: vector? }
 
 local SETS: { Set } = {
-    { kind = "dungeon", seeds = 64 },
-    { kind = "dungeon", seeds = 8, shape = vector.create(2, 5, 1) },
-    { kind = "dungeon", seeds = 8, shape = vector.create(4, 16, 4) },
+    { kind = "random", seeds = 64 },
+    { kind = "random", seeds = 8, shape = vector.create(2, 5, 1) },
+    { kind = "random", seeds = 8, shape = vector.create(4, 16, 4) },
     { kind = "crypt", seeds = 24 },
 }
 
@@ -145,7 +145,7 @@ return function(check: types.Check)
         end
     end
     for seed = 1000, 999 + MADE do
-        check.make_dungeon("dungeon", seed)
+        check.make_dungeon("random", seed)
     end
     for index, set in SETS do
         local again = check.make_dungeon(set.kind, 1, set.shape)

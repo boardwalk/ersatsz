@@ -1,26 +1,21 @@
--- Makes the objects that the host asks for, and one for each site. An object of a site
--- is not made again while it is there.
+-- Makes the objects that the host asks for. An object of a site is not made again while
+-- it is there.
 
 local types = require("@sim")
 
 local partition: types.Kind = {
     step = function(self, sim)
         -- The objects of each site, by their index.
-        local sites: { [number]: { [number]: types.Handle } } = {}
+        local sites: { [types.Object]: { [number]: types.Handle } } = {}
         for _, object in sim:find_near(self, 0) do
-            if object.site then
-                sites[object.site] = sites[object.site] or {}
-                sites[object.site][object.index] = object
+            if object.dungeon then
+                sites[object.dungeon] = sites[object.dungeon] or {}
+                sites[object.dungeon][object.index] = object
             end
         end
         for _, message in sim:get_messages(self) do
-            local site: number? = message.site
-            if message.what == "site_placed" and site then
-                if not (sites[site] and sites[site][-1]) then
-                    local values = { site = site, index = -1, size = message.size, exit = message.exit }
-                    sim:make("site", message.at, values)
-                end
-            elseif message.what == "make_object" then
+            local site: types.Object? = message.dungeon
+            if message.what == "make_object" then
                 local there = if site then sites[site] or {} else {}
                 if site and there[message.index] then
                     continue

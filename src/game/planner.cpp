@@ -1,5 +1,6 @@
 #include "game/planner.h"
 
+#include "land/land.h"
 #include "logging/logging.h"
 #include "lua.h"
 #include "lualib.h"
@@ -14,6 +15,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace game {
 
@@ -82,10 +84,6 @@ Square make_square(world::Cell middle, std::int32_t reach) {
     };
 }
 
-world::Position get_middle(const places::KnownSite& site) {
-    return get_middle(site.area, site.placement.site.cutting.ramp_top);
-}
-
 bool is_inside(const world::Box& box, world::Cell at) {
     const world::Cell in = at - box.low;
     return in.x >= 0 && in.x < box.size.x && in.y >= 0 && in.y < box.size.y && in.z >= 0 &&
@@ -126,12 +124,12 @@ struct Planner::ScriptApi {
             const std::vector<const places::KnownSite*> over =
                 get_planner(L).access_.get_placed_sites().find_in_area(here.low, here.high);
             const auto in = std::ranges::find_if(over, [&](const places::KnownSite* site) {
-                return is_inside(site->placement.site.envelope, at);
+                return site->made && is_inside(site->made->site.envelope, at);
             });
             if (in == over.end()) {
                 lua_pushnil(L);
             } else {
-                push(L, kPlaceTag, (*in)->number);
+                push(L, kPlaceTag, (*in)->id);
             }
         } else {
             luaL_error(L, "a player has no %s", lua_tostring(L, 2));
@@ -141,28 +139,31 @@ struct Planner::ScriptApi {
 
     static int check_has_entered(lua_State* L) {
         const Player player = get_player(L, 1);
-        const std::uint32_t place = get_value<std::uint32_t>(L, 2, kPlaceTag, "a place");
-        const std::vector<std::uint32_t>& been = player.saved->sites_entered;
+        const auto place = get_value<places::SiteId>(L, 2, kPlaceTag, "a place");
+        const std::vector<places::SiteId>& been = player.saved->sites_entered;
         lua_pushboolean(L, std::ranges::find(been, place) != been.end() ? 1 : 0);
         return 1;
     }
 
     static int get_place_field(lua_State* L) {
-        const std::uint32_t number = get_value<std::uint32_t>(L, 1, kPlaceTag, "a place");
+        const auto id = get_value<places::SiteId>(L, 1, kPlaceTag, "a place");
         const std::string_view name = luaL_checkstring(L, 2);
-        const places::KnownSite* site =
-            get_planner(L).access_.get_placed_sites().find_or_load(number);
-        if (site == nullptr) {
-            luaL_error(L, "place %u does not exist any more", number);
+        const Planner& planner = get_planner(L);
+        const places::KnownSite* place = planner.access_.get_placed_sites().find_or_load(id);
+        if (place == nullptr) {
+            luaL_error(L, "the place does not exist any more");
         }
-        if (name == "kind") {
-            lua_pushstring(L, site->placement.site.kind.c_str());
-        } else if (name == "number") {
-            lua_pushnumber(L, number);
+        if (name == "plan") {
+            lua_pushstring(L, place->placement.plan.c_str());
         } else if (name == "at") {
-            push_position(L, get_middle(*site));
+            push_position(L, planner.get_middle(*place));
         } else if (name == "out") {
-            push_position(L, world::make_position(site->placement.site.cutting.exit));
+            const std::optional<places::Site> site =
+                places::make_site(*planner.dungeons_, planner.access_.get_land(), place->placement);
+            if (!site) {
+                luaL_error(L, "the place has no way out");
+            }
+            push_position(L, world::make_position(site->cutting.exit));
         } else {
             luaL_error(L, "a place has no %s", lua_tostring(L, 2));
         }
@@ -173,11 +174,12 @@ struct Planner::ScriptApi {
         const places::Spot& spot =
             get_value<std::shared_ptr<SpotState>>(L, 1, kSpotTag, "a spot")->spot;
         const std::string_view name = luaL_checkstring(L, 2);
-        if (name == "kind") {
+        if (name == "plan") {
             lua_pushlstring(L, spot.kind.dungeon.name.data(), spot.kind.dungeon.name.size());
         } else if (name == "at") {
-            push_position(L, get_middle(spot.room.area, world::divide_down(spot.room.highest,
-                                                                           world::kStepsPerCell)));
+            push_position(
+                L, game::get_middle(spot.room.area,
+                                    world::divide_down(spot.room.highest, world::kStepsPerCell)));
         } else if (name == "noticed") {
             lua_pushnumber(L, static_cast<double>(spot.noticed_seconds));
         } else if (name == "seen") {
@@ -196,13 +198,15 @@ struct Planner::ScriptApi {
     static int find_near(lua_State* L) {
         const world::Position at = get_position_at(L, 2);
         const double metres = std::clamp(luaL_checknumber(L, 3), 0.0, kMaxSearchDistance);
-        places::PlacedSites& places = get_planner(L).access_.get_placed_sites();
+        const Planner& planner = get_planner(L);
+        places::PlacedSites& places = planner.access_.get_placed_sites();
         const Square area = make_square(world::get_cell(at), convert_to_cells(metres));
         static_cast<void>(places.load_area(area.low, area.high));
-        std::vector<std::pair<double, std::uint32_t>> found;
+        std::vector<std::pair<double, places::SiteId>> found;
         for (const places::KnownSite* site : places.find_in_area(area.low, area.high)) {
-            if (const double distance = get_distance(at, get_middle(*site)); distance <= metres) {
-                found.emplace_back(distance, site->number);
+            if (const double distance = get_distance(at, planner.get_middle(*site));
+                distance <= metres) {
+                found.emplace_back(distance, site->id);
             }
         }
         std::ranges::sort(found);
@@ -223,7 +227,7 @@ struct Planner::ScriptApi {
             const char* name = luaL_checkstring(L, -1);
             std::optional<places::SiteKind> kind = places::find_kind(*planner.dungeons_, name);
             if (!kind) {
-                luaL_error(L, "unknown kind of place: %s", name);
+                luaL_error(L, "there is no plan %s for a dungeon", name);
             }
             kinds.push_back(*std::move(kind));
             lua_pop(L, 1);
@@ -253,18 +257,29 @@ struct Planner::ScriptApi {
         const world::Cell from = world::get_cell(get_position_at(L, 2));
         const std::shared_ptr<SpotState> spot =
             get_value<std::shared_ptr<SpotState>>(L, 3, kSpotTag, "a spot");
-        const world::Cell middle = world::get_cell(get_middle(spot->spot.room.area, 0));
+        const world::Cell middle = world::get_cell(game::get_middle(spot->spot.room.area, 0));
         const std::int32_t distance =
             std::max(std::abs(middle.x - from.x), std::abs(middle.z - from.z));
         const Square area =
             make_square(from, 2 * std::min(distance, convert_to_cells(kMaxSearchDistance)));
+        places::PlacedSites& places = planner.access_.get_placed_sites();
+        static_cast<void>(places.load_area(area.low, area.high));
+        std::vector<places::Placement> others;
+        for (const places::KnownSite* other : places.find_in_area(area.low, area.high)) {
+            others.push_back(other->placement);
+        }
         planner.turn_->way_target = spot;
         planner.turn_->pending =
             work::start_task([land = planner.access_.get_land(), from, room = spot->spot.room,
-                              kind = spot->spot.kind.dungeon,
-                              obstacles = planner.access_.get_placed_sites().get_obstacles(
-                                  area.low, area.high)] -> std::optional<places::Site> {
-                std::optional<places::Site> site = places::make_site(land, room, kind);
+                              plan = spot->spot.kind.dungeon, dungeons = planner.dungeons_,
+                              others = std::move(others)] -> std::optional<places::Site> {
+                std::vector<world::Box> obstacles;
+                for (const places::Placement& other : others) {
+                    if (const auto site = places::make_site(*dungeons, land, other)) {
+                        obstacles.append_range(places::get_site_obstacles(*site));
+                    }
+                }
+                std::optional<places::Site> site = places::make_site(land, room.area, plan);
                 return site && places::find_way_to_site(land, from, *site, obstacles)
                            ? site
                            : std::nullopt;
@@ -274,10 +289,14 @@ struct Planner::ScriptApi {
 
     static int fill_spot(lua_State* L) {
         Planner& planner = get_planner(L);
-        SpotState& held = *get_value<std::shared_ptr<SpotState>>(L, 2, kSpotTag, "a spot");
-        const std::optional<std::uint32_t> number = planner.fill_spot(held);
-        if (number) {
-            push(L, kPlaceTag, *number);
+        const std::string_view kind = luaL_checkstring(L, 2);
+        SpotState& held = *get_value<std::shared_ptr<SpotState>>(L, 3, kSpotTag, "a spot");
+        if (!planner.access_.has_kind(kind)) {
+            luaL_error(L, "there is no kind of object named %s", lua_tostring(L, 2));
+        }
+        const std::optional<places::SiteId> id = planner.fill_spot(kind, held);
+        if (id) {
+            push(L, kPlaceTag, *id);
         } else {
             lua_pushnil(L);
         }
@@ -301,10 +320,11 @@ struct Planner::ScriptApi {
         Function{
             .name = "find",
             .function = find_spots,
-            .type = "(self: World, kinds: { string }, from: At, nearest: number, furthest: "
+            .type = "(self: World, plans: { string }, from: At, nearest: number, furthest: "
                     "number) -> { Spot }",
-            .about = "Returns the spots where one of the kinds could go, between two distances\n"
-                     "in metres. This is slow: the turn waits for it, but the game goes on.",
+            .about = "Returns the spots where a dungeon with one of the plans could go, between\n"
+                     "two distances in metres. This is slow: the turn waits for it, but the game "
+                     "goes on.",
         },
         Function{
             .name = "can_walk",
@@ -315,8 +335,9 @@ struct Planner::ScriptApi {
         Function{
             .name = "place",
             .function = fill_spot,
-            .type = "(self: World, spot: Spot) -> Place?",
-            .about = "Places the spot's kind there. Returns nil if the ground is unsuitable or\n"
+            .type = "(self: World, kind: string, spot: Spot) -> Place?",
+            .about = "Makes an object of this kind, which brings the dungeon. Returns nil if the "
+                     "ground is unsuitable or\n"
                      "something else has been placed there since.",
         },
     };
@@ -334,8 +355,8 @@ export type At = { read __at: true }
 
 -- A place that is in the world.
 export type Place = {
-    read kind: string,
-    read number: number,
+    -- The plan of its dungeon.
+    read plan: string,
     -- The middle of the place.
     read at: At,
     -- The position that its exit leads to.
@@ -344,8 +365,8 @@ export type Place = {
 
 -- Ground where a place could go.
 export type Spot = {
-    -- The kind of place that fits here.
-    read kind: string,
+    -- The plan that fits here.
+    read plan: string,
     -- The middle of the spot.
     read at: At,
     -- How many seconds players have seen this ground empty, or 100,000 if
@@ -412,7 +433,15 @@ Planner::~Planner() {
     turn_.reset();
 }
 
-std::optional<std::uint32_t> Planner::fill_spot(SpotState& held) {
+// On the ground.
+world::Position Planner::get_middle(const places::KnownSite& site) const {
+    const world::Position middle = game::get_middle(site.placement.area, 0);
+    return game::get_middle(site.placement.area,
+                            world::divide_down(land::get_ground_height(access_.get_land(), middle),
+                                               world::kStepsPerCell));
+}
+
+std::optional<places::SiteId> Planner::fill_spot(std::string_view kind, SpotState& held) {
     const world::Box& area = held.spot.room.area;
     const world::Cell margin(places::kMinGap, 0, places::kMinGap);
     if (!access_.get_placed_sites()
@@ -421,19 +450,24 @@ std::optional<std::uint32_t> Planner::fill_spot(SpotState& held) {
         return std::nullopt;
     }
     if (!held.site) {
-        held.site = places::make_site(access_.get_land(), held.spot.room, held.spot.kind.dungeon);
+        held.site = places::make_site(access_.get_land(), area, held.spot.kind.dungeon);
     }
     if (!held.site) {
         return std::nullopt;
     }
-    const std::uint32_t number =
-        access_.add_site({.site = *held.site, .seed = places::make_site_seed(*held.site)});
-    logging::log_info(kLog, "placed {} {}, on ground that was in view for {:.0f} s",
-                      held.spot.kind.dungeon.name, number, held.spot.noticed_seconds);
+    const places::SiteId id = access_.add_site(kind,
+                                               {
+                                                   .plan = held.spot.kind.dungeon.name,
+                                                   .area = area,
+                                                   .seed = places::make_site_seed(area),
+                                               },
+                                               *held.site);
+    logging::log_info(kLog, "placed the {} {} with the plan {}, on ground in view for {:.0f} s",
+                      kind, id, held.spot.kind.dungeon.name, held.spot.noticed_seconds);
     if (turn_) {
         turn_->placed_count += 1;
     }
-    return number;
+    return id;
 }
 
 void Planner::load_script() {

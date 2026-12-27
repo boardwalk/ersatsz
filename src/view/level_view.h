@@ -48,7 +48,7 @@ struct LevelMeshes {
         std::vector<render::MeshId> meshes;
         std::vector<render::MeshId> place_meshes;
         world::Cell origin;
-        std::optional<std::uint32_t> site = std::nullopt; // its number
+        std::optional<std::uint64_t> site = std::nullopt; // its id
         float shown = 1.0F;
     };
     std::vector<PieceGroup> pieces;

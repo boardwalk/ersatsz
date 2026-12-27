@@ -9,7 +9,7 @@ local GATE = 24 -- from the entrance
 
 local function make_level(request: types.Request, attempt: number): types.Level?
     local chance = request:make_chance(attempt)
-    -- The engine must try again after a failure, and remember which attempt worked.
+    -- Some attempts fail, as in the real game.
     if chance:choose_below(4) == 0 then
         return nil
     end
@@ -20,7 +20,6 @@ local function make_level(request: types.Request, attempt: number): types.Level?
     end
     local exit = PASSAGE + length - 6
     return {
-        attempt = attempt,
         spaces = {
             {
                 {
@@ -63,7 +62,7 @@ end
 local generator: types.Generator = {
     kinds = { { name = "hall", shape = vector.create(4, 8, 4) } },
     generate = function(request)
-        for attempt = request.first_attempt, request.first_attempt + 100 do
+        for attempt = 0, 100 do
             local level = make_level(request, attempt)
             if level then
                 return level

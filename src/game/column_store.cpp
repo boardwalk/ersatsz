@@ -12,7 +12,6 @@
 #include <format>
 #include <limits>
 #include <optional>
-#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -53,6 +52,16 @@ template <typename Fields> void describe(Fields& fields, ForgetTime& time) {
 
 bool is_empty(const sim::ColumnContents& contents) {
     return contents.values.empty() && contents.objects.empty();
+}
+
+// Replaces those that are there already, since a save can come before the simulation hands
+// an object over.
+void add_objects(sim::ColumnContents& column, const std::vector<sim::Object>& objects) {
+    std::erase_if(column.objects, [&](const sim::Object& each) {
+        return std::ranges::contains(objects, each.id, &sim::Object::id);
+    });
+    column.objects.append_range(objects);
+    std::ranges::sort(column.objects, {}, &sim::Object::id);
 }
 
 // The world time when the object is not needed any more: zero for one that does not
@@ -159,8 +168,7 @@ void ColumnStore::save(sim::ColumnContents contents, bool replace) {
     if (!replace) {
         // New objects over a sleeping column, to add to what is there.
         sim::ColumnContents combined = load_column(column);
-        combined.objects.append_range(std::views::as_rvalue(contents.objects));
-        std::ranges::sort(combined.objects, {}, &sim::Object::id);
+        add_objects(combined, contents.objects);
         sleeping_[column] = std::move(combined);
         unsaved_.insert(column);
         forget_at_.try_emplace(column, now_ + kForgetSeconds);
@@ -214,6 +222,19 @@ void ColumnStore::set_filled(world::Sector column) {
     bare_.erase(column);
 }
 
+void ColumnStore::set_bare(world::Sector column) {
+    if (!awake_.contains(column)) {
+        sim::ColumnContents contents = load_column(column);
+        // One without a record is bare whenever it wakes.
+        if (!stored_.contains(column) && is_empty(contents)) {
+            return;
+        }
+        sleeping_[column] = std::move(contents);
+        unsaved_.insert(column);
+    }
+    bare_.insert(column);
+}
+
 void ColumnStore::save(store::Batch& batch, const std::vector<sim::ColumnContents>& in_simulation,
                        bool lost) {
     const auto write = [&](const sim::ColumnContents& column_data) {
@@ -245,8 +266,7 @@ void ColumnStore::save(store::Batch& batch, const std::vector<sim::ColumnContent
         // These objects are not handed over yet. Store them with the rest of the column,
         // and again once they are.
         sim::ColumnContents column_data = load_column(each.column);
-        column_data.objects.append_range(each.objects);
-        std::ranges::sort(column_data.objects, {}, &sim::Object::id);
+        add_objects(column_data, each.objects);
         write(column_data);
         merged.insert(each.column);
     }

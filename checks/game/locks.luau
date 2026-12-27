@@ -3,7 +3,8 @@
 
 local types = require("@check")
 
-local SITE = 1
+-- Any value will do, instead of the object.
+local DUNGEON = 1
 -- East of the middle. The door is a metre thick, and its far side is to the east.
 local DOOR = 5
 local BEFORE = 4
@@ -27,7 +28,7 @@ local function make_hall(check: types.Check, key: Key?): Hall
     world:add_object("lock", get_place(DOOR), {
         door_size = vector.create(1, 3, 1),
         into = EAST,
-        site = SITE,
+        dungeon = DUNGEON,
         lock = if key then 0 else nil,
     })
     if key then
@@ -35,7 +36,7 @@ local function make_hall(check: types.Check, key: Key?): Hall
             door_offset = get_place(DOOR - KEY),
             is_carried = key == "carried",
             lock = 0,
-            site = SITE,
+            dungeon = DUNGEON,
         })
     end
     world:step(4)
