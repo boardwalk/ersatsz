@@ -180,6 +180,10 @@ public:
         return host_->get_simulation();
     }
 
+    [[nodiscard]] bool can_slow_down() const override {
+        return !remote_clients_;
+    }
+
     [[nodiscard]] std::vector<std::string> get_status() const override {
         if (!remote_clients_) {
             return {};
@@ -290,6 +294,10 @@ public:
 
     [[nodiscard]] const game::Simulation& get_simulation() const override {
         return *ahead_.get_simulation();
+    }
+
+    [[nodiscard]] bool can_slow_down() const override {
+        return !remote_clients_;
     }
 
     [[nodiscard]] std::vector<std::string> get_status() const override {

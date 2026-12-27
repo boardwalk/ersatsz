@@ -125,6 +125,8 @@ The setting `screen.markers` draws crosses on the ground at places that nothing 
 
 The debug view `collisions` shows the outlines of everything that collides. Choose it with the setting `screen.debug_view`, which `--replay` uses too. The outlines come from the physics engine itself (`Simulation::get_collisions`), so nothing has to be set up for a new kind of object, and the view cannot differ from what the simulation uses. While it is on, movement is not blended between ticks: the picture shows the last tick.
 
+To look closely, set `screen.game_speed` below 1: 0.1 runs the game at a tenth of the speed, and 0 pauses it. Ticks come less often but stay the same, so the same tests are made with the same results. Turning and zooming the camera and the interface keep their speed. It does nothing in a game that others can join, or on a server.
+
 | Colour | |
 |---|---|
 | Blue | the ground and pieces |

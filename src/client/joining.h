@@ -41,6 +41,10 @@ public:
     [[nodiscard]] bool is_window_open() const {
         return joiner_.has_value();
     }
+    // Also true while the host has not answered yet.
+    [[nodiscard]] bool is_anyone_joining() const {
+        return is_window_open() || !pending_joins_.empty();
+    }
     // Set if the first player cancels.
     [[nodiscard]] bool is_finished() const {
         return finished_;

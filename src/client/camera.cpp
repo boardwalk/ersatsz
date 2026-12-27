@@ -356,7 +356,8 @@ void FollowCamera::snap_to(const Subject& subject) {
     strayed_south_.reset(0.0F);
 }
 
-void FollowCamera::update(const Subject& subject, float seconds) {
+void FollowCamera::update(const Subject& subject, const Elapsed& elapsed) {
+    const float seconds = elapsed.game;
     if (swing_requested_) {
         swing_requested_ = false;
         swinging_ = true;
@@ -366,8 +367,8 @@ void FollowCamera::update(const Subject& subject, float seconds) {
         swing_pitch_goal_ = clamp_pitch(kStartPitch.get() * kDegree);
         zoom_ = 1.0F;
     }
-    stick_ignored_seconds_ = std::max(0.0F, stick_ignored_seconds_ - seconds);
-    update_swing(seconds);
+    stick_ignored_seconds_ = std::max(0.0F, stick_ignored_seconds_ - elapsed.real);
+    update_swing(elapsed.real);
     update_tilt(subject, seconds);
     if (!align_with_doorway(subject, seconds)) {
         update_settle(subject, seconds);
@@ -400,7 +401,7 @@ void FollowCamera::update(const Subject& subject, float seconds) {
         outdoors, outdoors,
         outdoors > outdoor_blend_.value ? kOutdoorWiden.get() : kOutdoorNarrow.get(), seconds);
     last_speed_ = speed;
-    eased_zoom_.step(last_zoom_, zoom_, kZoomHalfLife, seconds);
+    eased_zoom_.step(last_zoom_, zoom_, kZoomHalfLife, elapsed.real);
     last_zoom_ = zoom_;
 }
 

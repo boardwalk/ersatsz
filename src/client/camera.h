@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bindings/bindings.h"
+#include "client/elapsed.h"
 #include "ease/ease.h"
 #include "render/scene.h"
 #include "world/level.h"
@@ -79,7 +80,7 @@ public:
     // Jumps to the resting position instead of easing there.
     void snap_to(const Subject& subject);
 
-    void update(const Subject& subject, float seconds);
+    void update(const Subject& subject, const Elapsed& elapsed);
 
     // The final shot, after walls have pulled the camera in.
     [[nodiscard]] Shot get_shot() const;

@@ -2,6 +2,7 @@
 
 #include "bindings/bindings.h"
 #include "client/camera.h"
+#include "client/elapsed.h"
 #include "client/stage_state.h"
 #include "game/level.h"
 #include "interface/facts.h"
@@ -85,7 +86,7 @@ public:
     [[nodiscard]] std::optional<sim::Input> begin_tick();
 
     void finish_tick(bool ticked);
-    void update_frame(float seconds, float tick_fraction, timing::Time now);
+    void update_frame(const Elapsed& elapsed, float tick_fraction, timing::Time now);
     [[nodiscard]] render::Scene build_scene() const;
 
     // The view to send to the host with the next tick.
@@ -137,7 +138,7 @@ private:
     [[nodiscard]] FollowCamera::Subject get_camera_subject() const;
     [[nodiscard]] const world::Portal*
     find_doorway_ahead(const sim::CharacterView& character) const;
-    void follow_character(float seconds);
+    void follow_character(const Elapsed& elapsed);
     void handle_travel(const world::Position& feet_before);
     void reset_camera();
     [[nodiscard]] world::Position find_pass_goal(const world::Portal& portal,

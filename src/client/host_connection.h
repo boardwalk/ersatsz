@@ -49,6 +49,11 @@ public:
         return true;
     }
 
+    // Other machines need the host to keep time.
+    [[nodiscard]] virtual bool can_slow_down() const {
+        return false;
+    }
+
     virtual void wait_for_tick() {}
 
     [[nodiscard]] timing::TickRate get_tick_rate() const {

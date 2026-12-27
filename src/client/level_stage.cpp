@@ -280,14 +280,14 @@ public:
         update_collisions();
     }
 
-    void update_frame(float seconds, float tick_fraction, timing::Time now) override {
+    void update_frame(const Elapsed& elapsed, float tick_fraction, timing::Time now) override {
         // The outlines are not blended between ticks, so nothing else is.
         const float drawn_fraction =
             state_.debug_view == DebugView::Collisions ? 1.0F : tick_fraction;
         for (const std::unique_ptr<Seat>& seat : seats_) {
-            seat->update_frame(seconds, drawn_fraction, now);
+            seat->update_frame(elapsed, drawn_fraction, now);
         }
-        update_bodies(seconds, drawn_fraction);
+        update_bodies(elapsed.game, drawn_fraction);
         state_.lying_objects.update_frame(drawn_fraction, get_tick_rate());
         open_requested_inventory();
         // The last player cannot leave this way.
@@ -304,6 +304,12 @@ public:
             pane.scene = seat->build_scene();
         }
         return panes;
+    }
+
+    // Logging in and arriving need ticks, so nobody could finish them in a pause.
+    [[nodiscard]] bool can_slow_down() const override {
+        return state_.connection->can_slow_down() && !seats_.empty() &&
+               !joining_.is_anyone_joining() && !is_anyone_arriving();
     }
 
     void show_debug_view(DebugView view) override {

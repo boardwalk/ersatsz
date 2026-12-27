@@ -41,6 +41,10 @@ const settings::Choice<DebugView>
                "draw something extra over the world, for debugging:\n"
                "wireframe is the edges of every triangle, and collisions\n"
                "the outlines of everything that collides");
+const settings::Number kGameSpeed(kScreen, "game_speed", 1.0F, 0.0F, 1.0F,
+                                  "how fast the game runs, for debugging: 0.1 is a tenth of the\n"
+                                  "speed, and 0 is a pause; it does nothing in a game that others\n"
+                                  "can join");
 const settings::Boolean
     kMarkers(kScreen, "markers", true,
              "mark places that nothing else shows with a cross: purple where a\n"

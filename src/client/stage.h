@@ -1,6 +1,7 @@
 #pragma once
 
 #include "client/client_settings.h"
+#include "client/elapsed.h"
 #include "interface/facts.h"
 #include "interface/requests.h"
 #include "land/land.h"
@@ -42,7 +43,13 @@ public:
 
     // Advances anything visual only, such as the camera. `tick_fraction` is
     // the point between the last two ticks to draw, where 1 is the last.
-    virtual void update_frame(float /*seconds*/, float /*tick_fraction*/, timing::Time /*now*/) {}
+    virtual void update_frame(const Elapsed& /*elapsed*/, float /*tick_fraction*/,
+                              timing::Time /*now*/) {}
+
+    // Can the game run slower than real time, or pause?
+    [[nodiscard]] virtual bool can_slow_down() const {
+        return false;
+    }
 
     // One pane for each player's view, together filling the window.
     [[nodiscard]] virtual std::vector<render::Pane> get_panes() const = 0;

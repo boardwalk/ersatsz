@@ -303,13 +303,13 @@ void Seat::finish_tick(bool ticked) {
     controls_.finish_tick();
 }
 
-void Seat::update_frame(float seconds, float tick_fraction, timing::Time now) {
+void Seat::update_frame(const Elapsed& elapsed, float tick_fraction, timing::Time now) {
     for (const bindings::Press& press : controls_.update_holds(now)) {
         handle_press(press);
     }
     previously_drawn_ = drawn_;
     tick_fraction_ = tick_fraction;
-    update_fades(seconds);
+    update_fades(elapsed.game);
     const bindings::Push look = controls_.get_push(map_open_ ? kMapLook : kLook);
     if (latest_look_) {
         // In a replay, use the recorded look.
@@ -320,12 +320,12 @@ void Seat::update_frame(float seconds, float tick_fraction, timing::Time now) {
         }
     } else if (map_open_) {
         // Keep the follow camera up to date for when the map closes.
-        map_camera_.rotate_by_stick(look.x, look.y, seconds);
-        follow_character(seconds);
+        map_camera_.rotate_by_stick(look.x, look.y, elapsed.real);
+        follow_character(elapsed);
         map_camera_.follow(FollowCamera::get_pivot(get_camera_subject()));
     } else {
-        camera_.rotate_by_stick(look.x, look.y, seconds);
-        follow_character(seconds);
+        camera_.rotate_by_stick(look.x, look.y, elapsed.real);
+        follow_character(elapsed);
     }
 
     // While the camera is still behind a doorway the character went through, the focus
@@ -788,10 +788,10 @@ const world::Portal* Seat::find_doorway_ahead(const sim::CharacterView& characte
 }
 
 // Moves the camera after the character, also through a doorway.
-void Seat::follow_character(float seconds) {
+void Seat::follow_character(const Elapsed& elapsed) {
     const FollowCamera::Subject followed = get_camera_subject();
-    camera_.update(followed, seconds);
-    move_camera(followed, seconds);
+    camera_.update(followed, elapsed);
+    move_camera(followed, elapsed.real);
     if (crossed_portal_) {
         const world::Vec3 past =
             world::get_offset(crossed_portal_->position, camera_.get_shot().eye);

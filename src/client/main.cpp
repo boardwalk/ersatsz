@@ -8,6 +8,7 @@
 #include "client/client_settings.h"
 #include "client/controls.h"
 #include "client/dated.h"
+#include "client/elapsed.h"
 #include "client/hosts.h"
 #include "client/interface_events.h"
 #include "client/recording.h"
@@ -191,7 +192,7 @@ struct Clock {
 struct Frame {
     timing::Time now;
     std::uint32_t ticks = 0;
-    float seconds = 0.0F;
+    client::Elapsed elapsed;
     float tick_fraction = 1.0F;
     std::vector<SDL_Event> events;
     std::vector<interface::Request> requests;
@@ -199,18 +200,24 @@ struct Frame {
 };
 
 // Returns the ticks that are due, and how far the time left over reaches into
-// the next one.
-Frame advance_clock(Clock& clock, timing::Time now, timing::TickRate tick_rate) {
+// the next one. `speed` is 1 for real time.
+Frame advance_clock(Clock& clock, timing::Time now, timing::TickRate tick_rate, float speed) {
     const timing::Duration tick = tick_rate.get_length();
     const timing::Duration elapsed = std::min(now - clock.previous, kMaxCatchUp);
+    const auto played =
+        std::chrono::duration_cast<timing::Duration>(elapsed * static_cast<double>(speed));
     clock.previous = now;
-    clock.unsimulated = std::min(clock.unsimulated + elapsed, kMaxCatchUp);
+    clock.unsimulated = std::min(clock.unsimulated + played, kMaxCatchUp);
     const auto ticks = clock.unsimulated / tick;
     clock.unsimulated -= ticks * tick;
     return {
         .now = now,
         .ticks = static_cast<std::uint32_t>(ticks),
-        .seconds = static_cast<float>(timing::convert_to_seconds(elapsed)),
+        .elapsed =
+            {
+                .game = static_cast<float>(timing::convert_to_seconds(played)),
+                .real = static_cast<float>(timing::convert_to_seconds(elapsed)),
+            },
         .tick_fraction = static_cast<float>(timing::convert_to_seconds(clock.unsimulated) /
                                             timing::convert_to_seconds(tick)),
         .events = {},
@@ -231,7 +238,7 @@ struct Session {
 // Returns nothing at the end of a replay.
 std::optional<Frame> prepare_frame(const client::Options& options, const Session& session,
                                    Clock& clock, timing::Time now, timing::TickRate tick_rate,
-                                   Uint64 frame, std::vector<SDL_Event> events,
+                                   float speed, Uint64 frame, std::vector<SDL_Event> events,
                                    std::vector<interface::Request> requests) {
     if (session.replay != nullptr) {
         if (frame >= session.replay->frames.size()) {
@@ -241,7 +248,7 @@ std::optional<Frame> prepare_frame(const client::Options& options, const Session
         return Frame{
             .now = now,
             .ticks = recorded.ticks,
-            .seconds = recorded.seconds,
+            .elapsed = {.game = recorded.seconds, .real = recorded.seconds},
             .tick_fraction = recorded.tick_fraction,
             .events = {},
             .requests = {},
@@ -249,10 +256,11 @@ std::optional<Frame> prepare_frame(const client::Options& options, const Session
         };
     }
     // A headless run has exactly one tick per frame.
-    Frame next = advance_clock(clock, now, tick_rate);
+    Frame next = advance_clock(clock, now, tick_rate, speed);
     if (options.headless) {
         next.ticks = 1;
-        next.seconds = static_cast<float>(tick_rate.get_seconds());
+        const auto seconds = static_cast<float>(tick_rate.get_seconds());
+        next.elapsed = {.game = seconds, .real = seconds};
         next.tick_fraction = 1.0F;
     }
     next.events = std::move(events);
@@ -396,7 +404,7 @@ void run_frame(client::Stage& stage, TickTimer& timer, const Frame& frame) {
     for (std::uint32_t i = 0; i < frame.ticks; ++i) {
         run_timed_tick(stage, timer);
     }
-    stage.update_frame(frame.seconds, frame.tick_fraction, frame.now);
+    stage.update_frame(frame.elapsed, frame.tick_fraction, frame.now);
 }
 
 // Returns nothing once a replay is over.
@@ -409,8 +417,9 @@ std::optional<Frame> play_next_frame(const client::Options& options, const Sessi
     if (over) {
         return std::nullopt;
     }
+    const float speed = stage.can_slow_down() ? client::kGameSpeed.get() : 1.0F;
     std::optional<Frame> next = prepare_frame(options, session, clock, now, stage.get_tick_rate(),
-                                              frame, std::move(events), std::move(requests));
+                                              speed, frame, std::move(events), std::move(requests));
     if (!next) {
         logging::log_info(kLog, "the recording ended at frame {}", frame);
         over = true;
@@ -433,7 +442,7 @@ void add_to_recording(const Session& session, const client::WindowRequests& requ
     }
     const client::RecordedFrame recorded{
         .ticks = played.ticks,
-        .seconds = played.seconds,
+        .seconds = played.elapsed.game,
         .tick_fraction = played.tick_fraction,
         .marked = requests.screenshot,
         .tape = stage.take_tape().value_or(std::string()),
