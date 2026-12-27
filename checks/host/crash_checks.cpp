@@ -1,4 +1,5 @@
 #include "crash_checks.h"
+#include "common/scripts.h"
 
 #include "far.h"
 #include "older_world.h"
@@ -52,8 +53,8 @@ void check_saving_while_playing(const std::shared_ptr<const land::MapLand>& map,
         expect(false, "a world is made to save");
         return;
     }
-    session::Server host(
-        game::create_host(std::move(opened->level), std::move(opened->state), map, false));
+    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
+                                           check::get_scripts(), false));
     join(host);
     const std::uint64_t save_at = timing::TickRate().convert_to_ticks(game::kSaveSeconds);
     for (std::uint64_t tick = 0; tick + 60 < save_at; ++tick) {
@@ -87,8 +88,8 @@ void check_world_time(const std::shared_ptr<const land::MapLand>& map,
             expect(false, "a world is made to close for a while");
             return;
         }
-        session::Server host(
-            game::create_host(std::move(opened->level), std::move(opened->state), map, false));
+        session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
+                                               map, check::get_scripts(), false));
         for (std::uint64_t tick = 0; tick < kPlayed; ++tick) {
             host.run_tick();
         }
@@ -104,7 +105,8 @@ void check_world_time(const std::shared_ptr<const land::MapLand>& map,
         return;
     }
     session::Server host(game::create_host(std::move(again->level), std::move(again->state), map,
-                                           false, game::Recipe(), kOtherRate));
+                                           check::get_scripts(), false, game::Recipe(),
+                                           kOtherRate));
     const std::uint64_t now = host.get_simulation().get_tick();
     const double time = host.get_simulation().get_world_time();
     expect(*closed_at == 1.5 && time >= *closed_at + kHour && time < *closed_at + (2 * kHour),
@@ -141,8 +143,8 @@ void check_invalid_requests(const std::shared_ptr<const land::MapLand>& map) {
         expect(false, "a world is made to send requests in");
         return;
     }
-    session::Server host(
-        game::create_host(std::move(opened->level), std::move(opened->state), map, false));
+    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
+                                           check::get_scripts(), false));
     join(host);
     const auto ask = [&](std::string name, sim::Values values) {
         host.get_link()->to_client.clear();
@@ -172,8 +174,8 @@ void check_coming_from_far_away(const std::shared_ptr<const land::MapLand>& map)
         return;
     }
     const world::Position away = world::add_offset(opened->level.start, {3000.0F, 0.0F, 0.0F});
-    session::Server host(
-        game::create_host(std::move(opened->level), std::move(opened->state), map, false));
+    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
+                                           check::get_scripts(), false));
     Far far(host, {.delay = 3, .jitter = 1, .loss = 0.05F, .seed = 4});
     far.lag.get_link()->to_host.emplace_back(game::Join{.seat = 1, .character = {}, .name = "Ann"});
     const auto ticks = [&](int count) {

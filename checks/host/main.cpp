@@ -246,7 +246,8 @@ struct Followed {
 // A lost tick is sent again after a round trip, together with a few that have
 // been waited for as long.
 void check_resent_ticks() {
-    session::Server host(game::create_host(make_floor_level(), std::nullopt, nullptr, false));
+    session::Server host(
+        game::create_host(make_floor_level(), std::nullopt, nullptr, check::get_scripts(), false));
     static_cast<void>(receive_all(host));
     const std::shared_ptr<session::Link> link = host.connect();
     link->to_host.emplace_back(session::Follow{.resend = true});
@@ -279,7 +280,8 @@ void check_resent_ticks() {
 void check_shared_level() {
     world::Level level = make_floor_level();
     put_ball_and_gate(level);
-    session::Server host(game::create_host(std::move(level), std::nullopt, nullptr, false));
+    session::Server host(
+        game::create_host(std::move(level), std::nullopt, nullptr, check::get_scripts(), false));
     Follower follower(host);
     static_cast<void>(receive_all(host));
     static_cast<void>(
@@ -337,7 +339,8 @@ Rung use_from_afar(const session::LagOptions& setup) {
         .position = world::add_offset(level.start, {0.0F, 0.0F, 1.0F}),
         .values = {},
     });
-    session::Server host(game::create_host(std::move(level), std::nullopt, nullptr, false));
+    session::Server host(
+        game::create_host(std::move(level), std::nullopt, nullptr, check::get_scripts(), false));
     static_cast<void>(receive_all(host));
     Far far(host, setup);
     far.lag.get_link()->to_host.emplace_back(
@@ -416,7 +419,8 @@ void check_used_once() {
 }
 
 void check_prediction_alone() {
-    session::Server host(game::create_host(make_floor_level(), std::nullopt, nullptr, false));
+    session::Server host(
+        game::create_host(make_floor_level(), std::nullopt, nullptr, check::get_scripts(), false));
     static_cast<void>(receive_all(host));
     Far far(host, {.delay = 3, .jitter = 0, .loss = 0.0F, .seed = 1});
     for (int tick = 0; tick < 20; ++tick) {
@@ -462,7 +466,8 @@ void check_prediction_alone() {
 }
 
 void check_prediction_together() {
-    session::Server host(game::create_host(make_floor_level(), std::nullopt, nullptr, false));
+    session::Server host(
+        game::create_host(make_floor_level(), std::nullopt, nullptr, check::get_scripts(), false));
     static_cast<void>(receive_all(host));
     static_cast<void>(
         send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}}));
@@ -525,7 +530,8 @@ void check_prediction_together() {
 
 // Another player's wrongly guessed input only matters if it changes something.
 void check_camera_guesses() {
-    session::Server host(game::create_host(make_floor_level(), std::nullopt, nullptr, false));
+    session::Server host(
+        game::create_host(make_floor_level(), std::nullopt, nullptr, check::get_scripts(), false));
     static_cast<void>(
         send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}}));
     Far far(host, {.delay = 4, .jitter = 0, .loss = 0.0F, .seed = 1});
@@ -577,8 +583,8 @@ void check_messages_as_bytes() {
     if (!made) {
         return;
     }
-    session::Server host(
-        game::create_host(std::move(made->level), std::nullopt, nullptr, false, recipe));
+    session::Server host(game::create_host(std::move(made->level), std::nullopt, nullptr,
+                                           check::get_scripts(), false, recipe));
     static_cast<void>(receive_all(host));
     Far far(host, {.delay = 2, .jitter = 1, .loss = 0.1F, .seed = 5},
             std::make_unique<session::MessageReader>(""));
@@ -677,8 +683,8 @@ void check_transport() {
         expect(false, "the first dungeon is generated, for clients on other machines");
         return;
     }
-    session::Server host(
-        game::create_host(std::move(made->level), std::nullopt, nullptr, false, recipe));
+    session::Server host(game::create_host(std::move(made->level), std::nullopt, nullptr,
+                                           check::get_scripts(), false, recipe));
     Wires wires;
     const net::Address host_at{.ip = 1, .port = session::kPort};
     session::HostTransport hosting(host, std::make_unique<End>(wires, host_at), 9,
@@ -741,7 +747,8 @@ void check_transport() {
 }
 
 void check_flying() {
-    session::Server host(game::create_host(make_floor_level(), std::nullopt, nullptr, false));
+    session::Server host(
+        game::create_host(make_floor_level(), std::nullopt, nullptr, check::get_scripts(), false));
     Follower follower(host);
     static_cast<void>(receive_all(host));
     const Heard first =
@@ -811,7 +818,8 @@ std::size_t count_looks(session::Link& link) {
 // A look is not part of the simulation. The host passes it on to the clients
 // that hold the player's part, when it changes.
 void check_looks() {
-    session::Server host(game::create_host(make_floor_level(), std::nullopt, nullptr, false));
+    session::Server host(
+        game::create_host(make_floor_level(), std::nullopt, nullptr, check::get_scripts(), false));
     static_cast<void>(receive_all(host));
     const Heard in =
         send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}});
@@ -889,7 +897,8 @@ void check_looks() {
 }
 
 void check_level() {
-    session::Server host(game::create_host(make_floor_level(), std::nullopt, nullptr, false));
+    session::Server host(
+        game::create_host(make_floor_level(), std::nullopt, nullptr, check::get_scripts(), false));
     Follower early(host);
     expect(receive_all(host).worlds == 1, "the host sends the world first");
     const Heard first =
@@ -1039,8 +1048,8 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
             expect(false, "a world is created, for accounts");
             return;
         }
-        session::Server host(
-            game::create_host(std::move(opened->level), std::move(opened->state), map, false));
+        session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
+                                               map, check::get_scripts(), false));
         const std::shared_ptr<session::Link> one = host.connect();
         const std::shared_ptr<session::Link> two = host.connect();
         const Answered first = ask(host, *one, {});
@@ -1172,8 +1181,8 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
     store::Batch batch;
     batch.put(account::make_key("ann"), record::write_cbor(record::make_value(kept)));
     again->state.store->write(std::move(batch));
-    session::Server host(
-        game::create_host(std::move(again->level), std::move(again->state), map, false));
+    session::Server host(game::create_host(std::move(again->level), std::move(again->state), map,
+                                           check::get_scripts(), false));
     const std::shared_ptr<session::Link> link = host.connect();
     const account::Proof wrong = account::make_proof(realm, "ann", "not the password");
     const Answered denied =
@@ -1287,8 +1296,8 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
     constexpr sim::CharacterId kHolder = 2;
     keep_held(*again.state.store, kHolder);
     {
-        session::Server host(
-            game::create_host(std::move(again.level), std::move(again.state), map, false));
+        session::Server host(game::create_host(std::move(again.level), std::move(again.state), map,
+                                               check::get_scripts(), false));
         Follower follower(host);
         expect(host.get_simulation().get_objects().empty(),
                "the objects of an opened world stay out of the simulation until someone is near");
@@ -1328,8 +1337,8 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
         return;
     }
     const bool same = describe_saved_objects(*once_more->state.store) == left_objects;
-    session::Server host(
-        game::create_host(std::move(once_more->level), std::move(once_more->state), map, false));
+    session::Server host(game::create_host(std::move(once_more->level), std::move(once_more->state),
+                                           map, check::get_scripts(), false));
     const bool in = log_in(host, 1, "ann") &&
                     send_request(host, game::Join{.seat = 1, .character = kHolder, .name = {}})
                             .welcomes.size() == 1;
@@ -1408,7 +1417,7 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
             return;
         }
         session::Server host(game::create_host(
-            std::move(opened->level), std::move(opened->state), map, false,
+            std::move(opened->level), std::move(opened->state), map, check::get_scripts(), false,
             game::make_world_recipe(true, game::kWorldStart, setup.block, setup.levels)));
         Follower early(host);
         Far far(host, {.delay = 2, .jitter = 1, .loss = 0.1F, .seed = 3},
@@ -1541,8 +1550,8 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
         .to = far_east,
         .turn = 0.0F,
     }));
-    session::Server host(
-        game::create_host(std::move(opened->level), std::move(opened->state), map, false));
+    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
+                                           check::get_scripts(), false));
     // Two clients with one player each, and a third with a slow link whose
     // player stays at the start.
     Follower mine(host);
@@ -1766,8 +1775,8 @@ check_player_progress(const std::shared_ptr<const land::MapLand>& map,
         expect(false, "a world is created, for a player to finish sites in");
         return {};
     }
-    session::Server host(
-        game::create_host(std::move(opened->level), std::move(opened->state), map, false));
+    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
+                                           check::get_scripts(), false));
     Follower follower(host);
     std::map<std::uint32_t, places::Site> sites;
     const auto told = [&](const Heard& now) {
@@ -1858,8 +1867,8 @@ void check_site_range(const std::shared_ptr<const land::MapLand>& map) {
         return;
     }
     const world::Position start = opened->level.start;
-    session::Server host(
-        game::create_host(std::move(opened->level), std::move(opened->state), map, false));
+    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
+                                           check::get_scripts(), false));
     Follower follower(host);
     std::map<std::uint32_t, places::Site> shown;
     std::map<std::uint32_t, bool> whole;

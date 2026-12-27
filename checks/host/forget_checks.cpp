@@ -1,4 +1,5 @@
 #include "forget_checks.h"
+#include "common/scripts.h"
 
 #include "follower.h"
 #include "older_world.h"
@@ -200,8 +201,8 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
     if (!opened) {
         return {};
     }
-    session::Server host(
-        game::create_host(std::move(opened->level), std::move(opened->state), map, false));
+    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
+                                           check::get_scripts(), false));
     Follower follower(host);
     for (int tick = 0; tick < ticks_alone; ++tick) {
         host.run_tick();

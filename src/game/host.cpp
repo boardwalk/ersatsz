@@ -374,8 +374,8 @@ private:
 };
 
 Host::Host(world::Level level, std::optional<WorldState> world,
-           std::shared_ptr<const land::MapLand> map, bool bot, Recipe recipe,
-           timing::TickRate tick_rate, script::SharedScripts scripts)
+           std::shared_ptr<const land::MapLand> map, script::SharedScripts scripts, bool bot,
+           Recipe recipe, timing::TickRate tick_rate)
     : map_(std::move(map)), level_(std::move(level)), recipe_(std::move(recipe)),
       scripts_(std::move(scripts)), world_(std::move(world)), bot_(bot), site_maker_(scripts_) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
@@ -1152,11 +1152,11 @@ void Host::update_trail(ActivePlayer& active) {
 }
 
 std::unique_ptr<session::Game> create_host(world::Level level, std::optional<WorldState> world,
-                                           std::shared_ptr<const land::MapLand> map, bool bot,
-                                           Recipe recipe, timing::TickRate tick_rate,
-                                           script::SharedScripts scripts) {
-    return std::make_unique<Host>(std::move(level), std::move(world), std::move(map), bot,
-                                  std::move(recipe), tick_rate, std::move(scripts));
+                                           std::shared_ptr<const land::MapLand> map,
+                                           script::SharedScripts scripts, bool bot, Recipe recipe,
+                                           timing::TickRate tick_rate) {
+    return std::make_unique<Host>(std::move(level), std::move(world), std::move(map),
+                                  std::move(scripts), bot, std::move(recipe), tick_rate);
 }
 
 } // namespace game

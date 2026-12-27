@@ -84,8 +84,8 @@ public:
     // `world` is only given for the world scene. `bot` plays for everyone, in
     // a level of its own. Remote clients build the level from `recipe`.
     Host(world::Level level, std::optional<WorldState> world,
-         std::shared_ptr<const land::MapLand> map, bool bot, Recipe recipe,
-         timing::TickRate tick_rate, script::SharedScripts scripts);
+         std::shared_ptr<const land::MapLand> map, script::SharedScripts scripts, bool bot,
+         Recipe recipe, timing::TickRate tick_rate);
     ~Host() override;
     Host(const Host&) = delete;
     Host& operator=(const Host&) = delete;
@@ -254,8 +254,7 @@ private:
 
 [[nodiscard]] std::unique_ptr<session::Game>
 create_host(world::Level level, std::optional<WorldState> world,
-            std::shared_ptr<const land::MapLand> map, bool bot, Recipe recipe = {},
-            timing::TickRate tick_rate = {},
-            script::SharedScripts scripts = script::read_scripts());
+            std::shared_ptr<const land::MapLand> map, script::SharedScripts scripts, bool bot,
+            Recipe recipe = {}, timing::TickRate tick_rate = {});
 
 } // namespace game

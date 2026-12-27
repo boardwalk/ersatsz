@@ -63,7 +63,7 @@ std::unique_ptr<session::Server> create_level_host(const game::Recipe& recipe, b
         return nullptr;
     }
     return std::make_unique<session::Server>(game::create_host(
-        std::move(made->level), std::nullopt, nullptr, bot, recipe, choose_tick_rate(), scripts));
+        std::move(made->level), std::nullopt, nullptr, scripts, bot, recipe, choose_tick_rate()));
 }
 
 std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool* already_open) {
@@ -89,7 +89,7 @@ std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool
     // Use the level as the recipe makes it, as clients do.
     return std::make_unique<session::Server>(
         game::create_host(std::move(made->level), std::move(opened->state), std::move(made->map),
-                          false, recipe, choose_tick_rate(), scripts));
+                          scripts, false, recipe, choose_tick_rate()));
 }
 
 net::KeyPair load_or_create_keys(const std::optional<std::filesystem::path>& file) {

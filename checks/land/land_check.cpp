@@ -1,4 +1,5 @@
 #include "land_check.h"
+#include "common/scripts.h"
 
 #include "game/host.h"
 #include "land/land.h"
@@ -429,9 +430,10 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     world::Level level = opened->level;
     // A first player joins, so that the sites near them are placed and their
     // holes are in the land.
-    session::Server host(game::create_host(
-        std::move(opened->level), std::move(opened->state),
-        std::shared_ptr<const land::MapLand>(std::shared_ptr<void>(), &map), false));
+    session::Server host(
+        game::create_host(std::move(opened->level), std::move(opened->state),
+                          std::shared_ptr<const land::MapLand>(std::shared_ptr<void>(), &map),
+                          check::get_scripts(), false));
     host.get_link()->to_host.emplace_back(game::Join{.seat = 1, .character = {}, .name = {}});
     host.receive_messages();
     for (const session::HostMessage& told : host.get_link()->to_client) {
