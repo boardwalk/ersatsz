@@ -38,14 +38,14 @@
 namespace game {
 
 // The host saves at least this often while there are players.
-constexpr std::uint64_t kSaveTicks = std::uint64_t{60} * sim::kTicksPerSecond;
+constexpr double kSaveSeconds = 60.0;
 
 // The state of the world besides its level.
 struct WorldState {
     std::unique_ptr<places::PlacedSites> places;
     // As loaded, until the simulation takes them.
     std::optional<sim::ObjectsState> objects;
-    std::uint64_t tick = 0;
+    double time = 0.0; // world time, in seconds
     // Keeps other processes out. Declared before the store, so that it is
     // released after the store closes.
     std::optional<files::FileLock> claim;
@@ -83,7 +83,8 @@ public:
     // `world` is only given for the world scene. `bot` plays for everyone, in
     // a level of its own. Remote clients build the level from `recipe`.
     Host(world::Level level, std::optional<WorldState> world,
-         std::shared_ptr<const land::MapLand> map, bool bot, Recipe recipe = {});
+         std::shared_ptr<const land::MapLand> map, bool bot, Recipe recipe,
+         timing::TickRate tick_rate);
     ~Host() override;
     Host(const Host&) = delete;
     Host& operator=(const Host&) = delete;
@@ -135,7 +136,7 @@ private:
     // Kept by account, so that reconnecting does not reset it.
     struct LoginDelay {
         std::uint64_t failures = 0;
-        std::uint64_t until_tick = 0;
+        double until = 0.0; // world time, in seconds
     };
 
     [[nodiscard]] bool has_accounts() const {
@@ -252,6 +253,7 @@ private:
 [[nodiscard]] std::unique_ptr<session::Game> create_host(world::Level level,
                                                          std::optional<WorldState> world,
                                                          std::shared_ptr<const land::MapLand> map,
-                                                         bool bot, Recipe recipe = {});
+                                                         bool bot, Recipe recipe = {},
+                                                         timing::TickRate tick_rate = {});
 
 } // namespace game

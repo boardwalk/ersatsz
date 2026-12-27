@@ -18,19 +18,23 @@ bool is_finite(world::Vec3 offset) {
 
 } // namespace
 
-std::optional<Capsule> read_capsule(const Objects& objects, ObjectId id,
-                                    const CapsuleNames& names) {
-    const Value* const from = objects.get_value(id, names.from);
-    const Value* const to = objects.get_value(id, names.to);
-    const Value* const radius = objects.get_value(id, names.radius);
+bool is_valid(const Capsule& capsule) {
+    return is_finite(capsule.from) && is_finite(capsule.to) && std::isfinite(capsule.radius) &&
+           capsule.radius > 0.0F;
+}
+
+std::optional<Capsule> read_body_capsule(const Objects& objects, ObjectId id) {
+    const Value* const from = objects.get_value(id, kBodyFrom);
+    const Value* const to = objects.get_value(id, kBodyTo);
+    const Value* const radius = objects.get_value(id, kBodyRadius);
     const auto* start = from != nullptr ? std::get_if<world::Vec3>(from) : nullptr;
     const auto* end = to != nullptr ? std::get_if<world::Vec3>(to) : nullptr;
     const auto* metres = radius != nullptr ? std::get_if<double>(radius) : nullptr;
-    if (start == nullptr || end == nullptr || metres == nullptr || !is_finite(*start) ||
-        !is_finite(*end) || !std::isfinite(*metres) || *metres <= 0.0) {
+    if (start == nullptr || end == nullptr || metres == nullptr) {
         return std::nullopt;
     }
-    return Capsule{.from = *start, .to = *end, .radius = static_cast<float>(*metres)};
+    const Capsule capsule{.from = *start, .to = *end, .radius = static_cast<float>(*metres)};
+    return is_valid(capsule) ? std::optional(capsule) : std::nullopt;
 }
 
 CapsuleShape make_capsule_shape(const Capsule& capsule) {

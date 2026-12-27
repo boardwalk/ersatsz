@@ -70,6 +70,7 @@ private:
     std::uint32_t views_ = 0;
     std::optional<view::InstanceSet> ground_;
     std::optional<view::InstanceSet> others_;
+    int shown_ticks_ = 0; // for outlines and tests that stay
 };
 
 } // namespace client

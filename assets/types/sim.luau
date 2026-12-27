@@ -185,11 +185,10 @@ export type Sim = {
     -- those, the ball has the size `body_radius`, and they are where they were when
     -- the tick began. The way must stay within 16 m of this object.
     read find_path_hit: (self: Sim, me: Handle, from: Place, offset: vector, radius: number, body_radius: number, ignored: Handle?) -> (number?, Object?),
-    -- Returns the characters and walking objects that this object's hit shape touches,
-    -- lowest id first. The shape is a capsule of radius `me.hit_radius` around the
-    -- line from `me.hit_from` to `me.hit_to`, which are offsets from the feet. It
-    -- pushes nothing. Values set in this turn count from the next.
-    read find_hits: (self: Sim, me: Handle) -> { Object },
+    -- Returns the characters and walking objects that a hit shape touches, lowest id
+    -- first. The shape is a capsule around the line between two offsets from the feet.
+    -- They are where they were when the tick began, and this body is where it is now.
+    read find_hits: (self: Sim, me: Handle, from: vector, to: vector, radius: number) -> { Object },
     -- Returns the place of an object, at its feet.
     read get_place: (self: Sim, object: Handle) -> Place?,
     -- Returns the place at an offset in metres from another.

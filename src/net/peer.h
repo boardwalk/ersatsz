@@ -17,8 +17,7 @@ namespace net {
 // Raise this when the format of datagrams changes.
 constexpr std::uint32_t kProtocol = 3;
 
-// Ten seconds.
-constexpr std::uint64_t kTimeoutTicks = 600;
+constexpr double kTimeoutSeconds = 10.0;
 
 enum class Refusal : std::uint8_t {
     None = 0,
@@ -37,7 +36,8 @@ public:
     // Only clients with the same `build` and `dictionary` can connect. Without
     // a dictionary, packets are not compressed.
     Server(std::unique_ptr<Datagrams> datagrams, std::uint64_t build, std::uint64_t seed,
-           const KeyPair& own, std::size_t max_clients = 64, std::string_view dictionary = {});
+           const KeyPair& own, std::size_t max_clients = 64, std::string_view dictionary = {},
+           timing::TickRate tick_rate = {});
     // Tells every client that it leaves.
     ~Server();
     Server(const Server&) = delete;
@@ -85,7 +85,8 @@ private:
     KeyPair own_;
     std::size_t max_clients_;
     chance::Stream chance_;
-    std::uint64_t now_ = 0;
+    timing::TickRate tick_rate_;
+    std::uint64_t now_ = 0; // in ticks
     std::map<std::uint64_t, std::unique_ptr<Client>> clients_;
     std::vector<std::uint64_t> connected_;
     std::vector<std::uint64_t> disconnected_;
@@ -112,6 +113,9 @@ public:
         send();
     }
 
+    // For how often `receive` and `send` are called.
+    void set_tick_rate(timing::TickRate tick_rate);
+
     // Null before it is connected, and after the server is gone.
     [[nodiscard]] Connection* get_connection();
     [[nodiscard]] Refusal get_refusal() const {
@@ -134,7 +138,8 @@ private:
     Address server_;
     std::uint64_t build_;
     std::uint64_t hello_id_;
-    std::uint64_t now_ = 0;
+    timing::TickRate tick_rate_;
+    std::uint64_t now_ = 0; // in ticks
     std::string hello_datagram_;
     std::optional<Connection> connection_;
     Handshake handshake_;

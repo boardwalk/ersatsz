@@ -197,4 +197,33 @@ bool check_pile(const std::vector<world::Piece>& floor, const world::Position& a
     return true;
 }
 
+bool check_longest_tick() {
+    constexpr world::Cell kMiddle(40, 80, 40);
+    const std::vector<world::Piece> floor = {
+        world::make_grid_piece(world::Shape::Box, {.low = kMiddle, .size = {8, 1, 8}}),
+    };
+    const world::Position top =
+        world::add_offset(world::make_position(kMiddle), {2.0F, world::kCellSize, 2.0F});
+    const timing::TickRate slowest(timing::TickRate::kLowest);
+    sim::Simulation simulation(floor, {}, {}, game::load_kinds(), slowest);
+    simulation.add_character(kWho, world::add_offset(top, {0.0F, 100.0F, 0.0F}));
+    float fastest = 0.0F;
+    for (std::uint64_t tick = 0; tick < slowest.convert_to_ticks(5.0); ++tick) {
+        simulation.step({}, {});
+        fastest = std::max(fastest, -simulation.get_character(kWho).velocity.y);
+    }
+    const float above = world::get_offset(top, simulation.get_character(kWho).feet).y;
+    // It moves many times the floor's height in a tick, or this checks nothing.
+    const bool is_fast =
+        fastest * static_cast<float>(slowest.get_seconds()) > 8.0F * world::kCellSize;
+    if (!is_fast || std::abs(above) > 0.05F) {
+        std::println(stderr,
+                     "ersatsz-simcheck: a body falling at {} m/s in long ticks ends {} m above a "
+                     "thin floor, instead of on it",
+                     fastest, above);
+        return false;
+    }
+    return true;
+}
+
 } // namespace simcheck

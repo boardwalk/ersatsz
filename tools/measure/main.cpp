@@ -137,7 +137,8 @@ std::string describe_spaces(const Measured& measured, const measure::Route& rout
 void print_route(std::string_view name, const measure::Traits& traits) {
     std::print("{:<10}{:>8.1f} s{:>9}{:>8}{:>10.2f} s{:>10.1f} s", name, traits.seconds,
                traits.baddies, traits.chests,
-               traits.hardest_jump / static_cast<float>(sim::kTicksPerSecond), traits.worst_miss);
+               traits.hardest_jump / static_cast<float>(timing::TickRate::kDefault),
+               traits.worst_miss);
 }
 
 void print_dungeon(const std::string& kind, const Measured& measured) {

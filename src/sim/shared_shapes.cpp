@@ -76,8 +76,9 @@ GroundShape make_group(const std::vector<world::Piece>& pieces) {
 } // namespace
 
 SharedShapes::SharedShapes(const std::vector<world::Piece>& pieces, GroundSource ground_,
-                           PlacedSource nearby_)
-    : ground_source(std::move(ground_)), placed_source(std::move(nearby_)) {
+                           PlacedSource nearby_, timing::TickRate tick_rate)
+    : tick_seconds(static_cast<float>(tick_rate.get_seconds())), ground_source(std::move(ground_)),
+      placed_source(std::move(nearby_)) {
     for (const auto& [chunk, chunk_pieces] : world::split_by_chunk(pieces)) {
         JPH::StaticCompoundShapeSettings shapes;
         shapes.SetEmbedded();

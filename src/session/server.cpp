@@ -153,13 +153,14 @@ void Server::receive_from(Client& client) {
 }
 
 void Server::receive_input(SeatedPlayer& player, const Input& input) const {
-    constexpr std::uint64_t kMaxTicksAhead = std::uint64_t{10} * game::kTicksPerSecond;
+    constexpr double kMaxSecondsAhead = 10.0;
     constexpr std::size_t kMaxWaitingInputs = 256;
     player.names_ticks = input.tick != 0;
     if (!player.names_ticks) {
         player.input = input.input;
     } else if (input.tick > player.last_input_tick &&
-               input.tick <= game_->get_simulation().get_tick() + kMaxTicksAhead &&
+               input.tick <=
+                   game_->get_simulation().get_tick() + convert_to_ticks(kMaxSecondsAhead) &&
                player.upcoming_inputs.size() < kMaxWaitingInputs) {
         player.upcoming_inputs.emplace(input.tick, input.input);
     }
@@ -340,7 +341,11 @@ std::vector<TickUpdate> Server::begin_updates(const game::Inputs& inputs) {
     return updates;
 }
 
-game::Input Server::take_input(SeatedPlayer& player, std::uint64_t tick) {
+std::uint64_t Server::convert_to_ticks(double seconds) const {
+    return game_->get_simulation().get_tick_rate().convert_to_ticks(seconds);
+}
+
+game::Input Server::take_input(SeatedPlayer& player, std::uint64_t tick) const {
     if (!player.names_ticks) {
         return std::exchange(player.input, {});
     }
@@ -359,20 +364,21 @@ game::Input Server::take_input(SeatedPlayer& player, std::uint64_t tick) {
         player.ticks_repeated = 0;
         return input;
     }
-    constexpr int kMaxTicksRepeated = game::kTicksPerSecond / 2;
-    if (player.ticks_repeated < kMaxTicksRepeated) {
+    constexpr double kMaxSecondsRepeated = 0.5;
+    if (player.ticks_repeated < convert_to_ticks(kMaxSecondsRepeated)) {
         player.ticks_repeated += 1;
         return player.last_input;
     }
     return {};
 }
 
-void Server::send_with_resends(Client& client, TickUpdate update) {
+void Server::send_with_resends(Client& client, TickUpdate update) const {
     constexpr std::uint64_t kSpareTicks = 2;
-    constexpr std::uint64_t kAssumedRoundTrip = 30;
+    constexpr double kAssumedRoundTrip = 0.5; // seconds
     constexpr std::size_t kMaxResends = 40;
     const std::uint64_t now = update.tick;
-    const std::uint64_t timeout = client.round_trip.value_or(kAssumedRoundTrip) + kSpareTicks;
+    const std::uint64_t timeout =
+        client.round_trip.value_or(convert_to_ticks(kAssumedRoundTrip)) + kSpareTicks;
     // A silent client gets only its oldest tick, so that a broken connection
     // is not flooded.
     const std::size_t limit = now - client.last_heard > 2 * timeout ? 1 : kMaxResends;
@@ -436,7 +442,7 @@ std::vector<CharacterLook> Server::take_changed_looks(Client& client) const {
 }
 
 void Server::send_updates(std::vector<TickUpdate> updates, const game::Rules& rules) {
-    constexpr std::size_t kMaxUnconfirmed = std::size_t{10} * game::kTicksPerSecond;
+    constexpr double kMaxSecondsUnconfirmed = 10.0;
     const game::Simulation& simulation = game_->get_simulation();
     const std::uint64_t tick = simulation.get_tick();
     // Clients whose players are together hold the same parts.
@@ -461,7 +467,7 @@ void Server::send_updates(std::vector<TickUpdate> updates, const game::Rules& ru
         }
         if (!client.resend) {
             client.link->to_client.emplace_back(std::move(update));
-        } else if (client.unconfirmed.size() >= kMaxUnconfirmed) {
+        } else if (client.unconfirmed.size() >= convert_to_ticks(kMaxSecondsUnconfirmed)) {
             client.following = false;
             client.unconfirmed.clear();
             client.link->to_client.emplace_back(FollowStopped{});

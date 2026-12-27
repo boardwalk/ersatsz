@@ -33,7 +33,6 @@ The camera and the interface are outside the simulation, and run on each client 
 - `box` makes an object solid, and `walks` gives it a body like a character's. `facing` is the way a body faces, which a portal turns, and `travels` counts the times that it went through a portal or was sent elsewhere. Nothing collides with a character whose `flying` is true.
 - `needs_ground` gives a lying object without a body the ground around it in the physics engine, which otherwise is only there near bodies. A projectile needs it. See Hits below.
 - `leads_to`, a place, makes a lying object a portal to there. `facing` is the way through its doorway, and `turn` is how far it turns whatever goes through, in radians from east towards south. The engine moves bodies through it and draws it, for any kind of object. `assets/kinds/portal.luau` only says that there is nothing else to draw.
-- `hit_from`, `hit_to` and `hit_radius` give an object with a body a hit shape: a capsule around the line between two offsets from its feet. It pushes nothing. See Hits below.
 - `body_from`, `body_to` and `body_radius` describe a capsule in the same way, which others collide with instead of the upright body. Attacks and projectiles meet it too. The body itself still stands with its upright shape, on the ground or on a body lower than itself. So dead bodies pile up, and two of them cannot stand on each other.
 - An object either lies in the world, and belongs to the partition there, or is held by another object.
 - A player's character is an object of the kind `character`, with an id that the host chose. Scripts can read its values like any other object's. It always has a body, which a player's input moves. Only the host adds and removes it: a turn that gives or destroys a character is not applied.
@@ -61,8 +60,8 @@ The camera and the interface are outside the simulation, and run on each client 
 
 Whatever hurts goes through a shape in the physics engine, so that what hits is what the debug view shows.
 
-- **Hit shapes.** A script sets the three `hit_` values on its own object. At the end of each tick, the physics engine's shape is made again from them, at the object's new position, so a snapshot needs nothing more. In its next turn the script calls `sim:find_hits`, which returns the characters and walking objects that the shape touches. They are all where they were when the tick began, so the order of the turns does not matter. Without the values there is no shape.
-- **Melee attacks.** `assets/kinds/shared/melee_attack.luau` moves a hit shape in front of the attacker, one step a turn, for characters and baddies. Each step first measures how far the way is clear, and the shape ends there, so walls and doors stop it. On a slope it follows the ground. It remembers in `melee_attack_hurt` what it has hurt, so one attack hurts each object once.
+- **Hit shapes.** `sim:find_hits` returns the characters and walking objects that a capsule touches. The script gives the capsule as a line between two offsets from its own feet, and a radius. It is tested in the physics engine, but pushes nothing and is not kept. The others are where they were when the tick began, so the order of the turns does not matter. A script can make several tests in a turn.
+- **Melee attacks.** `assets/kinds/shared/melee_attack.luau` tests a hit shape at places in front of the attacker, for characters and baddies. The places are fixed, about 60 for each second in which the attack can hit, and each turn tests those that have come due. So they are the same at every tick rate: a character's swing has eight. Each test first measures how far the way is clear, and the shape ends there, so walls and doors stop it. On a slope it follows the ground. It remembers in `melee_attack_hurt` what it has hurt, so one attack hurts each object once.
 - **Paths.** `sim:find_path_hit` finds the first thing that a ball hits on its way: ground, a wall, a door, a portal, a character or a walking object. It needs no body, so whatever flies can use it. The ball can have another size for characters and walking objects than for the rest. It tests the whole way of a tick, so nothing is too thin or too fast to be hit. Characters are where they were when the tick began.
 - **Ranged attacks.** `shared/ranged_attack.luau` makes a `projectile` object in the direction of the camera, a little higher. Its numbers come from a style, like those of a melee attack, so another attack of the same sort can have its own speed or range. The projectile moves itself, one path a turn, and is gone when it hits someone or its range ends. In the ground or a wall it stays for 3 seconds, so that the player sees where it went. It only hurts what it hits first. For bodies it is as wide as the hit shape of a melee attack, and for walls thinner, so that it does not catch on one beside the attacker. It is drawn as a cube, and the debug view `collisions` shows its path in both sizes. Portals stop it, because only bodies go through them.
 - A script may still measure distances for other things, such as how far a baddie sees.
@@ -79,8 +78,19 @@ Scripts choose between two kinds of time. The question is whether something shou
 - **Scripts never count turns or ticks,** so that they do not depend on how often they run. Times in scripts are in seconds. A script stores the world time when something began or is due, and compares it with `sim:get_seconds_since`. That rounds away the error of subtracting two world times, which would otherwise cost a turn now and then.
 - Something happens in the first turn after its time has come, not in an exact one. Whatever moves or grows goes on by `sim.turn_seconds`, the time that the turn covers.
 - **Awake time** is for what has to pause while nobody is near. Nothing needs it yet. The script stores the seconds left, and takes off `sim.turn_seconds` in each turn. A character's stops when its player leaves, and that of other objects when nobody is near. Held objects get no turns, so whoever holds them has to count.
-- **World time** is `sim:get_world_time()`, in seconds. Store the time when something is due, not how long is left, because a sleeping object cannot count. It is the simulation's tick, so every machine agrees on it.
-- The host saves the tick with the date (`world/time`, `src/game/world_time.h`), and adds the time that has passed when it opens the world again. After a crash, that covers the time since the last save. Without a saved world, the time starts at zero.
+- **World time** is `sim:get_world_time()`, in seconds. Store the time when something is due, not how long is left, because a sleeping object cannot count. It is the simulation's tick divided by the tick rate, so every machine agrees on it.
+- The host saves it with the date (`world/time`, `src/game/world_time.h`), and adds the time that has passed when it opens the world again. After a crash, that covers the time since the last save. Without a saved world, the time starts at zero.
+
+### Tick rate
+
+The simulation runs at 60 ticks a second unless the setting `host.tick_rate` says otherwise. Any whole number from 15 to 120 works (`src/timing/tick_rate.h`).
+
+- A `sim::Simulation` gets its tick rate when it is made, and keeps it. The host reads the setting when a world starts, and tells its clients in `WorldInfo`. A client's own setting is not used when it joins.
+- More ticks make movement and hits finer and cost more processor time. Everything takes the same time and goes as far at every rate, except for rounding to whole ticks. The results are not exactly the same.
+- Code that means a time keeps it in seconds, and changes it to ticks with `TickRate::convert_to_ticks`. Only what is about the ticks themselves is counted in ticks, such as how many are spare or sent again.
+- Nothing passes through walls in a long tick, because everything that moves is swept along its way: characters by the physics engine, and what flies by `sim:find_path_hit`. A script that moves something with `sim:set_place` alone has to do that too.
+- A script that adds up a speed that changes should use the average over the turn, as `movement.luau` does. Otherwise a jump is higher or lower at another rate.
+- Something that is tested along a way, such as a swing, should be tested at fixed places, with several in a long turn. See Melee attacks.
 
 ## Health, baddies and locks
 
@@ -120,7 +130,7 @@ The debug view `collisions` shows the outlines of everything that collides. Choo
 | Blue | the ground and pieces |
 | Orange | solid objects, such as doors |
 | Yellow | characters and walking objects |
-| Cyan | for a second: hit shapes, such as that of a melee attack, at every place they were |
+| Cyan | for a second: hit shapes, such as those of a melee attack, at every place that was tested |
 | Red | where a character touches something, with a line in the direction it is pushed |
 | Pink | a test by a script, such as looking for the ground, up to what it hit |
 | Purple | a test that hit nothing |

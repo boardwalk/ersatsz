@@ -54,7 +54,7 @@ function animations.get_moving(motion: types.Motion): types.Animation
 end
 
 -- For a melee attack that began at a world time, with its style. The blade cuts across
--- while the hit shape is out.
+-- while the attack can hit.
 function animations.get_melee_attack(
     motion: types.Motion,
     began_at: number,

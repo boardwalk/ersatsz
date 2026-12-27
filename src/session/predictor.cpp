@@ -11,16 +11,15 @@ namespace {
 
 // Inputs should reach the host this many ticks before they are needed.
 constexpr std::int64_t kMinTicksEarly = 2;
-// Being this much earlier is fine. Beyond that, slow down after enough
-// reports.
+// Being this much earlier is fine. Beyond that, slow down after a while.
 constexpr std::int64_t kExtraTicksEarly = 1;
-constexpr int kSamplesToSlowDown = 60;
-// The most ticks to catch up at once.
-constexpr std::int64_t kMaxExtraTicks = 12;
+constexpr double kSecondsToSlowDown = 1.0;
+// The most to catch up at once.
+constexpr double kMaxExtraSeconds = 0.2;
 // Each tick, send the inputs of the latest ticks again, in case some were lost.
 constexpr std::size_t kInputTicksSent = 3;
-// Two seconds. Without news from the host for that long, stop and wait.
-constexpr std::uint64_t kMaxPredictedTicks = 120;
+// Without news from the host for this long, stop and wait.
+constexpr double kMaxPredictedSeconds = 2.0;
 
 } // namespace
 
@@ -174,6 +173,10 @@ void Predictor::step_predicted(std::uint64_t tick) {
     predicted_hashes_[tick] = predicted_->hash();
 }
 
+std::uint64_t Predictor::convert_to_ticks(double seconds) const {
+    return confirmed_->get_simulation().get_tick_rate().convert_to_ticks(seconds);
+}
+
 int Predictor::choose_tick_count() {
     if (cooldown_ > 0) {
         cooldown_ -= 1;
@@ -184,14 +187,16 @@ int Predictor::choose_tick_count() {
     if (!min_ticks_early_) {
         return 1;
     }
+    // The host reports once a tick.
+    const bool has_waited = samples_ >= convert_to_ticks(kSecondsToSlowDown);
+    const auto most = static_cast<std::int64_t>(convert_to_ticks(kMaxExtraSeconds));
     int ticks = 1;
     if (*min_ticks_early_ < kMinTicksEarly) {
-        ticks += static_cast<int>(std::min(kMinTicksEarly - *min_ticks_early_, kMaxExtraTicks));
-    } else if (samples_ >= kSamplesToSlowDown &&
-               *min_ticks_early_ > kMinTicksEarly + kExtraTicksEarly) {
+        ticks += static_cast<int>(std::min(kMinTicksEarly - *min_ticks_early_, most));
+    } else if (has_waited && *min_ticks_early_ > kMinTicksEarly + kExtraTicksEarly) {
         ticks = 0;
     }
-    if (ticks != 1 || samples_ >= kSamplesToSlowDown) {
+    if (ticks != 1 || has_waited) {
         min_ticks_early_.reset();
         samples_ = 0;
     }
@@ -212,7 +217,7 @@ void Predictor::run_tick(const std::map<Seat, game::Input>& inputs) {
     }
     const bool too_far =
         predicted_->get_simulation().get_tick() - confirmed_->get_simulation().get_tick() >=
-        kMaxPredictedTicks;
+        convert_to_ticks(kMaxPredictedSeconds);
     const int count = too_far ? 0 : choose_tick_count();
     if (count == 0) {
         for (const auto& [seat, input] : inputs) {

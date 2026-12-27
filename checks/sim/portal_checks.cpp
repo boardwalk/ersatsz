@@ -38,7 +38,7 @@ public:
 
     // Stops as soon as it goes through a portal.
     void walk_east() {
-        for (int tick = 0; tick < 2 * static_cast<int>(sim::kTicksPerSecond); ++tick) {
+        for (int tick = 0; tick < 2 * static_cast<int>(timing::TickRate::kDefault); ++tick) {
             if (simulation_.count_travels(kWho) > 0) {
                 return;
             }

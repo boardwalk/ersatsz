@@ -52,12 +52,12 @@ local GROUND_PICK_UP = 50 -- metres a second squared, while speeding up
 local GROUND_BRAKE = 60 -- while stopping
 local AIR_PICK_UP = 25
 local AIR_BRAKE = 6
-local JUMP_SPEED = 12 -- metres a second upwards at take-off
+local JUMP_SPEED = 11.77 -- metres a second upwards at take-off
 local RISE_GRAVITY = 28 -- metres a second squared: a full jump reaches about 2.5 m
 local FALL_GRAVITY = 40
 local FALL_SPEED_LIMIT = 30 -- metres a second
 -- Releasing jump while rising slows the rise to this, so a tap is a hop.
-local SHORT_HOP_SPEED = 4
+local SHORT_HOP_SPEED = 3.77
 -- A jump still works for this long after running off an edge.
 local LATE_JUMP = 0.08 -- seconds
 -- A press this long before landing jumps on landing.
@@ -66,8 +66,10 @@ local EARLY_JUMP = 0.13 -- seconds
 local SAFE_AFTER = 0.31 -- seconds
 -- Ledges up to this high are walked up without a jump: a cell and a bit.
 local STEP_UP = 0.55 -- metres
--- Ground that drops by up to this in a turn is followed down, as on a ramp.
+-- Ground that drops by up to this in a turn is followed down, as on a ramp. For a
+-- fast body in a long turn, it is this many times the way along the ground.
 local STICK_DOWN = 0.3 -- metres
+local STICK_DOWN_SLOPE = 1.2
 
 local NO_PUSH = vector.create(0, 0, 0)
 
@@ -202,21 +204,23 @@ function movement.step(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
         local gravity = if rise > 0 then RISE_GRAVITY else FALL_GRAVITY
         velocity =
             vector.create(along.x, math.max(rise - gravity * seconds, -FALL_SPEED_LIMIT), along.z)
-        move = velocity
+        -- The average speed of the turn, so that a jump is the same at every tick rate.
+        move = vector.create(along.x, (rise + velocity.y) / 2, along.z)
     end
 
     sim:move(self, move, if velocity.y > 0 then RISE_GRAVITY else FALL_GRAVITY, STEP_UP)
     -- Stay on ramps that lead down.
     if walking and not sim:is_on_ground(self) then
-        sim:stick_to_ground(self, STICK_DOWN)
+        local way = vector.magnitude(along) * seconds
+        sim:stick_to_ground(self, math.max(STICK_DOWN, way * STICK_DOWN_SLOPE))
     end
     local now = sim:get_place(self) or place
     -- The velocity does not change by itself when something overhead stops a
     -- jump.
     if
         not walking
-        and velocity.y > 1
-        and sim:get_place_offset(place, now).y < 0.25 * velocity.y * seconds
+        and move.y > 1
+        and sim:get_place_offset(place, now).y < 0.25 * move.y * seconds
     then
         velocity = vector.create(velocity.x, 0, velocity.z)
         jumping = false

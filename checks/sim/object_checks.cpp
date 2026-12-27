@@ -212,6 +212,7 @@ bool check_objects() {
     good = check_collisions(floor, get_middle()) && good;
     good = check_low_body(floor, get_middle()) && good;
     good = check_pile(floor, get_middle()) && good;
+    good = check_longest_tick() && good;
     return good && expect.is_good();
 }
 

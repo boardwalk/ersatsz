@@ -64,9 +64,12 @@ std::vector<render::Pane> create_panes(std::size_t seats) {
 
 sim::CharacterView interpolate_other_character(const sim::CharacterView& previous,
                                                const sim::CharacterView& latest,
-                                               float tick_fraction) {
+                                               float tick_fraction, timing::TickRate tick_rate) {
     sim::CharacterView drawn = latest;
-    drawn.feet = interpolate_position(previous.feet, latest.feet, tick_fraction);
+    if (!is_jump(previous.feet, latest.feet, tick_rate)) {
+        drawn.feet = interpolate_position(previous.feet, latest.feet, tick_fraction, tick_rate);
+        drawn.facing = interpolate_facing(previous.facing, latest.facing, tick_fraction);
+    }
     return drawn;
 }
 
@@ -249,6 +252,10 @@ public:
         return state_.connection->has_diverged();
     }
 
+    [[nodiscard]] timing::TickRate get_tick_rate() const override {
+        return state_.connection->get_tick_rate();
+    }
+
     void run_tick() override {
         joining_.send_finished_proof();
         std::map<session::Seat, sim::Input> inputs;
@@ -281,7 +288,7 @@ public:
             seat->update_frame(seconds, drawn_fraction, now);
         }
         update_bodies(seconds, drawn_fraction);
-        state_.lying_objects.update_frame(drawn_fraction);
+        state_.lying_objects.update_frame(drawn_fraction, get_tick_rate());
         open_requested_inventory();
         // The last player cannot leave this way.
         const auto leaver = std::ranges::find_if(
@@ -397,13 +404,13 @@ private:
     // Moves every character to where it is drawn in this frame.
     void update_bodies(float seconds, float tick_fraction) {
         for (StageState::OtherCharacter& other : state_.other_characters) {
-            other.previously_drawn =
-                std::exchange(other.drawn, interpolate_other_character(other.previous, other.latest,
-                                                                       tick_fraction));
-            state_.bodies.update(other.id, state_.looks, seconds);
+            other.previously_drawn = std::exchange(
+                other.drawn, interpolate_other_character(other.previous, other.latest,
+                                                         tick_fraction, get_tick_rate()));
+            state_.bodies.update(other.id, state_.looks, seconds, get_tick_rate());
         }
         for (const std::unique_ptr<Seat>& seat : seats_) {
-            state_.bodies.update(seat->get_character_id(), state_.looks, seconds);
+            state_.bodies.update(seat->get_character_id(), state_.looks, seconds, get_tick_rate());
         }
         state_.bodies.forget_missing();
     }

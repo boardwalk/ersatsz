@@ -1,5 +1,6 @@
 #include "sim/script_functions.h"
 
+#include "sim/capsule.h"
 #include "sim/sim.h"
 
 #include "lualib.h"
@@ -385,13 +386,13 @@ int get_place_offset(lua_State* L) {
 
 // sim:get_world_time()
 int get_world_time(lua_State* L) {
-    lua_pushnumber(L, static_cast<double>(get_turn(L).get_tick()) / double{kTicksPerSecond});
+    lua_pushnumber(L, get_turn(L).get_world_time());
     return 1;
 }
 
 // sim:get_seconds_since(moment)
 int get_seconds_since(lua_State* L) {
-    const double now = static_cast<double>(get_turn(L).get_tick()) / double{kTicksPerSecond};
+    const double now = get_turn(L).get_world_time();
     lua_pushnumber(L, std::round((now - luaL_checknumber(L, 2)) * 1.0e6) / 1.0e6);
     return 1;
 }
@@ -437,9 +438,18 @@ int find_path_hit(lua_State* L) {
     return 2;
 }
 
-// sim:find_hits(self)
+// sim:find_hits(self, from, to, radius)
 int find_hits(lua_State* L) {
-    push_objects(L, get_body(L).find_hits());
+    const Body& body = get_body(L);
+    const Capsule shape{
+        .from = get_vector(L, 3),
+        .to = get_vector(L, 4),
+        .radius = static_cast<float>(luaL_checknumber(L, 5)),
+    };
+    if (!is_valid(shape)) {
+        luaL_error(L, "a hit shape needs a radius above 0 and finite numbers");
+    }
+    push_objects(L, body.find_hits(shape));
     return 1;
 }
 
@@ -648,12 +658,11 @@ constexpr std::array<ScriptFunction, 34> kFunctions = {
     ScriptFunction{
         .name = "find_hits",
         .function = find_hits,
-        .type = "(self: Sim, me: Handle) -> { Object }",
+        .type = "(self: Sim, me: Handle, from: vector, to: vector, radius: number) -> { Object }",
         .about =
-            "Returns the characters and walking objects that this object's hit shape touches,\n"
-            "lowest id first. The shape is a capsule of radius `me.hit_radius` around the\n"
-            "line from `me.hit_from` to `me.hit_to`, which are offsets from the feet. It\n"
-            "pushes nothing. Values set in this turn count from the next.",
+            "Returns the characters and walking objects that a hit shape touches, lowest id\n"
+            "first. The shape is a capsule around the line between two offsets from the feet.\n"
+            "They are where they were when the tick began, and this body is where it is now.",
     },
     ScriptFunction{
         .name = "get_place",

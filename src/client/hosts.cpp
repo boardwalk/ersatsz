@@ -4,11 +4,14 @@
 #include "logging/logging.h"
 #include "net/udp.h"
 #include "session/transport.h"
+#include "settings/settings.h"
+#include "timing/tick_rate.h"
 #include "timing/timing.h"
 #include "work/work.h"
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -34,6 +37,21 @@ void request_stop(int /*signal*/) {
     stop_requested = true;
 }
 
+const settings::Section kSection("host",
+                                 "The worlds that this machine runs, for you or for others.");
+const settings::Number kTickRate(kSection, "tick_rate", float{timing::TickRate::kDefault},
+                                 float{timing::TickRate::kLowest},
+                                 float{timing::TickRate::kHighest},
+                                 "how many times a second the world moves on; less needs less of\n"
+                                 "the processor, and players who join always use the host's; a\n"
+                                 "change waits until you next start a world from the main menu");
+
+timing::TickRate choose_tick_rate() {
+    const timing::TickRate tick_rate(static_cast<std::uint32_t>(std::lround(kTickRate.get())));
+    logging::log_info(kLog, "the world runs at {} ticks a second", tick_rate.get_per_second());
+    return tick_rate;
+}
+
 } // namespace
 
 std::unique_ptr<session::Server> create_level_host(const game::Recipe& recipe, bool bot) {
@@ -41,8 +59,8 @@ std::unique_ptr<session::Server> create_level_host(const game::Recipe& recipe, b
     if (!made) {
         return nullptr;
     }
-    return std::make_unique<session::Server>(
-        game::create_host(std::move(made->level), std::nullopt, nullptr, bot, recipe));
+    return std::make_unique<session::Server>(game::create_host(
+        std::move(made->level), std::nullopt, nullptr, bot, recipe, choose_tick_rate()));
 }
 
 std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool* already_open) {
@@ -65,8 +83,9 @@ std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool
         return nullptr;
     }
     // Use the level as the recipe makes it, as clients do.
-    return std::make_unique<session::Server>(game::create_host(
-        std::move(made->level), std::move(opened->state), std::move(made->map), false, recipe));
+    return std::make_unique<session::Server>(
+        game::create_host(std::move(made->level), std::move(opened->state), std::move(made->map),
+                          false, recipe, choose_tick_rate()));
 }
 
 net::KeyPair load_or_create_keys(const std::optional<std::filesystem::path>& file) {
@@ -125,7 +144,8 @@ int run_server(std::unique_ptr<session::Server> host, const ListenAddress& addre
     session::HostTransport hosting(*host, std::move(socket), std::random_device()(), key_pair);
     std::signal(SIGINT, request_stop);
     std::signal(SIGTERM, request_stop);
-    constexpr std::chrono::nanoseconds kTick(1'000'000'000 / sim::kTicksPerSecond);
+    const timing::TickRate tick_rate = host->get_simulation().get_tick_rate();
+    const timing::Duration tick = tick_rate.get_length();
     // When further behind than this, drop the ticks instead of catching up.
     constexpr std::chrono::milliseconds kMaxCatchUp(250);
     timing::Time next = timing::get_time();
@@ -145,7 +165,7 @@ int run_server(std::unique_ptr<session::Server> host, const ListenAddress& addre
             players = host->count_players();
             logging::log_info(kLog, "{} clients, {} players", clients, players);
         }
-        next += kTick;
+        next += tick;
         const timing::Time now = timing::get_time();
         if (next + kMaxCatchUp < now) {
             next = now;
@@ -158,7 +178,7 @@ int run_server(std::unique_ptr<session::Server> host, const ListenAddress& addre
             .length = timing::convert_to_milliseconds(ended - began),
             .waiting = timing::convert_to_milliseconds(ended - now),
             .ticks = timing::convert_to_milliseconds(ticked),
-            .period = timing::convert_to_milliseconds(kTick),
+            .period = timing::convert_to_milliseconds(tick),
         });
         began = ended;
     }

@@ -1,5 +1,5 @@
 -- A body that walks east and west by itself, and turns round at a wall. It counts the
--- bodies that its hit shape touches.
+-- bodies that a hit shape in front of it touches.
 
 local types = require("@sim")
 
@@ -8,9 +8,6 @@ type Walker = {
     walks: boolean,
     facing: vector?,
     hits: number?,
-    hit_from: vector?,
-    hit_to: vector?,
-    hit_radius: number?,
 }
 
 local EAST = vector.create(1, 0, 0)
@@ -27,10 +24,7 @@ local walker: types.Kind<Walker> = {
             facing = -facing
         end
         self.facing = facing
-        self.hit_from = MIDDLE
-        self.hit_to = MIDDLE + facing
-        self.hit_radius = 0.3
-        local hits = #sim:find_hits(self)
+        local hits = #sim:find_hits(self, MIDDLE, MIDDLE + facing, 0.3)
         if hits > 0 then
             self.hits = (self.hits or 0) + hits
         end

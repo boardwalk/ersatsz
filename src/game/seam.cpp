@@ -9,7 +9,9 @@ namespace game {
 
 std::unique_ptr<FollowerWorld> create_follower_world(const session::HostMessage& message) {
     const auto* world = std::get_if<WorldInfo>(&message);
-    return world != nullptr ? std::make_unique<FollowerWorld>(world->level) : nullptr;
+    return world != nullptr ? std::make_unique<FollowerWorld>(
+                                  world->level, timing::TickRate(world->ticks_per_second))
+                            : nullptr;
 }
 
 bool can_encode(const session::HostMessage& message) {

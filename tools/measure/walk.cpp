@@ -17,6 +17,8 @@ namespace measure {
 
 namespace {
 
+// The usual rate, which every simulation here has.
+constexpr auto kTickSeconds = static_cast<float>(timing::TickRate().get_seconds());
 constexpr sim::CharacterId kWho = 1;
 
 // In metres.
@@ -26,7 +28,7 @@ constexpr float kArriveHeight = 0.6F;
 constexpr float kSlowDown = 0.6F;
 
 // Gives up on a move after this long.
-constexpr std::uint32_t kPatience = 3 * sim::kTicksPerSecond;
+constexpr std::uint32_t kPatience = 3 * timing::TickRate::kDefault;
 constexpr std::uint32_t kTakingTicks = 16;
 constexpr float kTicksPerMetre = 20.0F;
 
@@ -155,7 +157,7 @@ Walked walk_route(const world::Level& level, const Map& map, const Route& route)
         }
     }
     walked.arrived = simulation.count_travels(kWho) > 0;
-    walked.seconds = static_cast<double>(tick) * double{sim::kTickSeconds};
+    walked.seconds = static_cast<double>(tick) * double{kTickSeconds};
     walked.feet =
         world::get_offset(world::make_position(map.base), simulation.get_character(kWho).feet) *
         static_cast<float>(world::kCellsPerMetre);

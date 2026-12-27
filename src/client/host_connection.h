@@ -51,6 +51,10 @@ public:
 
     virtual void wait_for_tick() {}
 
+    [[nodiscard]] timing::TickRate get_tick_rate() const {
+        return get_simulation().get_tick_rate();
+    }
+
     // The host's own simulation, or the client's prediction of a remote one.
     [[nodiscard]] virtual const game::Simulation& get_simulation() const = 0;
 

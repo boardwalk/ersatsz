@@ -52,8 +52,6 @@ namespace {
 
 const logging::Tag kLog("client");
 
-constexpr timing::Duration kTickLength =
-    timing::Duration(std::chrono::seconds(1)) / sim::kTicksPerSecond;
 // FSR 3 gathers the picture over several frames, so a headless run draws the
 // last few. Its jitter pattern repeats after this many at full size.
 constexpr Uint64 kHeadlessFramesDrawn = 8;
@@ -202,18 +200,19 @@ struct Frame {
 
 // Returns the ticks that are due, and how far the time left over reaches into
 // the next one.
-Frame advance_clock(Clock& clock, timing::Time now) {
+Frame advance_clock(Clock& clock, timing::Time now, timing::TickRate tick_rate) {
+    const timing::Duration tick = tick_rate.get_length();
     const timing::Duration elapsed = std::min(now - clock.previous, kMaxCatchUp);
     clock.previous = now;
     clock.unsimulated = std::min(clock.unsimulated + elapsed, kMaxCatchUp);
-    const auto ticks = clock.unsimulated / kTickLength;
-    clock.unsimulated -= ticks * kTickLength;
+    const auto ticks = clock.unsimulated / tick;
+    clock.unsimulated -= ticks * tick;
     return {
         .now = now,
         .ticks = static_cast<std::uint32_t>(ticks),
         .seconds = static_cast<float>(timing::convert_to_seconds(elapsed)),
         .tick_fraction = static_cast<float>(timing::convert_to_seconds(clock.unsimulated) /
-                                            timing::convert_to_seconds(kTickLength)),
+                                            timing::convert_to_seconds(tick)),
         .events = {},
         .requests = {},
         .recorded = nullptr,
@@ -231,8 +230,8 @@ struct Session {
 
 // Returns nothing at the end of a replay.
 std::optional<Frame> prepare_frame(const client::Options& options, const Session& session,
-                                   Clock& clock, timing::Time now, Uint64 frame,
-                                   std::vector<SDL_Event> events,
+                                   Clock& clock, timing::Time now, timing::TickRate tick_rate,
+                                   Uint64 frame, std::vector<SDL_Event> events,
                                    std::vector<interface::Request> requests) {
     if (session.replay != nullptr) {
         if (frame >= session.replay->frames.size()) {
@@ -250,10 +249,10 @@ std::optional<Frame> prepare_frame(const client::Options& options, const Session
         };
     }
     // A headless run has exactly one tick per frame.
-    Frame next = advance_clock(clock, now);
+    Frame next = advance_clock(clock, now, tick_rate);
     if (options.headless) {
         next.ticks = 1;
-        next.seconds = sim::kTickSeconds;
+        next.seconds = static_cast<float>(tick_rate.get_seconds());
         next.tick_fraction = 1.0F;
     }
     next.events = std::move(events);
@@ -410,8 +409,8 @@ std::optional<Frame> play_next_frame(const client::Options& options, const Sessi
     if (over) {
         return std::nullopt;
     }
-    std::optional<Frame> next =
-        prepare_frame(options, session, clock, now, frame, std::move(events), std::move(requests));
+    std::optional<Frame> next = prepare_frame(options, session, clock, now, stage.get_tick_rate(),
+                                              frame, std::move(events), std::move(requests));
     if (!next) {
         logging::log_info(kLog, "the recording ended at frame {}", frame);
         over = true;

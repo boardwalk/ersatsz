@@ -51,11 +51,13 @@ void push_setting(lua_State* L, const settings::Setting& setting) {
     const settings::Description description = setting.describe();
     lua_pushstring(L, get_kind_name(description.kind));
     lua_setfield(L, -2, "kind");
-    push_value(L, setting.get_current());
+    // One that waits for the next start shows what was chosen, not what is in use.
+    const bool is_at_start = setting.get_reload() == settings::Reload::AtStart;
+    push_value(L, is_at_start ? setting.get_prepared() : setting.get_current());
     lua_setfield(L, -2, "value");
     push_value(L, setting.get_default());
     lua_setfield(L, -2, "default");
-    lua_pushboolean(L, setting.get_reload() == settings::Reload::AtStart ? 1 : 0);
+    lua_pushboolean(L, is_at_start ? 1 : 0);
     lua_setfield(L, -2, "at_start");
     if (description.kind == settings::Description::Kind::Number) {
         lua_pushnumber(L, static_cast<double>(description.min));

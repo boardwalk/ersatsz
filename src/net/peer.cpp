@@ -11,8 +11,8 @@ namespace net {
 
 namespace {
 
-// Hello and finish are sent again this often, in ticks.
-constexpr std::uint64_t kHelloInterval = 15;
+// Hello and finish are sent again this often.
+constexpr double kHelloSeconds = 0.25;
 
 // Longer than any answer, so that a forged address cannot be flooded.
 constexpr std::size_t kHelloSize = 160;
@@ -20,7 +20,7 @@ constexpr std::size_t kHelloSize = 160;
 constexpr int kGoodbyeCount = 3;
 
 // Unfinished handshakes are kept this long, and only this many.
-constexpr std::uint64_t kHandshakeTicks = 300;
+constexpr double kHandshakeSeconds = 5.0;
 constexpr std::size_t kMaxHandshakes = 256;
 
 std::string make_prologue(std::uint64_t build) {
@@ -70,10 +70,11 @@ std::string make_refusal(std::uint64_t hello_id, Refusal reason) {
 } // namespace
 
 Server::Server(std::unique_ptr<Datagrams> datagrams, std::uint64_t build, std::uint64_t seed,
-               const KeyPair& own, std::size_t max_clients, std::string_view dictionary)
+               const KeyPair& own, std::size_t max_clients, std::string_view dictionary,
+               timing::TickRate tick_rate)
     : datagrams_(std::move(datagrams)),
       compressor_(dictionary.empty() ? nullptr : std::make_shared<Compressor>(dictionary)),
-      build_(build), own_(own), max_clients_(max_clients), chance_(seed) {}
+      build_(build), own_(own), max_clients_(max_clients), chance_(seed), tick_rate_(tick_rate) {}
 
 Server::~Server() {
     try {
@@ -152,6 +153,7 @@ void Server::handle_hello(const Address& from, std::string_view datagram) {
         .welcome = make_welcome(hello_id, id, handshake.write()),
         .key = {},
     });
+    client->connection.set_tick_rate(tick_rate_);
     client->handshake = std::move(handshake);
     datagrams_->send(from, client->welcome);
     clients_.emplace(id, std::move(client));
@@ -227,7 +229,8 @@ void Server::receive() {
         Client& client = *each->second;
         const std::uint64_t last_heard =
             std::max(client.connection.get_last_heard(), client.created_at);
-        const std::uint64_t timeout = client.connected ? kTimeoutTicks : kHandshakeTicks;
+        const std::uint64_t timeout =
+            tick_rate_.convert_to_ticks(client.connected ? kTimeoutSeconds : kHandshakeSeconds);
         if (client.connection.is_broken() || now_ > last_heard + timeout) {
             drop_client(each->first, client);
         }
@@ -289,6 +292,13 @@ Client::~Client() {
     }
 }
 
+void Client::set_tick_rate(timing::TickRate tick_rate) {
+    tick_rate_ = tick_rate;
+    if (connection_) {
+        connection_->set_tick_rate(tick_rate);
+    }
+}
+
 Connection* Client::get_connection() {
     return connection_ && !gone_ ? &*connection_ : nullptr;
 }
@@ -313,6 +323,7 @@ void Client::handle_welcome(const Address& from, std::string_view datagram) {
     host_key_ = handshake.get_their_key();
     server_ = from;
     connection_.emplace(id);
+    connection_->set_tick_rate(tick_rate_);
     connection_->set_keys(handshake.make_keys());
     connection_->set_compressor(compressor_);
     connection_->request_packet();
@@ -350,7 +361,8 @@ void Client::receive() {
     }
     const std::uint64_t last_heard =
         connection_ ? std::max(connection_->get_last_heard(), welcomed_at_) : 0;
-    if (now_ > last_heard + kTimeoutTicks || (connection_ && connection_->is_broken())) {
+    if (now_ > last_heard + tick_rate_.convert_to_ticks(kTimeoutSeconds) ||
+        (connection_ && connection_->is_broken())) {
         gone_ = true;
     }
 }
@@ -359,14 +371,15 @@ void Client::send() {
     if (gone_ || refusal_ != Refusal::None) {
         return;
     }
+    const std::uint64_t interval = tick_rate_.convert_to_ticks(kHelloSeconds);
     if (!connection_) {
-        if (now_ % kHelloInterval == 1) {
+        if (now_ % interval == 1) {
             datagrams_->send(server_, hello_datagram_);
         }
         return;
     }
     // A packet from the server shows that it received the finish.
-    if (connection_->get_last_heard() == 0 && (now_ - welcomed_at_) % kHelloInterval == 0) {
+    if (connection_->get_last_heard() == 0 && (now_ - welcomed_at_) % interval == 0) {
         datagrams_->send(server_, finish_datagram_);
     }
     for (const std::string& packet : connection_->make_packets(now_)) {

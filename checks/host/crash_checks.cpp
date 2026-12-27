@@ -55,7 +55,8 @@ void check_saving_while_playing(const std::shared_ptr<const land::MapLand>& map,
     session::Server host(
         game::create_host(std::move(opened->level), std::move(opened->state), map, false));
     join(host);
-    for (std::uint64_t tick = 0; tick + 60 < game::kSaveTicks; ++tick) {
+    const std::uint64_t save_at = timing::TickRate().convert_to_ticks(game::kSaveSeconds);
+    for (std::uint64_t tick = 0; tick + 60 < save_at; ++tick) {
         host.run_tick();
     }
     const std::optional<std::string> before = read_saved_player(keep);
@@ -77,8 +78,9 @@ void check_world_time(const std::shared_ptr<const land::MapLand>& map,
     const auto open = [&] {
         return game::open_world(*map, {.start = {}, .save_folder = keep, .block = 4, .levels = 11});
     };
-    constexpr std::uint64_t kPlayed = 90;
-    constexpr std::uint64_t kHour = std::uint64_t{3600} * sim::kTicksPerSecond;
+    constexpr std::uint64_t kPlayed = 90; // ticks
+    constexpr double kHour = 3600.0;
+    constexpr timing::TickRate kOtherRate(30);
     {
         std::optional<game::OpenedWorld> opened = open();
         if (!opened) {
@@ -91,7 +93,7 @@ void check_world_time(const std::shared_ptr<const land::MapLand>& map,
             host.run_tick();
         }
     }
-    const std::optional<std::uint64_t> closed_at = make_world_older(keep, 3600);
+    const std::optional<double> closed_at = make_world_older(keep, 3600);
     if (!closed_at) {
         expect(false, "a world saves its time");
         return;
@@ -101,11 +103,12 @@ void check_world_time(const std::shared_ptr<const land::MapLand>& map,
         expect(false, "a closed world opens again");
         return;
     }
-    session::Server host(
-        game::create_host(std::move(again->level), std::move(again->state), map, false));
+    session::Server host(game::create_host(std::move(again->level), std::move(again->state), map,
+                                           false, game::Recipe(), kOtherRate));
     const std::uint64_t now = host.get_simulation().get_tick();
-    expect(*closed_at == kPlayed && now >= kPlayed + kHour && now < kPlayed + (2 * kHour),
-           "the time of a world goes on while it is closed");
+    const double time = host.get_simulation().get_world_time();
+    expect(*closed_at == 1.5 && time >= *closed_at + kHour && time < *closed_at + (2 * kHour),
+           "the time of a world goes on while it is closed, also with another tick rate");
     // A distant client starts with a tick this high.
     Far far(host, {.delay = 3, .jitter = 1, .loss = 0.05F, .seed = 4});
     far.lag.get_link()->to_host.emplace_back(
@@ -116,8 +119,9 @@ void check_world_time(const std::shared_ptr<const land::MapLand>& map,
     }
     const session::PredictionStats stats = far.ahead.get_stats();
     expect(far.welcomes.size() == 1 && stats.mismatches == 0 && stats.confirmed > now &&
-               stats.predicted > stats.confirmed,
-           "a distant client follows a world that has been closed");
+               stats.predicted > stats.confirmed &&
+               far.ahead.get_simulation()->get_tick_rate() == kOtherRate,
+           "a distant client follows a world that has been closed, with the host's tick rate");
 }
 
 } // namespace

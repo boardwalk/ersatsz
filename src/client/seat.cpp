@@ -80,9 +80,9 @@ constexpr float kDoorwayLookahead = 1.5F;
 // The shortest path, in metres, along which the camera looks ahead.
 constexpr float kMinLookahead = 0.1F;
 
-// Movement between ticks is drawn as a jump if over kMaxSmoothStep metres, a
-// line if it misses the speeds by over kMaxCurveError, and else a curve.
-constexpr float kMaxCurveError = 0.03F;
+// Movement between ticks is drawn as a jump if faster than kMaxSmoothSpeed, a line if
+// it misses the speeds by over kMaxCurveError, and else a curve.
+constexpr float kMaxCurveError = 1.8F; // metres a second
 
 using bindings::Device;
 using PieceGroup = view::LevelMeshes::PieceGroup;
@@ -663,14 +663,15 @@ void Seat::snap_to_simulation() {
 sim::CharacterView Seat::interpolate_character() const {
     const float t = tick_fraction_;
     const world::Vec3 step = world::get_offset(previous_.feet, latest_.feet);
-    if (t >= 1.0F || std::hypot(step.x, step.y, step.z) > kMaxSmoothStep) {
+    const auto seconds = static_cast<float>(connection_->get_tick_rate().get_seconds());
+    if (t >= 1.0F || is_jump(previous_.feet, latest_.feet, connection_->get_tick_rate())) {
         return latest_;
     }
-    const world::Vec3 leave = previous_.velocity * sim::kTickSeconds;
-    const world::Vec3 arrive = latest_.velocity * sim::kTickSeconds;
+    const world::Vec3 leave = previous_.velocity * seconds;
+    const world::Vec3 arrive = latest_.velocity * seconds;
     const world::Vec3 miss = ((leave + arrive) * 0.5F) - step;
     world::Vec3 along = step * t;
-    if (std::hypot(miss.x, miss.y, miss.z) < kMaxCurveError) {
+    if (std::hypot(miss.x, miss.y, miss.z) < kMaxCurveError * seconds) {
         const float t2 = t * t;
         const float t3 = t2 * t;
         along = (step * ((3.0F * t2) - (2.0F * t3))) + (leave * (t3 - (2.0F * t2) + t)) +
@@ -679,16 +680,7 @@ sim::CharacterView Seat::interpolate_character() const {
     sim::CharacterView view = latest_;
     view.feet = world::add_offset(previous_.feet, along);
     view.velocity = (previous_.velocity * (1.0F - t)) + (latest_.velocity * t);
-    const float from = std::atan2(previous_.facing.z, previous_.facing.x);
-    float turn = std::atan2(latest_.facing.z, latest_.facing.x) - from;
-    constexpr float kPi = std::numbers::pi_v<float>;
-    if (turn > kPi) {
-        turn -= 2.0F * kPi;
-    } else if (turn < -kPi) {
-        turn += 2.0F * kPi;
-    }
-    const float facing = from + (turn * t);
-    view.facing = world::Vec3(std::cos(facing), 0.0F, std::sin(facing));
+    view.facing = interpolate_facing(previous_.facing, latest_.facing, t);
     return view;
 }
 

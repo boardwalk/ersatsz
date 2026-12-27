@@ -217,9 +217,10 @@ int walk(lua_State* L) {
         places.push_back(get_place(get_vector(L, -1)));
         lua_pop(L, 1);
     }
-    const auto ticks = std::llround(luaL_checknumber(L, 4) * sim::kTicksPerSecond);
+    const std::uint64_t ticks =
+        world.simulation.get_tick_rate().convert_to_ticks(luaL_checknumber(L, 4));
     bot::Walker walker(places);
-    for (std::int64_t tick = 0; tick < ticks && walker.count_places_reached() < places.size();
+    for (std::uint64_t tick = 0; tick < ticks && walker.count_places_reached() < places.size();
          ++tick) {
         world.inputs[who] = walker.choose_input(world.simulation, who);
         world.simulation.step(world.inputs, {.characters_collide = true});
@@ -286,8 +287,7 @@ int step(lua_State* L) {
 
 int skip_seconds(lua_State* L) {
     sim::Simulation& simulation = get_world(L).simulation;
-    const auto ticks =
-        static_cast<std::uint64_t>(std::llround(luaL_checknumber(L, 2) * sim::kTicksPerSecond));
+    const std::uint64_t ticks = simulation.get_tick_rate().convert_to_ticks(luaL_checknumber(L, 2));
     simulation.set_tick(simulation.get_tick() + ticks);
     return 0;
 }

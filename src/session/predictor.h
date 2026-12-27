@@ -53,6 +53,7 @@ private:
     void redo_predictions();
     [[nodiscard]] TickInputs predict_inputs(std::uint64_t tick) const;
     void step_predicted(std::uint64_t tick);
+    [[nodiscard]] std::uint64_t convert_to_ticks(double seconds) const;
     [[nodiscard]] int choose_tick_count();
 
     std::shared_ptr<Link> link_;
@@ -72,7 +73,7 @@ private:
     bool mispredicted_ = false;
     // The lowest number that the host reported lately, from this many reports.
     std::optional<std::int64_t> min_ticks_early_;
-    int samples_ = 0;
+    std::uint64_t samples_ = 0;
     // Ticks to wait for reports that reflect the last adjustment.
     int cooldown_ = 0;
     PredictionStats stats_;

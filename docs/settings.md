@@ -31,7 +31,7 @@ const settings::Number kStickSpeed(kSection, "stick_speed", 2.5F, 0.1F, 10.0F,
 
 `kStickSpeed.get()` returns the value. Only the main thread may use settings. Code that computes something from them can check `count_changes()` on the section to know when to do it again.
 
-The simulation must never use a setting, because it has to do the same on every machine.
+The simulation must never use a setting, because it has to do the same on every machine. The tick rate is a setting of the host only, which reads it when a world starts and tells its clients.
 
 ## Bindings
 

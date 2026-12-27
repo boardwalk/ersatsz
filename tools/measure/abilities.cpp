@@ -21,6 +21,8 @@ namespace measure {
 
 namespace {
 
+// The usual rate, which every simulation here has.
+constexpr auto kTickSeconds = static_cast<float>(timing::TickRate().get_seconds());
 constexpr sim::CharacterId kRunner = 1;
 constexpr world::Cell kOrigin = {40, 80, 40};
 constexpr std::int32_t kLaneWidth = 6; // cells
@@ -164,7 +166,7 @@ float measure_fall(std::int32_t cells) {
     const std::vector<Footing> steps = course.run(0, std::nullopt);
     const auto air = std::ranges::count_if(
         steps, [](const Footing& at) { return at.along > 0.0F && !at.on_ground; });
-    return static_cast<float>(air) * sim::kTickSeconds;
+    return static_cast<float>(air) * kTickSeconds;
 }
 
 // Reads a list between its entries, and past its end returns the last one.
@@ -204,14 +206,14 @@ float Abilities::get_widest_gap(float rise) const {
 }
 
 float Abilities::get_arc_height(float along) const {
-    return interpolate(arc, along / (run_speed * sim::kTickSeconds));
+    return interpolate(arc, along / (run_speed * kTickSeconds));
 }
 
 // Going up takes at least the time that the jump needs to get that high.
 float Abilities::get_jump_seconds(float gap, float rise) const {
     const auto high_enough = std::ranges::find_if(
         arc, [rise](float height) { return height >= rise * world::kCellSize; });
-    const auto rising = static_cast<float>(high_enough - arc.begin()) * sim::kTickSeconds;
+    const auto rising = static_cast<float>(high_enough - arc.begin()) * kTickSeconds;
     return std::max(gap / run_speed, rising);
 }
 
@@ -227,7 +229,7 @@ Abilities measure_abilities() {
     constexpr std::int32_t kSteady = 20;
     found.run_speed = (run.at(static_cast<std::size_t>(leaving - 1)).along -
                        run.at(static_cast<std::size_t>(leaving - 1 - kSteady)).along) /
-                      (static_cast<float>(kSteady) * sim::kTickSeconds);
+                      (static_cast<float>(kSteady) * kTickSeconds);
     while (get_highest(flat.run(kWidestGap, leaving + found.late_ticks + 1)) > 0.5F) {
         found.late_ticks += 1;
     }

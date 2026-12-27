@@ -18,7 +18,7 @@ namespace simcheck {
 namespace {
 
 constexpr sim::CharacterId kWho = 1;
-constexpr std::uint64_t kSecond = sim::kTicksPerSecond;
+constexpr std::uint64_t kSecond = timing::TickRate::kDefault;
 constexpr std::uint64_t kMinute = 60 * kSecond;
 
 // A character on level ground that holds one object, and a bell that the

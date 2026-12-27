@@ -18,8 +18,8 @@ constexpr std::size_t kMaxClients = 64;
 
 HostTransport::HostTransport(Server& host, std::unique_ptr<net::Datagrams> datagrams,
                              std::uint64_t seed, const net::KeyPair& own)
-    : host_(host),
-      server_(std::move(datagrams), kBuild, seed, own, kMaxClients, build_wire_dictionary()) {}
+    : host_(host), server_(std::move(datagrams), kBuild, seed, own, kMaxClients,
+                           build_wire_dictionary(), host.get_simulation().get_tick_rate()) {}
 
 void HostTransport::receive() {
     server_.receive();

@@ -13,15 +13,15 @@
 
 namespace game {
 
-constexpr std::uint64_t kForgetTicks = std::uint64_t{600} * sim::kTicksPerSecond;
+constexpr double kForgetSeconds = 600.0;
 
 // Stores sleeping columns, and forgets them later (docs/saved-world.md). A new or
-// forgotten column is bare: it lacks what the world places there.
+// forgotten one is bare: it lacks what the world places. Times are world time.
 class ColumnStore final : public sim::ColumnStorage {
 public:
     // With no `store`, everything stays in memory. `on_wake` gets each column that
     // wakes.
-    ColumnStore(store::Store* store, std::uint64_t now,
+    ColumnStore(store::Store* store, double now,
                 std::function<void(const sim::ColumnContents&)> on_wake);
 
     [[nodiscard]] sim::ColumnContents load(world::Sector column) override;
@@ -33,7 +33,7 @@ public:
               bool lost);
 
     // Call in every tick. Forgets at most one column, which may have to be read.
-    void forget_next(std::uint64_t now);
+    void forget_next(double now);
     // Only true for awake columns.
     [[nodiscard]] bool is_bare(world::Sector column) const;
     void set_filled(world::Sector column);
@@ -49,8 +49,8 @@ private:
     std::set<world::Sector> unsaved_;
     std::set<world::Sector> stored_; // has a record in the store
     std::set<world::Sector> bare_;
-    std::uint64_t now_;
-    std::map<world::Sector, std::uint64_t> forget_at_;
+    double now_;
+    std::map<world::Sector, double> forget_at_;
 };
 
 } // namespace game

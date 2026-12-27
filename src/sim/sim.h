@@ -5,6 +5,7 @@
 #include "sim/collisions.h"
 #include "sim/object.h"
 #include "sim/objects.h"
+#include "timing/tick_rate.h"
 #include "world/level.h"
 #include "world/pieces.h"
 #include "world/position.h"
@@ -22,9 +23,6 @@
 // Every machine must compute the same result, bit for bit. docs/simulation.md
 // explains partitions, objects and turns.
 namespace sim {
-
-constexpr std::uint32_t kTicksPerSecond = 60;
-constexpr float kTickSeconds = 1.0F / static_cast<float>(kTicksPerSecond);
 
 // Bits of a character's modes. Flying characters go through everything.
 constexpr std::uint8_t kFlying = 1;
@@ -106,7 +104,8 @@ public:
     // `ground_source` and `placed_source` add ground near characters as they
     // move, on top of `pieces`.
     explicit Simulation(const std::vector<world::Piece>& pieces, GroundSource ground_source = {},
-                        PlacedSource placed_source = {}, Kinds kinds = {});
+                        PlacedSource placed_source = {}, Kinds kinds = {},
+                        timing::TickRate tick_rate = {});
     ~Simulation();
     Simulation(const Simulation&) = delete;
     Simulation& operator=(const Simulation&) = delete;
@@ -150,7 +149,10 @@ public:
 
     void step(const Inputs& inputs, const Rules& rules = {});
 
+    [[nodiscard]] timing::TickRate get_tick_rate() const;
     [[nodiscard]] std::uint64_t get_tick() const;
+    // In seconds.
+    [[nodiscard]] double get_world_time() const;
     [[nodiscard]] std::vector<CharacterId> get_characters() const;
     // Also true for walking objects.
     [[nodiscard]] bool has_character(CharacterId id) const;

@@ -203,11 +203,11 @@ bool Host::make_site(std::uint32_t number, const places::Placement& placement) {
     return false;
 }
 
-// The site appears after a fixed number of ticks, so that everyone has made its
+// The site appears after a second of ticks, so that everyone has made its
 // dungeon by then and nobody has to wait.
 void Host::add_coming_site(std::uint32_t number, const places::Placement& placement) {
-    constexpr std::uint64_t kTicksAhead = kTicksPerSecond;
-    coming_sites_.emplace(number, simulation_->get_tick() + kTicksAhead);
+    coming_sites_.emplace(number,
+                          simulation_->get_tick() + simulation_->get_tick_rate().get_per_second());
     site_maker_.start(number, placement);
     sites_version_ += 1;
 }
@@ -274,7 +274,7 @@ void Host::fill_bare_columns() {
     if (!world_) {
         return;
     }
-    columns_->forget_next(simulation_->get_tick());
+    columns_->forget_next(simulation_->get_world_time());
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
         if (active->out_of_world) {
             continue;

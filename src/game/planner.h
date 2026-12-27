@@ -4,6 +4,7 @@
 #include "places/site.h"
 #include "places/spots.h"
 #include "places/trail.h"
+#include "timing/tick_rate.h"
 #include "work/work.h"
 #include "world/level.h"
 #include "world/position.h"
@@ -53,7 +54,8 @@ public:
     };
 
     // If the script cannot run, this logs an error and never places anything.
-    Planner(WorldAccess& access, const std::filesystem::path& file);
+    Planner(WorldAccess& access, const std::filesystem::path& file,
+            timing::TickRate tick_rate = {});
     ~Planner();
     Planner(const Planner&) = delete;
     Planner& operator=(const Planner&) = delete;
@@ -103,6 +105,7 @@ private:
     lua_State* state_;
     int step_ref_ = 0;
     int world_ref_ = 0;
+    timing::TickRate tick_rate_;
     std::uint64_t ticks_ = 0;
     // The tick when each player's next turn is due.
     std::map<std::uint64_t, std::uint64_t> next_turns_;

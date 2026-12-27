@@ -39,6 +39,7 @@ struct ScriptState {
     script::Machine machine;
     lua_State* state;
     int sim_ref = LUA_NOREF;
+    double turn_seconds = 0.0; // the value in the table at sim_ref
     // These stand for the object and its motion in a `get_` function.
     struct ReaderSlot {
         int ref = LUA_NOREF;
@@ -377,8 +378,24 @@ private:
         };
     }
 
+    // Writes the value only when it changes, because there are many turns in a tick.
+    void update_turn_seconds(const Turn& turn) const {
+        if (vm_->turn_seconds == turn.get_seconds()) {
+            return;
+        }
+        vm_->turn_seconds = turn.get_seconds();
+        lua_State* L = vm_->state;
+        lua_getref(L, vm_->sim_ref);
+        lua_setreadonly(L, -1, 0);
+        lua_pushnumber(L, vm_->turn_seconds);
+        lua_setfield(L, -2, "turn_seconds");
+        lua_setreadonly(L, -1, 1);
+        lua_pop(L, 1);
+    }
+
     void call(Turn& turn, int function, std::initializer_list<ObjectId> arguments) const {
         lua_State* L = vm_->state;
+        update_turn_seconds(turn);
         // One turn can start another, by using an object.
         Turn* const outer = replace_turn(L, &turn);
         lua_getref(L, function);
@@ -408,7 +425,7 @@ void add_functions(ScriptState& vm) {
         lua_pushcfunction(L, function.function, function.name);
         lua_setfield(L, -2, function.name);
     }
-    lua_pushnumber(L, 1.0 / kTicksPerSecond);
+    lua_pushnumber(L, vm.turn_seconds);
     lua_setfield(L, -2, "turn_seconds");
     lua_setreadonly(L, -1, 1);
     vm.sim_ref = lua_ref(L, -1);

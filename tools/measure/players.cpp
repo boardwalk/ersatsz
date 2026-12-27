@@ -128,7 +128,7 @@ std::vector<Measure> make_measures(const Map& map, const Played& played) {
         get_share(static_cast<double>(entered), static_cast<double>(map.room_count)));
     add("baddies it meets", "%", get_share(hurried.traits.baddies, baddies));
     add("its shortest time to press jump", "s",
-        double{hurried.traits.hardest_jump} / sim::kTicksPerSecond);
+        double{hurried.traits.hardest_jump} / timing::TickRate::kDefault);
     add("its worst missed jump", "s", double{hurried.traits.worst_miss});
     add("other ways out", "", static_cast<double>(played.other_ways.size()));
     add("other ways worth taking", "",

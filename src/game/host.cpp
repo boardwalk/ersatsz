@@ -36,7 +36,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 30;
+constexpr std::uint64_t kFormat = 31;
 constexpr const char* kWorldFolder = "world";
 // Held while the world is open.
 constexpr const char* kClaimFile = "open.lock";
@@ -194,7 +194,7 @@ bool read_world(WorldState& state) {
     if (const std::optional<std::string> bytes = state.store->get(kTimeKey)) {
         SavedTime time;
         good = good && read_record(*bytes, time);
-        state.tick = get_tick_now(time);
+        state.time = get_time_now(time);
     }
     // A new world has no number yet.
     const std::optional<std::string> realm = state.store->get(account::kRealmKey);
@@ -374,18 +374,20 @@ private:
 };
 
 Host::Host(world::Level level, std::optional<WorldState> world,
-           std::shared_ptr<const land::MapLand> map, bool bot, Recipe recipe)
+           std::shared_ptr<const land::MapLand> map, bool bot, Recipe recipe,
+           timing::TickRate tick_rate)
     : map_(std::move(map)), level_(std::move(level)), recipe_(std::move(recipe)),
       world_(std::move(world)), bot_(bot) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? game::make_land_ground(*level_.land)
                                          : sim::GroundSource();
-    simulation_ = std::make_unique<sim::Simulation>(
-        level_.pieces, ground,
-        world_ ? game::make_site_lookup(*world_->places) : sim::PlacedSource(), load_kinds());
+    simulation_ = std::make_unique<sim::Simulation>(level_.pieces, ground,
+                                                    world_ ? game::make_site_lookup(*world_->places)
+                                                           : sim::PlacedSource(),
+                                                    load_kinds(), tick_rate);
     // Followers need to know what each column wakes with.
     columns_ = std::make_unique<ColumnStore>(
-        world_ && world_->store ? world_->store.get() : nullptr, world_ ? world_->tick : 0,
+        world_ && world_->store ? world_->store.get() : nullptr, world_ ? world_->time : 0.0,
         [this](const sim::ColumnContents& woke) {
             report_change(
                 ColumnWoken{
@@ -402,7 +404,7 @@ Host::Host(world::Level level, std::optional<WorldState> world,
     });
     // The messages below create nothing that a saved world already has.
     if (world_) {
-        simulation_->set_tick(world_->tick);
+        simulation_->set_tick(tick_rate.convert_to_ticks(world_->time));
         if (const std::optional<sim::ObjectsState> kept = std::exchange(world_->objects, {})) {
             simulation_->restore_objects(*kept);
         }
@@ -413,7 +415,8 @@ Host::Host(world::Level level, std::optional<WorldState> world,
             absent_trails_ = load_trails(*world_->store);
         }
         planner_world_ = std::make_unique<PlannerWorld>(*this, *level_.land, *world_->places);
-        planner_ = std::make_unique<Planner>(*planner_world_, assets::find("planner.luau"));
+        planner_ =
+            std::make_unique<Planner>(*planner_world_, assets::find("planner.luau"), tick_rate);
     }
 }
 
@@ -423,7 +426,11 @@ void Host::set_server(session::Server& server) {
 
 // Sent without holes, because the client hears of nearby sites separately.
 void Host::add_client(session::ClientId client) {
-    WorldInfo info{.recipe = recipe_, .level = level_};
+    WorldInfo info{
+        .recipe = recipe_,
+        .level = level_,
+        .ticks_per_second = simulation_->get_tick_rate().get_per_second(),
+    };
     if (info.level.land) {
         info.level.land->holes.clear();
     }
@@ -479,7 +486,8 @@ void Host::finish_tick() {
     // Limits what is lost if the program crashes. The world only changes while
     // somebody is in it.
     ticks_since_save_ += 1;
-    if (ticks_since_save_ >= kSaveTicks && !players_.empty()) {
+    if (simulation_->get_tick_rate().convert_to_seconds(ticks_since_save_) >= kSaveSeconds &&
+        !players_.empty()) {
         save();
     }
 }
@@ -604,8 +612,8 @@ bool Host::has_permission(session::ClientId client, Seat seat, std::string_view 
 // Repeated wrong proofs make others wait, but not the host's own player.
 void Host::log_in(session::ClientId client, const Login& login) {
     constexpr int kMostDenied = 5;
-    constexpr std::uint64_t kFirstWait = kTicksPerSecond;
-    constexpr std::uint64_t kLongestWait = std::uint64_t{60} * kTicksPerSecond;
+    constexpr double kFirstWait = 1.0; // seconds
+    constexpr double kLongestWait = 60.0;
     ClientInfo& info = clients_[client];
     const auto deny = [&] {
         info.failed_logins += server_->is_trusted(client) ? 0 : 1;
@@ -627,9 +635,9 @@ void Host::log_in(session::ClientId client, const Login& login) {
     account::ProofHash saved_proof{};
     if (account.proof_hash.bytes.size() == saved_proof.size()) {
         const bool limited = !server_->is_trusted(client);
-        const std::uint64_t now = simulation_->get_tick();
+        const double now = simulation_->get_world_time();
         if (const auto delay = login_delays_.find(*name);
-            limited && delay != login_delays_.end() && now < delay->second.until_tick) {
+            limited && delay != login_delays_.end() && now < delay->second.until) {
             server_->send(client, LoginDenied{.seat = login.seat, .wait = true});
             return;
         }
@@ -639,8 +647,9 @@ void Host::log_in(session::ClientId client, const Login& login) {
                 LoginDelay& delay = login_delays_[*name];
                 delay.failures += 1;
                 if (delay.failures >= 2) {
-                    const std::uint64_t doubled = std::min<std::uint64_t>(delay.failures - 2, 6);
-                    delay.until_tick = now + std::min(kFirstWait << doubled, kLongestWait);
+                    const int doubled =
+                        static_cast<int>(std::min<std::uint64_t>(delay.failures - 2, 6));
+                    delay.until = now + std::min(std::ldexp(kFirstWait, doubled), kLongestWait);
                 }
             }
             deny();
@@ -1080,7 +1089,7 @@ void Host::save() {
         }
     }
     batch.put(std::string(kNextSiteKey), encode_record(world_->places->get_next_number()));
-    batch.put(std::string(kTimeKey), encode_record(make_saved_time(simulation_->get_tick())));
+    batch.put(std::string(kTimeKey), encode_record(make_saved_time(simulation_->get_world_time())));
     batch.put(std::string(kObjectsKey),
               encode_record(sim::unload_columns(simulation_->save().objects)));
     columns_->save(batch, simulation_->get_column_contents(), lost);
@@ -1137,16 +1146,16 @@ void Host::update_trail(ActivePlayer& active) {
         return;
     }
     active.ticks += 1;
-    if (active.ticks % sim::kTicksPerSecond == 0) {
+    if (active.ticks % simulation_->get_tick_rate().get_per_second() == 0) {
         places::add_to_trail(active.player.trail, get_feet(active));
     }
 }
 
 std::unique_ptr<session::Game> create_host(world::Level level, std::optional<WorldState> world,
                                            std::shared_ptr<const land::MapLand> map, bool bot,
-                                           Recipe recipe) {
+                                           Recipe recipe, timing::TickRate tick_rate) {
     return std::make_unique<Host>(std::move(level), std::move(world), std::move(map), bot,
-                                  std::move(recipe));
+                                  std::move(recipe), tick_rate);
 }
 
 } // namespace game

@@ -20,20 +20,21 @@ render::Quat make_turn(world::Vec3 way) {
 }
 
 // Rounded, so that a script is not asked again for each tiny difference.
-float measure_speed(const std::optional<world::Position>& from, const sim::CharacterView& body) {
+float measure_speed(const std::optional<world::Position>& from, const sim::CharacterView& body,
+                    float tick_seconds) {
     constexpr float kSteps = 10.0F; // in a metre a second
     const world::Vec3 way = from ? world::get_offset(*from, body.feet) : world::Vec3();
-    const bool is_new = !from || std::hypot(way.x, way.y, way.z) > kMaxSmoothStep;
+    const bool is_new = !from || std::hypot(way.x, way.y, way.z) > kMaxSmoothSpeed * tick_seconds;
     const float speed = is_new ? std::hypot(body.velocity.x, body.velocity.z)
-                               : std::hypot(way.x, way.z) * sim::kTicksPerSecond;
+                               : std::hypot(way.x, way.z) / tick_seconds;
     return std::round(speed * kSteps) / kSteps;
 }
 
 // As the type Motion in the scripts, in order of name.
-sim::Values describe_motion(const sim::CharacterView& body, float speed, int air_ticks,
+sim::Values describe_motion(const sim::CharacterView& body, float speed, double air_seconds,
                             double world_time) {
     return {
-        {"air_seconds", static_cast<double>(air_ticks) / sim::kTicksPerSecond},
+        {"air_seconds", air_seconds},
         {"on_ground", body.on_ground},
         {"rise", static_cast<double>(body.velocity.y)},
         {"speed", static_cast<double>(speed)},
@@ -47,8 +48,8 @@ Looks::Looks() : kinds_(game::load_kinds()) {}
 
 void Looks::update(const sim::Simulation& simulation) {
     std::map<sim::ObjectId, Movement> movements;
-    const double last_turn =
-        (static_cast<double>(simulation.get_tick()) - 1.0) / double{sim::kTicksPerSecond};
+    const timing::TickRate tick_rate = simulation.get_tick_rate();
+    const double last_turn = simulation.get_world_time() - tick_rate.get_seconds();
     for (const sim::ObjectInfo& object : simulation.get_objects()) {
         const auto kind = kinds_.find(object.kind);
         const sim::Values* values = simulation.get_values(object.id);
@@ -60,14 +61,17 @@ void Looks::update(const sim::Simulation& simulation) {
                 const bool is_known = before != movements_.end();
                 const Movement now{
                     .feet = body.feet,
-                    .speed = measure_speed(
-                        is_known ? std::optional(before->second.feet) : std::nullopt, body),
-                    .air_ticks = body.on_ground ? 0 : (is_known ? before->second.air_ticks : 0) + 1,
+                    .speed =
+                        measure_speed(is_known ? std::optional(before->second.feet) : std::nullopt,
+                                      body, static_cast<float>(tick_rate.get_seconds())),
+                    .air_ticks =
+                        body.on_ground ? 0 : (is_known ? before->second.air_ticks : 0U) + 1,
                 };
                 movements.emplace(object.id, now);
-                static_cast<void>(
-                    animations_.ask(object.id, *kind->second, *values,
-                                    describe_motion(body, now.speed, now.air_ticks, last_turn)));
+                static_cast<void>(animations_.ask(
+                    object.id, *kind->second, *values,
+                    describe_motion(body, now.speed, tick_rate.convert_to_seconds(now.air_ticks),
+                                    last_turn)));
             }
         }
     }

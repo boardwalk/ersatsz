@@ -43,24 +43,24 @@ template <typename Fields> void describe(Fields& fields, SavedColumn& saved) {
 
 struct ForgetTime {
     world::Sector column;
-    std::uint64_t tick = 0;
+    double seconds = 0.0; // world time
 };
 
 template <typename Fields> void describe(Fields& fields, ForgetTime& time) {
     fields("column", time.column);
-    fields("tick", time.tick);
+    fields("seconds", time.seconds);
 }
 
 bool is_empty(const sim::ColumnContents& contents) {
     return contents.values.empty() && contents.objects.empty();
 }
 
-// The tick when the object is not needed any more: zero for one that does not
+// The world time when the object is not needed any more: zero for one that does not
 // say, and infinity for one that stays.
-double get_decay_tick(const sim::Object& object) {
+double get_decay_time(const sim::Object& object) {
     const sim::Value* value = sim::find_value(object.values, sim::kDecaysAt);
     const double* seconds = value != nullptr ? std::get_if<double>(value) : nullptr;
-    return seconds != nullptr ? *seconds * double{sim::kTicksPerSecond} : 0.0;
+    return seconds != nullptr ? *seconds : 0.0;
 }
 
 // Removes the objects whose time has come. One that holds another, or is held,
@@ -83,9 +83,9 @@ double remove_forgotten(std::vector<sim::Object>& objects, double now) {
     double next = std::numeric_limits<double>::infinity();
     std::set<sim::ObjectId> kept;
     for (const sim::Object& each : objects) {
-        if (const double tick = get_decay_tick(each); tick > now) {
+        if (const double decays_at = get_decay_time(each); decays_at > now) {
             kept.insert(find_top(each.id));
-            next = std::min(next, tick);
+            next = std::min(next, decays_at);
         }
     }
     std::erase_if(objects,
@@ -95,7 +95,7 @@ double remove_forgotten(std::vector<sim::Object>& objects, double now) {
 
 } // namespace
 
-ColumnStore::ColumnStore(store::Store* store, std::uint64_t now,
+ColumnStore::ColumnStore(store::Store* store, double now,
                          std::function<void(const sim::ColumnContents&)> on_wake)
     : store_(store), on_wake_(std::move(on_wake)), now_(now) {
     const std::optional<std::string> bytes =
@@ -110,7 +110,7 @@ ColumnStore::ColumnStore(store::Store* store, std::uint64_t now,
         return;
     }
     for (const ForgetTime& time : times) {
-        forget_at_.emplace(time.column, time.tick);
+        forget_at_.emplace(time.column, time.seconds);
     }
 }
 
@@ -163,7 +163,7 @@ void ColumnStore::save(sim::ColumnContents contents, bool replace) {
         std::ranges::sort(combined.objects, {}, &sim::Object::id);
         sleeping_[column] = std::move(combined);
         unsaved_.insert(column);
-        forget_at_.try_emplace(column, now_ + kForgetTicks);
+        forget_at_.try_emplace(column, now_ + kForgetSeconds);
         return;
     }
     awake_.erase(column);
@@ -174,10 +174,10 @@ void ColumnStore::save(sim::ColumnContents contents, bool replace) {
     }
     sleeping_[column] = std::move(contents);
     unsaved_.insert(column);
-    forget_at_.insert_or_assign(column, now_ + kForgetTicks);
+    forget_at_.insert_or_assign(column, now_ + kForgetSeconds);
 }
 
-void ColumnStore::forget_next(std::uint64_t now) {
+void ColumnStore::forget_next(double now) {
     now_ = now;
     const auto next =
         std::ranges::min_element(forget_at_, {}, [](const auto& each) { return each.second; });
@@ -188,11 +188,11 @@ void ColumnStore::forget_next(std::uint64_t now) {
     forget_at_.erase(next);
     sim::ColumnContents contents = load_column(column);
     const std::size_t before = contents.objects.size();
-    const double again = remove_forgotten(contents.objects, static_cast<double>(now));
+    const double again = remove_forgotten(contents.objects, now);
     logging::log_debug(kLog, "forgot {} of {} objects in the column {} east, {} south",
                        before - contents.objects.size(), before, column.x, column.z);
     if (std::isfinite(again)) {
-        forget_at_.emplace(column, static_cast<std::uint64_t>(std::ceil(again)));
+        forget_at_.emplace(column, again);
     }
     if (is_empty(contents) && !stored_.contains(column)) {
         sleeping_.erase(column);
@@ -269,14 +269,14 @@ void ColumnStore::save(store::Batch& batch, const std::vector<sim::ColumnContent
         return is_done;
     });
     // If the program stops now, nobody is near the awake ones from now on.
-    std::map<world::Sector, std::uint64_t> forget_at = forget_at_;
+    std::map<world::Sector, double> forget_at = forget_at_;
     for (const sim::ColumnContents& each : in_simulation) {
-        forget_at.try_emplace(each.column, now_ + kForgetTicks);
+        forget_at.try_emplace(each.column, now_ + kForgetSeconds);
     }
     std::vector<ForgetTime> times;
     times.reserve(forget_at.size());
-    for (const auto& [column, tick] : forget_at) {
-        times.push_back({.column = column, .tick = tick});
+    for (const auto& [column, seconds] : forget_at) {
+        times.push_back({.column = column, .seconds = seconds});
     }
     batch.put(std::string(kForgetTimesKey), record::write_cbor(record::make_value(times)));
 }

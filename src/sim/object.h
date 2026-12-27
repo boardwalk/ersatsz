@@ -76,7 +76,9 @@ public:
     Turn& operator=(Turn&&) = delete;
 
     [[nodiscard]] virtual ObjectId get_self() const = 0;
-    [[nodiscard]] virtual std::uint64_t get_tick() const = 0;
+    // Both in seconds. The second is the time that this turn covers.
+    [[nodiscard]] virtual double get_world_time() const = 0;
+    [[nodiscard]] virtual double get_seconds() const = 0;
 
     // Sees this partition and the ones next to it.
     [[nodiscard]] virtual std::optional<ObjectInfo> find_object(ObjectId id) const = 0;
@@ -248,11 +250,6 @@ inline constexpr std::string_view kTravels = "travels";
 // A lying object with this place is a portal to there, and kFacing its way through.
 inline constexpr std::string_view kLeadsTo = "leads_to";
 inline constexpr std::string_view kTurn = "turn";
-
-// The hit shape of an object with a body. See Hits in docs/simulation.md.
-inline constexpr std::string_view kHitFrom = "hit_from";
-inline constexpr std::string_view kHitTo = "hit_to";
-inline constexpr std::string_view kHitRadius = "hit_radius";
 
 // The capsule that others collide with in place of a body's upright one.
 inline constexpr std::string_view kBodyFrom = "body_from";

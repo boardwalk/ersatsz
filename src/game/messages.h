@@ -82,6 +82,7 @@ struct WorldInfo {
     static constexpr std::string_view kName = "world_info";
     Recipe recipe;
     world::Level level;
+    std::uint32_t ticks_per_second = timing::TickRate::kDefault;
 };
 
 // Always the second message.

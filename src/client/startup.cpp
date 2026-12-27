@@ -151,13 +151,9 @@ std::optional<SimulatedLag> get_simulated_lag(const Options& options) {
     if (!options.has_lag) {
         return std::nullopt;
     }
-    const auto ticks = [](double milliseconds) {
-        return static_cast<int>(
-            std::lround(std::max(milliseconds, 0.0) * sim::kTicksPerSecond / 1000.0));
-    };
     return SimulatedLag{
-        .delay = ticks(options.lag[0]),
-        .jitter = ticks(options.lag[1]),
+        .delay = std::max(options.lag[0], 0.0) / 1000.0,
+        .jitter = std::max(options.lag[1], 0.0) / 1000.0,
         .loss = static_cast<float>(std::clamp(options.lag[2], 0.0, 100.0) / 100.0),
         .map = get_map_path(),
     };

@@ -36,6 +36,8 @@ const settings::Choice<Shape> kShape(kShapes, "shape", Shape::Round,
                                      {{"round", Shape::Round}, {"square", Shape::Square}},
                                      "what it looks like");
 // Turns on the readout in main.luau, so that it is checked too.
+const settings::Number kCount(kShapes, "count", 2.0F, 0.0F, 10.0F, "how many",
+                              settings::Reload::AtStart);
 const settings::Section kInterface("interface", "The interface drawn over the game.");
 const settings::Boolean kReadout(kInterface, "readout", true, "show the frame rate");
 
@@ -731,7 +733,7 @@ for _, section in settings.list() do
         found = section
     end
 end
-assert(found and #found.settings == 3, "the section is listed, with its settings")
+assert(found and #found.settings == 4, "the section is listed, with its settings")
 local size, shown, shape = found.settings[1], found.settings[2], found.settings[3]
 assert(size.kind == "number" and size.value == 2.5 and size.min == 0 and size.max == 10, "a number")
 assert(shown.kind == "boolean" and shown.value == true, "a boolean")
@@ -743,6 +745,12 @@ local ok, why = settings.set("shapes", "size", 40, true)
 assert(not ok and string.find(why, "from 0 to 10"), "a value out of range is refused")
 assert(not settings.set("shapes", "colour", 1, true), "an unknown setting is refused")
 assert(settings.count_changes() == before + 2, "changes count what was set")
+assert(settings.set("shapes", "count", 7, true), "a number for the next start is set")
+for _, section in settings.list() do
+    for _, setting in section.settings do
+        assert(setting.key ~= "count" or setting.value == 7, "it shows what was chosen")
+    end
+end
 return { frame = function() end }
 )");
     interface::Host host(folder, "main", fonts, face);
@@ -751,7 +759,8 @@ return { frame = function() end }
         std::println("FAILED: {}", host.get_error());
     }
     const std::string text = files::read(file).value_or("");
-    expect(host.get_error().empty() && kSize.get() == 4.0F && kShape.get() == Shape::Square &&
+    expect(host.get_error().empty() && kSize.get() == 4.0F && kCount.get() == 2.0F &&
+               kShape.get() == Shape::Square &&
                has_text(text, R"(shape = "square", -- default "round")") &&
                has_text(text, "-- size = 2.5,"),
            "scripts read and change the settings, and changes are written to the file");

@@ -1,7 +1,6 @@
 #include "animation/body.h"
 
 #include "ease/ease.h"
-#include "sim/sim.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,14 +22,14 @@ bool is_going_on(const Playable& playing, const Playable& wanted) {
 } // namespace
 
 void Body::update(std::span<const Playable> wanted, const Model& model, float speed, float scale,
-                  float seconds) {
+                  float seconds, float tick_seconds) {
     tracks_.resize(std::max(tracks_.size(), wanted.size()));
     for (std::size_t i = 0; i < tracks_.size(); ++i) {
         Track& track = tracks_[i];
         advance_parts(track, seconds);
         track.is_ending = i >= wanted.size();
         if (!track.is_ending) {
-            start(track, wanted[i], model);
+            start(track, wanted[i], model, tick_seconds);
         }
         move_weights(track, seconds);
         if (!track.is_ending) {
@@ -51,13 +50,14 @@ void Body::advance_parts(Track& track, float seconds) {
     }
 }
 
-void Body::start(Track& track, const Playable& wanted, const Model& model) const {
+void Body::start(Track& track, const Playable& wanted, const Model& model,
+                 float tick_seconds) const {
     std::vector<Part>& parts = track.parts;
     if (!parts.empty() && is_going_on(parts.back().playable, wanted)) {
         Part& part = parts.back();
         if (part.playable.at != wanted.at) {
             part.playable.at = wanted.at;
-            part.rate = (wanted.at.value_or(0.0F) - part.seconds) * sim::kTicksPerSecond;
+            part.rate = (wanted.at.value_or(0.0F) - part.seconds) / tick_seconds;
         }
         return;
     }
@@ -71,9 +71,14 @@ void Body::start(Track& track, const Playable& wanted, const Model& model) const
     // A new body does not fade in, and is at the end of a clip that plays once.
     const bool is_new = pose_.boxes.empty();
     const bool is_over = is_new && wanted.once && wanted.clip;
+    const float at = wanted.at.value_or(wanted.from);
+    // One that is told where to be comes from a tick earlier, or it would stand still
+    // until the next tick.
+    const float start = wanted.at && !is_new ? std::max(at - tick_seconds, 0.0F) : at;
     parts.push_back({
         .playable = wanted,
-        .seconds = is_over ? model.get_clip_seconds(*wanted.clip) : wanted.at.value_or(wanted.from),
+        .seconds = is_over ? model.get_clip_seconds(*wanted.clip) : start,
+        .rate = (at - start) / tick_seconds,
         .weight = is_new ? 1.0F : 0.0F,
     });
 }

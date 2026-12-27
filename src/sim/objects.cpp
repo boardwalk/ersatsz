@@ -23,10 +23,6 @@ world::Sector get_column(const world::Position& place) {
     return {place.sector.x, 0, place.sector.z};
 }
 
-double get_seconds(std::uint64_t tick) {
-    return static_cast<double>(tick) / double{kTicksPerSecond};
-}
-
 float get_length(world::Vec3 metres) {
     return std::sqrt((metres.x * metres.x) + (metres.y * metres.y) + (metres.z * metres.z));
 }
@@ -47,8 +43,11 @@ public:
     [[nodiscard]] ObjectId get_self() const override {
         return self_;
     }
-    [[nodiscard]] std::uint64_t get_tick() const override {
-        return objects_.tick_;
+    [[nodiscard]] double get_world_time() const override {
+        return objects_.tick_rate_.convert_to_seconds(objects_.tick_);
+    }
+    [[nodiscard]] double get_seconds() const override {
+        return objects_.tick_rate_.get_seconds();
     }
 
     [[nodiscard]] std::optional<ObjectInfo> find_object(ObjectId id) const override {
@@ -281,8 +280,9 @@ ObjectsState unload_columns(ObjectsState state) {
     return state;
 }
 
-Objects::Objects(Kinds kinds)
-    : kinds_(std::move(kinds)), own_storage_(make_memory_storage()), storage_(own_storage_.get()) {}
+Objects::Objects(Kinds kinds, timing::TickRate tick_rate)
+    : kinds_(std::move(kinds)), own_storage_(make_memory_storage()), storage_(own_storage_.get()),
+      tick_rate_(tick_rate) {}
 
 Objects::~Objects() = default;
 
@@ -854,7 +854,7 @@ void Objects::give(const Give& given) {
         object.position = world::normalize(*position);
         const Kind* kind = find_kind(object);
         const double stays = kind != nullptr ? kind->get_decay_time(object.values) : kDecayTime;
-        set_value(object.values, kDecaysAt, get_seconds(tick_) + stays);
+        set_value(object.values, kDecaysAt, tick_rate_.convert_to_seconds(tick_) + stays);
     } else {
         object.owner = std::get<ObjectId>(given.destination);
         object.position = {};
@@ -960,7 +960,7 @@ void Objects::take_turns(std::uint64_t tick, std::map<ObjectId, Controls> contro
 }
 
 void Objects::remove_decayed() {
-    const double now = get_seconds(tick_);
+    const double now = tick_rate_.convert_to_seconds(tick_);
     std::vector<ObjectId> decayed;
     for (const world::Sector column : awake_) {
         for (const Object& object : columns_[column].objects) {
@@ -1024,7 +1024,7 @@ void Objects::apply_travel(ObjectId id, float turn) {
     if (found == nullptr) {
         return;
     }
-    for (const std::string_view name : {kFacing, kHitFrom, kHitTo, kBodyFrom, kBodyTo}) {
+    for (const std::string_view name : {kFacing, kBodyFrom, kBodyTo}) {
         const Value* value = find_value(found->values, name);
         if (const auto* way = value != nullptr ? std::get_if<world::Vec3>(value) : nullptr) {
             sim::set_value(found->values, name, world::rotate_around_up(*way, turn));

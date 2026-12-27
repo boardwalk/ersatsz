@@ -136,6 +136,7 @@ template <typename Fields> void describe(Fields& fields, ModesSet& set) {
 // The receiver builds levels from their recipes (MessageRestorer).
 template <typename Fields> void describe(Fields& fields, WorldInfo& world) {
     fields("recipe", world.recipe);
+    fields("ticks_per_second", world.ticks_per_second);
 }
 
 template <typename Fields> void describe(Fields& fields, SiteShown& shown) {

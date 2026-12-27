@@ -140,7 +140,7 @@ private:
         std::map<std::uint64_t, game::Input> upcoming_inputs;
         std::uint64_t last_input_tick = 0;
         game::Input last_input;
-        int ticks_repeated = 0;
+        std::uint64_t ticks_repeated = 0;
         std::optional<game::Look> look;
     };
 
@@ -150,8 +150,9 @@ private:
     void receive_input(SeatedPlayer& player, const Input& input) const;
     void handle_follower_message(Client& client, const ClientMessage& message);
     void start_following(Client& client);
-    [[nodiscard]] static game::Input take_input(SeatedPlayer& player, std::uint64_t tick);
-    static void send_with_resends(Client& client, TickUpdate update);
+    [[nodiscard]] game::Input take_input(SeatedPlayer& player, std::uint64_t tick) const;
+    void send_with_resends(Client& client, TickUpdate update) const;
+    [[nodiscard]] std::uint64_t convert_to_ticks(double seconds) const;
     // For each client that follows, in order.
     [[nodiscard]] std::vector<std::vector<game::PartId>> find_held_parts() const;
     // One for each client, and empty for those that do not follow.

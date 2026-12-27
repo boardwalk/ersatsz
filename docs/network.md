@@ -11,7 +11,7 @@ The code in `src/net` connects a host with clients on other machines, over UDP. 
 | `compression.h` | Compresses packets. |
 | `bytes.h` | Reads and writes integers and bytes. |
 
-Time is counted in ticks, and nothing here reads the clock.
+Time is counted in ticks, and nothing here reads the clock. Waits are given in seconds, and changed to ticks with the tick rate. A client uses 60 ticks a second until the host has told it the rate.
 
 ## Connecting
 

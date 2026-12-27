@@ -67,7 +67,7 @@ bool has_record(store::Store& store) {
     return store.get("column/3/-4").has_value();
 }
 
-// At tick 100. Object 2 is inside 1, 5 inside 4 and 7 inside 6. Object 3 goes at
+// At 100 seconds. Object 2 is inside 1, 5 inside 4 and 7 inside 6. Object 3 goes at
 // 900 seconds, and 4 and 7 stay.
 void put_to_sleep(game::ColumnStore& columns) {
     columns.forget_next(100);
@@ -97,7 +97,7 @@ void check_what_is_kept(const std::filesystem::path& folder) {
         expect(false, "a store is made to forget in");
         return;
     }
-    constexpr std::uint64_t kDue = 100 + game::kForgetTicks;
+    constexpr double kDue = 100.0 + game::kForgetSeconds;
     {
         game::ColumnStore columns(store->get(), 0, {});
         put_to_sleep(columns);
@@ -118,7 +118,7 @@ void check_what_is_kept(const std::filesystem::path& folder) {
                later.is_bare(kColumn),
            "a forgotten column keeps what should stay, with what holds it or is in it, and lacks "
            "what the world places there, also after the world was closed");
-    again.forget_next(std::uint64_t{900} * sim::kTicksPerSecond);
+    again.forget_next(900.0);
     save(**store, again);
     expect(get_numbers(again.load(kColumn)) == std::vector<std::uint64_t>{4, 5, 6, 7},
            "an object with a time goes when it comes, with nobody near");
@@ -141,12 +141,12 @@ void check_nothing_left(const std::filesystem::path& folder) {
     store::Batch batch;
     columns.save(batch, {contents}, false);
     (*store)->write(std::move(batch));
-    columns.forget_next(2 * game::kForgetTicks);
+    columns.forget_next(2 * game::kForgetSeconds);
     expect(has_record(**store) && !columns.is_bare(kColumn),
            "a column with someone near is not forgotten");
-    // As after a crash, with someone near at tick zero.
-    game::ColumnStore crashed(store->get(), game::kForgetTicks, {});
-    crashed.forget_next(game::kForgetTicks);
+    // As after a crash, with someone near at the start.
+    game::ColumnStore crashed(store->get(), game::kForgetSeconds, {});
+    crashed.forget_next(game::kForgetSeconds);
     expect(crashed.load(kColumn).objects.empty() && crashed.is_bare(kColumn),
            "a column that is forgotten is not read from the store again");
     crashed.save({.column = kColumn, .values = {}, .objects = {}}, true);
@@ -155,7 +155,7 @@ void check_nothing_left(const std::filesystem::path& folder) {
     // Values of the partition itself stay.
     const sim::Values values = {{"bridge", true}};
     columns.save({.column = kColumn, .values = values, .objects = {make_object(1, 0)}}, true);
-    columns.forget_next(4 * game::kForgetTicks);
+    columns.forget_next(4 * game::kForgetSeconds);
     const sim::ColumnContents left = columns.load(kColumn);
     expect(left.values == values && left.objects.empty(),
            "a forgotten column keeps the values of its partition");

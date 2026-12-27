@@ -2,6 +2,7 @@
 
 #include "sim/answers.h"
 #include "sim/object.h"
+#include "timing/tick_rate.h"
 #include "world/level.h"
 
 #include <cstdint>
@@ -120,7 +121,11 @@ inline constexpr std::string_view kPartitionKind = "partition";
 // All objects. docs/simulation.md explains columns and turns.
 class Objects {
 public:
-    explicit Objects(Kinds kinds);
+    Objects(Kinds kinds, timing::TickRate tick_rate);
+
+    [[nodiscard]] timing::TickRate get_tick_rate() const {
+        return tick_rate_;
+    }
     ~Objects();
     Objects(const Objects&) = delete;
     Objects& operator=(const Objects&) = delete;
@@ -294,6 +299,7 @@ private:
     std::vector<ObjectMessage> object_messages_;
     std::vector<ColumnMessage> column_messages_;
     // The rest is for the current tick.
+    timing::TickRate tick_rate_;
     std::uint64_t tick_ = 0;
     std::set<world::Sector> awake_;
     std::map<ObjectId, std::vector<Message>> object_inboxes_;

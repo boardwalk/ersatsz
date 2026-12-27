@@ -5,6 +5,7 @@
 #include "physics/layers.h"
 
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/Collision/RayCast.h>
@@ -108,6 +109,50 @@ Queries::find_body_hit(const JPH::Shape* shape, const world::Position& from, wor
     }
     add_made(shape, from, offset, first ? std::optional(first->fraction) : std::nullopt);
     return first;
+}
+
+std::vector<ObjectId>
+Queries::find_touched(const Capsule& capsule, const world::Position& from,
+                      const std::map<ObjectId, JPH::Ref<JPH::CharacterVirtual>>& bodies,
+                      ObjectId ignored) const {
+    const CapsuleShape made = make_capsule_shape(capsule);
+    const JPH::Mat44 place = JPH::Mat44::sRotationTranslation(
+        made.turn, convert_to_jolt(world::get_offset(origin_, from)) + made.middle);
+    const JPH::AABox bounds = made.shape->GetWorldSpaceBounds(place, JPH::Vec3::sOne());
+    std::vector<ObjectId> touched;
+    for (const auto& [id, body] : bodies) {
+        const JPH::Mat44 other = body->GetCenterOfMassTransform().ToMat44();
+        if (id == ignored ||
+            !bounds.Overlaps(body->GetShape()->GetWorldSpaceBounds(other, JPH::Vec3::sOne()))) {
+            continue;
+        }
+        JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> hit;
+        JPH::CollisionDispatch::sCollideShapeVsShape(
+            made.shape, body->GetShape(), JPH::Vec3::sOne(), JPH::Vec3::sOne(), place, other,
+            JPH::SubShapeIDCreator(), JPH::SubShapeIDCreator(), JPH::CollideShapeSettings(), hit);
+        if (hit.HadHit()) {
+            touched.push_back(id);
+        }
+    }
+    if (is_in_tick_) {
+        hit_shapes_.push_back({
+            .kind = CollisionShape::Kind::Hit,
+            .id = ignored,
+            .shape = make_shape_ref(made.shape),
+            .place =
+                {
+                    .position = world::add_offset(from, convert_from_jolt(made.middle)),
+                    .quaternion =
+                        {
+                            made.turn.GetX(),
+                            made.turn.GetY(),
+                            made.turn.GetZ(),
+                            made.turn.GetW(),
+                        },
+                },
+        });
+    }
+    return touched;
 }
 
 void Queries::add_made(const JPH::Shape* shape, const world::Position& from, world::Vec3 offset,

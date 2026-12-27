@@ -7,6 +7,7 @@
 #include "record/value.h"
 #include "render/renderer.h"
 #include "render/scene.h"
+#include "timing/tick_rate.h"
 #include "timing/timing.h"
 #include "world/position.h"
 
@@ -35,6 +36,9 @@ public:
     virtual void handle_event(const SDL_Event& event) = 0;
 
     virtual void run_tick() = 0;
+    [[nodiscard]] virtual timing::TickRate get_tick_rate() const {
+        return {};
+    }
 
     // Advances anything visual only, such as the camera. `tick_fraction` is
     // the point between the last two ticks to draw, where 1 is the last.
@@ -90,10 +94,10 @@ public:
 };
 
 // Simulates network conditions to a local host (session::Lag). Times are in
-// ticks, and `loss` is the share of packets lost.
+// seconds, and `loss` is the share of packets lost.
 struct SimulatedLag {
-    int delay = 0;
-    int jitter = 0;
+    double delay = 0.0;
+    double jitter = 0.0;
     float loss = 0.0F;
     std::string map;
 };

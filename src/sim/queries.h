@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sim/capsule.h"
 #include "sim/collisions.h"
 #include "world/position.h"
 
@@ -30,6 +31,7 @@ public:
 
     void begin_tick() {
         made_.clear();
+        hit_shapes_.clear();
         is_in_tick_ = true;
     }
     void finish_tick() {
@@ -37,6 +39,9 @@ public:
     }
     [[nodiscard]] const std::vector<Query>& get_made() const {
         return made_;
+    }
+    [[nodiscard]] const std::vector<CollisionShape>& get_hit_shapes() const {
+        return hit_shapes_;
     }
 
     // These return the share of `offset` before the hit, or nothing.
@@ -56,6 +61,13 @@ public:
                   const std::map<ObjectId, JPH::Ref<JPH::CharacterVirtual>>& bodies,
                   ObjectId ignored) const;
 
+    // Finds all of `bodies` that a capsule at `from` touches, lowest id first, except
+    // `ignored`, which is the one that asks.
+    [[nodiscard]] std::vector<ObjectId>
+    find_touched(const Capsule& capsule, const world::Position& from,
+                 const std::map<ObjectId, JPH::Ref<JPH::CharacterVirtual>>& bodies,
+                 ObjectId ignored) const;
+
 private:
     void add_made(const JPH::Shape* shape, const world::Position& from, world::Vec3 offset,
                   std::optional<float> fraction) const;
@@ -64,6 +76,7 @@ private:
     world::Position origin_;
     // Mutable because a test changes nothing in the simulation.
     mutable std::vector<Query> made_;
+    mutable std::vector<CollisionShape> hit_shapes_;
     bool is_in_tick_ = false;
 };
 

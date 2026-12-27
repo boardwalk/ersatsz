@@ -28,9 +28,9 @@ constexpr std::size_t kMaxPacketsPerTick = 16;
 // the default if no round trip is known.
 constexpr double kRoundTripsToWait = 2.0;
 constexpr std::uint64_t kExtraTicksToWait = 4;
-constexpr std::uint64_t kDefaultWait = 30;
+constexpr double kDefaultWait = 0.5; // seconds
 // With nothing to send, send an empty packet this often.
-constexpr std::uint64_t kKeepAliveTicks = 60;
+constexpr double kKeepAliveSeconds = 1.0;
 constexpr std::uint32_t kMaxMessageSize = 16U << 20U;
 // Also limits how far ahead an early piece can start.
 constexpr std::size_t kMaxEarlyBytes = 4U << 20U;
@@ -39,7 +39,7 @@ constexpr std::size_t kMaxEarlyPieces = 8192;
 constexpr std::size_t kMaxLooseBytes = 8000;
 constexpr std::uint64_t kMaxWaitFactor = 16;
 // Lost packets are remembered this long.
-constexpr std::uint64_t kLostPacketTicks = 600;
+constexpr double kLostPacketSeconds = 10.0;
 
 } // namespace
 
@@ -246,13 +246,13 @@ void Connection::resend_lost_pieces(std::uint64_t now) {
     const std::uint64_t normal_wait =
         has_round_trip_
             ? static_cast<std::uint64_t>(round_trip_ * kRoundTripsToWait) + kExtraTicksToWait
-            : kDefaultWait;
+            : tick_rate_.convert_to_ticks(kDefaultWait);
+    const std::uint64_t kept = tick_rate_.convert_to_ticks(kLostPacketSeconds);
     const std::uint64_t wait = normal_wait * wait_factor_;
     bool any_lost = false;
     for (auto sent = sent_packets_.begin(); sent != sent_packets_.end();) {
         if (sent->second.lost) {
-            sent = now >= sent->second.sent_at + kLostPacketTicks ? sent_packets_.erase(sent)
-                                                                  : std::next(sent);
+            sent = now >= sent->second.sent_at + kept ? sent_packets_.erase(sent) : std::next(sent);
             continue;
         }
         if (now < sent->second.sent_at + wait) {
@@ -419,6 +419,7 @@ std::string Connection::make_goodbye() {
 
 std::vector<std::string> Connection::make_packets(std::uint64_t now) {
     resend_lost_pieces(now);
+    const bool is_silent = now >= last_sent_ + tick_rate_.convert_to_ticks(kKeepAliveSeconds);
     std::vector<std::string> packets;
     while (packets.size() < kMaxPacketsPerTick) {
         Writer frames;
@@ -432,7 +433,7 @@ std::vector<std::string> Connection::make_packets(std::uint64_t now) {
         SentPacket sent{.sent_at = now, .pieces = write_stream(frames)};
         const bool has_content = frames.get_size() > empty_size;
         // Reply, or keep the connection alive.
-        const bool is_due = packets.empty() && (must_reply_ || now >= last_sent_ + kKeepAliveTicks);
+        const bool is_due = packets.empty() && (must_reply_ || is_silent);
         if (!has_content && !is_due) {
             break;
         }

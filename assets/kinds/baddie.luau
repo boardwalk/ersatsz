@@ -248,9 +248,11 @@ local baddie: types.Kind<Baddie> = {
             way = find_chased(self, sim, place, from_home)
         end
         local push = NO_PUSH
-        -- It stands still until the strike is over, and keeps facing the same way.
+        -- It stands still and keeps facing the same way until the strike's last test, which
+        -- is made up to a turn late.
         local began_at = self.melee_attack_at
-        if not began_at or sim:get_seconds_since(began_at) > STRIKE.hits_until then
+        local still_for = STRIKE.hits_until + sim.turn_seconds
+        if not began_at or sim:get_seconds_since(began_at) >= still_for then
             push = if way then get_push(way, CLOSE) else get_push(-from_home, AT_HOME)
             push = keep_off_edges(self, sim, place, push)
         end

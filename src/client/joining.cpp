@@ -265,9 +265,10 @@ void Joining::open_page(Joiner& joiner, Page page) {
 // Runs ticks until `done` returns true, or gives up after ten seconds.
 // Returns whether it did.
 template <typename Done> bool Joining::run_ticks_until(Done done) {
-    constexpr int kLongest = 600;
+    constexpr double kMaxSeconds = 10.0;
+    const std::uint64_t most = state_.connection->get_tick_rate().convert_to_ticks(kMaxSeconds);
     process_messages_(false);
-    for (int tick = 0; tick < kLongest && !done(); ++tick) {
+    for (std::uint64_t tick = 0; tick < most && !done(); ++tick) {
         state_.connection->run_tick({}, {});
         state_.connection->wait_for_tick();
         process_messages_(false);

@@ -37,15 +37,21 @@ const logging::Tag kLog("client.host_connection");
 
 class Pacer {
 public:
-    // Drops ticks that are long overdue instead of catching up.
-    void wait() {
-        std::this_thread::sleep_until(due_);
-        due_ = std::max(due_ + kTick, timing::get_time() - (10 * kTick));
+    explicit Pacer(timing::TickRate tick_rate = {}) : tick_rate_(tick_rate) {}
+
+    void set_tick_rate(timing::TickRate tick_rate) {
+        tick_rate_ = tick_rate;
     }
 
-    static constexpr std::chrono::nanoseconds kTick{1'000'000'000 / game::kTicksPerSecond};
+    // Drops ticks that are long overdue instead of catching up.
+    void wait() {
+        const timing::Duration tick = tick_rate_.get_length();
+        std::this_thread::sleep_until(due_);
+        due_ = std::max(due_ + tick, timing::get_time() - (10 * tick));
+    }
 
 private:
+    timing::TickRate tick_rate_;
     timing::Time due_ = timing::get_time();
 };
 
@@ -125,7 +131,7 @@ public:
         if (socket) {
             remote_clients_.emplace(*host_, std::move(socket), std::random_device()(), keys_);
             if (pace) {
-                pacer_.emplace();
+                pacer_.emplace(host_->get_simulation().get_tick_rate());
             }
         }
     }
@@ -206,6 +212,10 @@ private:
     std::optional<Pacer> pacer_;
 };
 
+int convert_to_ticks(const session::Server& host, double seconds) {
+    return static_cast<int>(host.get_simulation().get_tick_rate().convert_to_ticks(seconds));
+}
+
 // A local host behind simulated lag. It draws from a prediction, and the host
 // ticks once for each client tick.
 class LaggedConnection final : public HostConnection {
@@ -215,8 +225,8 @@ public:
         : host_(std::move(host)), tape_(options.record ? std::optional(Tape()) : std::nullopt),
           lag_(host_->connect(true),
                {
-                   .delay = away.delay,
-                   .jitter = away.jitter,
+                   .delay = convert_to_ticks(*host_, away.delay),
+                   .jitter = convert_to_ticks(*host_, away.jitter),
                    .loss = away.loss,
                    .seed = 1,
                },
@@ -225,12 +235,13 @@ public:
         if (socket) {
             remote_clients_.emplace(*host_, std::move(socket), std::random_device()(), keys_);
             if (options.keep_time) {
-                pacer_.emplace();
+                pacer_.emplace(host_->get_simulation().get_tick_rate());
             }
         }
         // Run until the host's first snapshot has made the round trip.
-        constexpr int kMaxTicks = 600;
-        for (int tick = 0; tick < kMaxTicks && ahead_.get_simulation() == nullptr; ++tick) {
+        constexpr double kMaxSeconds = 10.0;
+        const int most = convert_to_ticks(*host_, kMaxSeconds);
+        for (int tick = 0; tick < most && ahead_.get_simulation() == nullptr; ++tick) {
             this->run_tick({}, {});
         }
     }
@@ -329,19 +340,22 @@ public:
 
     // Returns false once connected, refused or timed out.
     [[nodiscard]] bool step(const JoinSetup& setup) {
-        constexpr int kMaxTicks = 660;
+        // A little longer than the transport waits for an answer.
+        constexpr double kMaxSeconds = 11.0;
         if (phase_ != Phase::Finding) {
             return false;
         }
         run_tick({}, {});
         waited_ticks_ += 1;
         if (has_simulation()) {
+            joining_.set_tick_rate(get_tick_rate());
+            pacer_.set_tick_rate(get_tick_rate());
             // Trust the first key seen at an address.
             if (!known_key_ && joining_.get_host_key()) {
                 save_known_key(setup.user_folder, address_, *joining_.get_host_key());
             }
             phase_ = Phase::Found;
-        } else if (is_lost() || waited_ticks_ > kMaxTicks) {
+        } else if (is_lost() || waited_ticks_ > timing::TickRate().convert_to_ticks(kMaxSeconds)) {
             error_ = get_failure_reason();
             phase_ = Phase::Failed;
         }
@@ -427,7 +441,7 @@ public:
 
     void wait_for_tick() override {
         if (!keep_time_) {
-            std::this_thread::sleep_for(Pacer::kTick);
+            std::this_thread::sleep_for(get_tick_rate().get_length());
         }
     }
 
@@ -463,7 +477,7 @@ private:
 
     enum class Phase : std::uint8_t { Finding, Found, Failed };
     Phase phase_ = Phase::Finding;
-    int waited_ticks_ = 0;
+    std::uint64_t waited_ticks_ = 0;
     std::string error_;
     std::string address_;
     std::optional<net::Key> known_key_;
@@ -708,7 +722,7 @@ std::unique_ptr<HostConnection> connect_to_remote_host(const JoinSetup& setup) {
     logging::log_info(kLog, "connecting to {}, port {}", setup.host, setup.port);
     while (finding->step()) {
         if (!setup.keep_time) {
-            std::this_thread::sleep_for(Pacer::kTick);
+            std::this_thread::sleep_for(timing::TickRate().get_length());
         }
     }
     std::unique_ptr<HostConnection> reach = finding->take_connection();

@@ -7,7 +7,6 @@
 #include "sim/encoding.h"
 #include "sim/ground_slots.h"
 #include "sim/hash.h"
-#include "sim/hit_shapes.h"
 #include "sim/nearby_characters.h"
 #include "sim/queries.h"
 #include "sim/shared_shapes.h"
@@ -320,6 +319,7 @@ public:
                 }
             }
         }
+        found.shapes.append_range(queries_.get_hit_shapes());
         found.queries.append_range(queries_.get_made());
     }
 
@@ -329,7 +329,7 @@ public:
                 .id = character.id,
                 .feet = get_feet(character),
                 .velocity = convert_from_jolt(character.body->GetLinearVelocity()),
-                .capsule = read_capsule(objects, character.id, kBodyCapsule),
+                .capsule = read_body_capsule(objects, character.id),
             });
         }
     }
@@ -397,16 +397,6 @@ public:
         }
     }
 
-    void update_hit_shapes(const Objects& objects) {
-        hit_shapes_.clear();
-        for (const Character& character : characters_) {
-            if (const std::optional<Capsule> capsule =
-                    read_capsule(objects, character.id, kHitCapsule)) {
-                hit_shapes_.add(character.id, *capsule, character.body->GetPosition());
-            }
-        }
-    }
-
     // Finds its character each time, because the list of them changes.
     class CharacterBody final : public Body {
     public:
@@ -448,8 +438,9 @@ public:
             JPH::CharacterVirtual::ExtendedUpdateSettings settings;
             settings.mStickToFloorStepDown = JPH::Vec3::sZero(); // done by the script instead
             settings.mWalkStairsStepUp = JPH::Vec3(0.0F, step_up, 0.0F);
-            body.ExtendedUpdate(kTickSeconds, JPH::Vec3(0.0F, -gravity, 0.0F), settings,
-                                broad_phase, layers, {}, {}, partition_.shared_.temp_allocator);
+            body.ExtendedUpdate(partition_.shared_.tick_seconds, JPH::Vec3(0.0F, -gravity, 0.0F),
+                                settings, broad_phase, layers, {}, {},
+                                partition_.shared_.temp_allocator);
         }
         void stick_to_ground(float max_drop) override {
             const JPH::DefaultBroadPhaseLayerFilter broad_phase =
@@ -470,8 +461,9 @@ public:
                                                    float radius) const override {
             return partition_.measure_clear_distance(from, offset, radius);
         }
-        [[nodiscard]] std::vector<ObjectId> find_hits() const override {
-            return partition_.hit_shapes_.find_touched(id_, partition_.nearby_bodies_);
+        [[nodiscard]] std::vector<ObjectId> find_hits(const Capsule& shape) const override {
+            return partition_.queries_.find_touched(shape, partition_.get_feet(get_character()),
+                                                    partition_.nearby_bodies_, id_);
         }
 
     private:
@@ -498,7 +490,7 @@ public:
     // Call once the scripts have moved the characters. `inputs` are kept for
     // the next tick.
     void finish_tick(const Inputs& inputs) {
-        physics_.Update(kTickSeconds, 1, &shared_.temp_allocator, &shared_.jobs);
+        physics_.Update(shared_.tick_seconds, 1, &shared_.temp_allocator, &shared_.jobs);
         queries_.finish_tick();
         for (Character& character : characters_) {
             finish_travel(character);
@@ -559,9 +551,6 @@ public:
 
 private:
     [[nodiscard]] std::pair<CollisionShape::Kind, ObjectId> describe_body(JPH::BodyID body) const {
-        if (const ObjectId id = hit_shapes_.find_object(body); id != 0) {
-            return {CollisionShape::Kind::Hit, id};
-        }
         const auto solid = std::ranges::find(solid_bodies_, body);
         if (solid == solid_bodies_.end()) {
             return {CollisionShape::Kind::Ground, 0};
@@ -734,7 +723,6 @@ private:
     // Copies of the characters nearby, as they were when the tick began.
     std::map<CharacterId, JPH::Ref<JPH::CharacterVirtual>> nearby_bodies_;
     NearbyCharacters nearby_characters_;
-    HitShapes hit_shapes_{physics_};
     NoPushListener no_push_listener_;
 
     // The chunks that have ground now.
@@ -762,8 +750,9 @@ constexpr std::string_view kFallsName = "falls";
 class Simulation::State final : public Bodies {
 public:
     State(const std::vector<world::Piece>& pieces, GroundSource ground, PlacedSource nearby,
-          Kinds kinds)
-        : shared_(pieces, std::move(ground), std::move(nearby)), objects_(std::move(kinds)) {
+          Kinds kinds, timing::TickRate tick_rate)
+        : shared_(pieces, std::move(ground), std::move(nearby), tick_rate),
+          objects_(std::move(kinds), tick_rate) {
         objects_.set_bodies(*this);
     }
 
@@ -961,6 +950,10 @@ public:
         update_partitions();
         update_surroundings();
         tick_ += 1;
+    }
+
+    [[nodiscard]] timing::TickRate get_tick_rate() const {
+        return objects_.get_tick_rate();
     }
 
     [[nodiscard]] std::uint64_t get_tick() const {
@@ -1230,7 +1223,6 @@ private:
         }
         for (const auto& [column, partition] : partitions_) {
             partition->set_surroundings(objects_.find_surroundings(column));
-            partition->update_hit_shapes(objects_);
         }
     }
 
@@ -1245,9 +1237,9 @@ private:
 };
 
 Simulation::Simulation(const std::vector<world::Piece>& pieces, GroundSource ground_source,
-                       PlacedSource placed_source, Kinds kinds)
+                       PlacedSource placed_source, Kinds kinds, timing::TickRate tick_rate)
     : state_(std::make_unique<State>(pieces, std::move(ground_source), std::move(placed_source),
-                                     std::move(kinds))) {}
+                                     std::move(kinds), tick_rate)) {}
 Simulation::~Simulation() = default;
 Simulation::Simulation(Simulation&&) noexcept = default;
 Simulation& Simulation::operator=(Simulation&&) noexcept = default;
@@ -1303,6 +1295,14 @@ void Simulation::step(const Inputs& inputs, const Rules& rules) {
 
 void Simulation::set_tick(std::uint64_t tick) {
     state_->set_tick(tick);
+}
+
+timing::TickRate Simulation::get_tick_rate() const {
+    return state_->get_tick_rate();
+}
+
+double Simulation::get_world_time() const {
+    return get_tick_rate().convert_to_seconds(get_tick());
 }
 
 std::uint64_t Simulation::get_tick() const {

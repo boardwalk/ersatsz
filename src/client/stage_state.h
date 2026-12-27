@@ -18,8 +18,8 @@ namespace client {
 
 class Seat;
 
-// Whatever moves further than this in one tick has jumped there.
-constexpr float kMaxSmoothStep = 2.0F; // metres
+// Whatever moves faster than this has jumped there.
+constexpr float kMaxSmoothSpeed = 120.0F; // metres a second
 
 // State shared by a stage in the world and its seats.
 struct StageState {

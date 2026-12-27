@@ -37,8 +37,6 @@ using Part = sim::ColumnSnapshot;
 // Exactly one must exist while any simulation does.
 using physics::Runtime;
 
-constexpr std::uint32_t kTicksPerSecond = sim::kTicksPerSecond;
-
 // Combines the inputs of two ticks into one.
 [[nodiscard]] inline Input merge_inputs(const Input& earlier, Input later) {
     return sim::merge_inputs(earlier, std::move(later));

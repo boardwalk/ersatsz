@@ -20,7 +20,7 @@ sim::PlacedSource make_site_lookup(const places::PlacedSites& places);
 // A physics::Runtime and the land's map must outlive it.
 class FollowerWorld {
 public:
-    explicit FollowerWorld(world::Level level);
+    FollowerWorld(world::Level level, timing::TickRate tick_rate);
 
     // Returns false if the change does not fit this world.
     [[nodiscard]] bool apply_change(const Change& change);

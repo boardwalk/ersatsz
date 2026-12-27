@@ -38,10 +38,10 @@ struct Playable {
 // Plays what it is given, and fades from one to the next.
 class Body {
 public:
-    // Call once a frame. Each of `wanted` covers the ones before it. `speed` is in
-    // metres a second, and `scale` the size compared with the model's.
+    // Call once a frame. Each of `wanted` covers the ones before it. `speed` is in metres
+    // a second, `scale` the size over the model's, and `tick_seconds` the simulation's.
     void update(std::span<const Playable> wanted, const Model& model, float speed, float scale,
-                float seconds);
+                float seconds, float tick_seconds);
 
     // As from Model::compute_pose, for this frame and the last.
     [[nodiscard]] const Pose& get_pose() const {
@@ -71,7 +71,7 @@ private:
 
     static void advance_parts(Track& track, float seconds);
     static void move_weights(Track& track, float seconds);
-    void start(Track& track, const Playable& wanted, const Model& model) const;
+    void start(Track& track, const Playable& wanted, const Model& model, float tick_seconds) const;
     void advance_steps(Part& part, const Model& model, float speed, float seconds);
     [[nodiscard]] std::vector<Layer> choose_layers(const Model& model) const;
 

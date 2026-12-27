@@ -10,6 +10,13 @@
 // character or walking object, and anything solid around it.
 namespace sim {
 
+// Around the line between two offsets from an object's position.
+struct Capsule {
+    world::Vec3 from;
+    world::Vec3 to;
+    float radius = 0.0F;
+};
+
 class Body {
 public:
     Body() = default;
@@ -47,8 +54,9 @@ public:
     [[nodiscard]] virtual float measure_clear_distance(const world::Position& from,
                                                        world::Vec3 offset, float radius) const = 0;
 
-    // Those its hit shape touched when the tick began.
-    [[nodiscard]] virtual std::vector<ObjectId> find_hits() const = 0;
+    // Finds the others that a hit shape touches, where they were when the tick began.
+    // The shape is relative to the feet.
+    [[nodiscard]] virtual std::vector<ObjectId> find_hits(const Capsule& shape) const = 0;
 };
 
 struct PathHit {

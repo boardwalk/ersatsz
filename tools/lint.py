@@ -31,7 +31,7 @@ def list_shaders() -> list[str]:
 SESSION_FILES = ["src/session/*.h", "src/session/*.cpp", "src/client/host_connection.*", "src/client/tape.*"]
 SEAM_HEADERS = {"game/seam.h", "game/simulation_types.h", "game/encoding.h"}
 SEAM_NAMES = {
-    "Input", "Inputs", "Rules", "Snapshot", "Entity", "Simulation", "Runtime", "kTicksPerSecond",
+    "Input", "Inputs", "Rules", "Snapshot", "Entity", "Simulation", "Runtime",
     "PartId", "Part", "get_part", "merge_inputs", "predict_input", "make_sample_input", "Change", "Look",
     "FollowerWorld",
     "create_follower_world", "can_encode", "MessageRestorer", "encode", "decode",
@@ -167,9 +167,9 @@ LINE_CEILINGS = {
     "checks/host/main.cpp": 2000,
     "build.py": 1150,
     "assets/interface/ui.luau": 1800,
-    "src/sim/sim.cpp": 1450,
+    "src/sim/sim.cpp": 1440,
     "src/game/host.cpp": 1250,
-    "src/client/seat.cpp": 1200,
+    "src/client/seat.cpp": 1100,
     "src/sim/objects.cpp": 1200,
     "src/interface/host.cpp": 1150,
     "src/land/map_land.cpp": 1150,

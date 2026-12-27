@@ -57,6 +57,11 @@ public:
     void receive();
     void send();
 
+    // Call with the host's rate once it is known.
+    void set_tick_rate(timing::TickRate tick_rate) {
+        client_.set_tick_rate(tick_rate);
+    }
+
     [[nodiscard]] bool is_connected() {
         return client_.get_connection() != nullptr;
     }

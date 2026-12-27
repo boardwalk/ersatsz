@@ -427,8 +427,8 @@ return nil
     return types;
 }
 
-Planner::Planner(WorldAccess& access, const std::filesystem::path& file)
-    : access_(access), state_(luaL_newstate()) {
+Planner::Planner(WorldAccess& access, const std::filesystem::path& file, timing::TickRate tick_rate)
+    : access_(access), state_(luaL_newstate()), tick_rate_(tick_rate) {
     load_script(file);
 }
 
@@ -574,8 +574,7 @@ void Planner::resume(int values) {
 void Planner::end_turn(double wait) {
     lua_unref(state_, turn_->ref);
     next_turns_[turn_->player] =
-        ticks_ + static_cast<std::uint64_t>(std::clamp(wait, 1.0, kMaxWaitSeconds) *
-                                            static_cast<double>(sim::kTicksPerSecond));
+        ticks_ + tick_rate_.convert_to_ticks(std::clamp(wait, 1.0, kMaxWaitSeconds));
     turn_->thread = nullptr;
 }
 

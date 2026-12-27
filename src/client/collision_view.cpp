@@ -22,8 +22,6 @@ constexpr render::Color kContactLines{1.0F, 0.02F, 0.02F};
 constexpr render::Color kHitLines{1.0F, 0.05F, 0.8F};
 constexpr render::Color kMissLines{0.35F, 0.1F, 0.45F};
 
-constexpr int kGhostTicks = static_cast<int>(sim::kTicksPerSecond);
-constexpr int kQueryTicks = kGhostTicks;
 // Whatever is this near to something that disappears leaves its outline too,
 // to show how they touched.
 constexpr float kGhostReach = 3.0F;
@@ -66,6 +64,8 @@ void CollisionView::update(const sim::Simulation& simulation, std::uint32_t view
         ground_.emplace(renderer_, render::Group::Lines, views);
         others_.emplace(renderer_, render::Group::LinesOnTop, views);
     }
+    // A second.
+    shown_ticks_ = static_cast<int>(simulation.get_tick_rate().get_per_second());
     const sim::Collisions collisions = simulation.get_collisions();
     update_ghosts(collisions.shapes);
     std::erase_if(swept_, [](Ghost& each) { return --each.ticks_left <= 0; });
@@ -98,13 +98,13 @@ void CollisionView::update(const sim::Simulation& simulation, std::uint32_t view
     for (const sim::Query& query : collisions.queries) {
         // A test made in every tick, such as for the ground, would leave a trail.
         const auto repeated = std::ranges::find_if(queries_, [&](const ShownQuery& each) {
-            return each.ticks_left == kQueryTicks - 1 && each.query.offset == query.offset &&
+            return each.ticks_left == shown_ticks_ - 1 && each.query.offset == query.offset &&
                    (each.query.shape == nullptr) == (query.shape == nullptr);
         });
         if (repeated != queries_.end()) {
             queries_.erase(repeated);
         }
-        queries_.push_back({.query = query, .ticks_left = kQueryTicks});
+        queries_.push_back({.query = query, .ticks_left = shown_ticks_});
     }
     for (const ShownQuery& each : queries_) {
         add_query(each.query, others);
@@ -182,7 +182,7 @@ void CollisionView::update_ghosts(const std::vector<sim::CollisionShape>& shapes
                 return measure_length(world::get_offset(each.place.position,
                                                         before.place.position)) < kGhostReach;
             })) {
-            ghosts_.push_back({.shape = before, .ticks_left = kGhostTicks});
+            ghosts_.push_back({.shape = before, .ticks_left = shown_ticks_});
         }
     }
     previous_.clear();
@@ -198,7 +198,7 @@ void CollisionView::add_swept(const sim::CollisionShape& shape) {
         return is_same_object(each.shape, shape) && place.quaternion == shape.place.quaternion &&
                measure_length(world::get_offset(place.position, shape.place.position)) == 0.0F;
     });
-    swept_.push_back({.shape = shape, .ticks_left = kGhostTicks});
+    swept_.push_back({.shape = shape, .ticks_left = shown_ticks_});
 }
 
 render::Instance CollisionView::make_outline(const sim::ShapeRef& shape,

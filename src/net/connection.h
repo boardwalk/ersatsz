@@ -4,6 +4,7 @@
 #include "net/compression.h"
 #include "net/datagrams.h"
 #include "net/noise.h"
+#include "timing/tick_rate.h"
 
 #include <cstdint>
 #include <deque>
@@ -45,6 +46,9 @@ public:
         must_reply_ = true;
     }
 
+    void set_tick_rate(timing::TickRate tick_rate) {
+        tick_rate_ = tick_rate;
+    }
     void set_keys(const Handshake::Keys& keys) {
         keys_ = keys;
     }
@@ -60,7 +64,7 @@ public:
     [[nodiscard]] std::vector<std::string> take_messages();
     [[nodiscard]] std::vector<std::string> take_loose_messages();
 
-    // Returns false if the packet is not from the other end.
+    // `now` counts ticks. Returns false if the packet is not from the other end.
     bool receive(std::string_view datagram, std::uint64_t now);
 
     // Returns a limited number, so large messages take several ticks.
@@ -112,6 +116,7 @@ private:
     [[nodiscard]] std::vector<Piece> write_stream(Writer& frames);
 
     std::uint64_t id_;
+    timing::TickRate tick_rate_;
     // The end of the outgoing stream, from the first byte that is not
     // confirmed.
     std::string unconfirmed_;
