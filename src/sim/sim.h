@@ -5,7 +5,7 @@
 #include "sim/collisions.h"
 #include "sim/object.h"
 #include "sim/objects.h"
-#include "timing/tick_rate.h"
+#include "sim/world_clock.h"
 #include "world/level.h"
 #include "world/pieces.h"
 #include "world/position.h"
@@ -104,16 +104,14 @@ public:
     // `ground_source` and `placed_source` add ground near characters as they
     // move, on top of `pieces`.
     explicit Simulation(const std::vector<world::Piece>& pieces, GroundSource ground_source = {},
-                        PlacedSource placed_source = {}, Kinds kinds = {},
-                        timing::TickRate tick_rate = {});
+                        PlacedSource placed_source = {}, Kinds kinds = {});
     ~Simulation();
     Simulation(const Simulation&) = delete;
     Simulation& operator=(const Simulation&) = delete;
     Simulation(Simulation&&) noexcept;
     Simulation& operator=(Simulation&&) noexcept;
 
-    // Call these three before anything else, for a saved world.
-    void set_tick(std::uint64_t tick);
+    // Call these two before anything else, for a saved world.
     void restore_objects(const ObjectsState& state);
     void set_storage(ColumnStorage& storage);
 
@@ -149,10 +147,12 @@ public:
 
     void step(const Inputs& inputs, const Rules& rules = {});
 
+    // Call between ticks.
+    void set_clock(const WorldClock& clock);
+    [[nodiscard]] const WorldClock& get_clock() const;
     [[nodiscard]] timing::TickRate get_tick_rate() const;
     [[nodiscard]] std::uint64_t get_tick() const;
-    // In seconds.
-    [[nodiscard]] double get_world_time() const;
+    [[nodiscard]] double get_world_time() const; // in seconds
     [[nodiscard]] std::vector<CharacterId> get_characters() const;
     // Also true for walking objects.
     [[nodiscard]] bool has_character(CharacterId id) const;

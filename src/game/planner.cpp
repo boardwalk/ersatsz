@@ -402,10 +402,9 @@ return nil
 }
 
 Planner::Planner(WorldAccess& access, script::SharedScripts scripts,
-                 dungeon::SharedGenerator dungeons, timing::TickRate tick_rate)
+                 dungeon::SharedGenerator dungeons)
     : access_(access), dungeons_(std::move(dungeons)),
-      machine_(std::make_unique<script::Machine>(kLog, std::move(scripts), "@planner")),
-      tick_rate_(tick_rate) {
+      machine_(std::make_unique<script::Machine>(kLog, std::move(scripts), "@planner")) {
     load_script();
 }
 
@@ -507,8 +506,7 @@ void Planner::resume(int values) {
 
 void Planner::end_turn(double wait) {
     lua_unref(machine_->get_state(), turn_->ref);
-    next_turns_[turn_->player] =
-        ticks_ + tick_rate_.convert_to_ticks(std::clamp(wait, 1.0, kMaxWaitSeconds));
+    next_turns_[turn_->player] = access_.get_world_time() + std::clamp(wait, 1.0, kMaxWaitSeconds);
     turn_->thread = nullptr;
 }
 
@@ -547,17 +545,17 @@ void Planner::continue_turn() {
 }
 
 void Planner::run_tick() {
-    ticks_ += 1;
     std::erase_if(abandoned_, [](const auto& waits) {
         const auto* spots = std::get_if<Spots>(&waits);
         const auto* way = std::get_if<Way>(&waits);
         return (spots == nullptr || spots->is_ready()) && (way == nullptr || way->is_ready());
     });
     if (!turn_) {
-        std::optional<std::pair<std::uint64_t, std::uint64_t>> next;
+        std::optional<std::pair<double, std::uint64_t>> next;
+        const double now = access_.get_world_time();
         for (const std::uint64_t player : access_.get_players()) {
             const std::pair due(next_turns_[player], player);
-            if (due.first <= ticks_ && (!next || due < *next)) {
+            if (due.first <= now && (!next || due < *next)) {
                 next = due;
             }
         }

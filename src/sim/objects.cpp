@@ -44,10 +44,10 @@ public:
         return self_;
     }
     [[nodiscard]] double get_world_time() const override {
-        return objects_.tick_rate_.convert_to_seconds(objects_.tick_);
+        return objects_.clock_.get_time(objects_.tick_);
     }
     [[nodiscard]] double get_seconds() const override {
-        return objects_.tick_rate_.get_seconds();
+        return objects_.clock_.tick_rate.get_seconds();
     }
 
     [[nodiscard]] std::optional<ObjectInfo> find_object(ObjectId id) const override {
@@ -280,9 +280,9 @@ ObjectsState unload_columns(ObjectsState state) {
     return state;
 }
 
-Objects::Objects(Kinds kinds, timing::TickRate tick_rate)
+Objects::Objects(Kinds kinds)
     : kinds_(std::make_shared<Kinds>(std::move(kinds))), own_storage_(make_memory_storage()),
-      storage_(own_storage_.get()), tick_rate_(tick_rate) {}
+      storage_(own_storage_.get()) {}
 
 Objects::~Objects() = default;
 
@@ -854,7 +854,7 @@ void Objects::give(const Give& given) {
         object.position = world::normalize(*position);
         const Kind* kind = find_kind(object);
         const double stays = kind != nullptr ? kind->get_decay_time(object.values) : kDecayTime;
-        set_value(object.values, kDecaysAt, tick_rate_.convert_to_seconds(tick_) + stays);
+        set_value(object.values, kDecaysAt, clock_.get_time(tick_) + stays);
     } else {
         object.owner = std::get<ObjectId>(given.destination);
         object.position = {};
@@ -960,7 +960,7 @@ void Objects::take_turns(std::uint64_t tick, std::map<ObjectId, Controls> contro
 }
 
 void Objects::remove_decayed() {
-    const double now = tick_rate_.convert_to_seconds(tick_);
+    const double now = clock_.get_time(tick_);
     std::vector<ObjectId> decayed;
     for (const world::Sector column : awake_) {
         for (const Object& object : columns_[column].objects) {

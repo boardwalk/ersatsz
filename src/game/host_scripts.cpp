@@ -65,15 +65,13 @@ void Host::check_for_scripts() {
 void Host::prepare_scripts(script::Scripts scripts) {
     keep_dungeon_scripts(scripts, *scripts_);
     const auto all = std::make_shared<const script::Scripts>(std::move(scripts));
-    const timing::TickRate tick_rate = simulation_->get_tick_rate();
     ComingScripts coming{
         .scripts = all,
         .client_scripts = choose_client_scripts(*all),
         .kinds = std::make_shared<sim::Kinds>(
             sim::load_kinds(all, simulation_->get_kinds()->version + 1)),
-        .planner = planner_ ? std::make_unique<Planner>(*planner_world_, all, dungeons_, tick_rate)
-                            : nullptr,
-        .due = simulation_->get_tick() + tick_rate.get_per_second(),
+        .planner = planner_ ? std::make_unique<Planner>(*planner_world_, all, dungeons_) : nullptr,
+        .due = simulation_->get_tick() + simulation_->get_tick_rate().get_per_second(),
     };
     logging::log_info(kLog, "read {} new scripts, version {}, for tick {}", all->size(),
                       coming.kinds->version, coming.due);

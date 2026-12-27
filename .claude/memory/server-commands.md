@@ -1,6 +1,6 @@
 ---
 name: server-commands
-description: "2026-12-27: agreed: a command-line client that logs in to a running server and sends commands, the tick rate as a fact of the world changed live, the trigger file removed; three steps, step 1 (the store tool respects the lock) built"
+description: "2026-12-27: agreed: a command-line client that logs in to a running server and sends commands, the tick rate as a fact of the world changed live, the trigger file removed; three steps, steps 1 and 2 built (the store tool respects the lock; the tick rate in the world)"
 metadata:
   type: project
 ---
@@ -15,6 +15,6 @@ Agreed with the user 2026-12-27. They wanted "some sort of generic pipe that let
 
 **The trigger file `assets/reload` is removed** once the client has `reload`, also for games played alone.
 
-**Steps, a commit each:** (1) the store tool refuses to write while a host has the world open: built 2026-12-27; at the user's asking the lock is inside `store::Store::open_to_write`, "so if we ever have a new tool, there's no forgetting to lock", and `open` gives a `const Store`; (2) the tick rate in the world, changed live inside the host; (3) the client, with `tick-rate`, the flags of accounts and `reload`.
+**Steps, a commit each:** (1) the store tool refuses to write while a host has the world open: built 2026-12-27; at the user's asking the lock is inside `store::Store::open_to_write`, "so if we ever have a new tool, there's no forgetting to lock", and `open` gives a `const Store`; (2) the tick rate in the world, changed live inside the host: built 2026-12-27; (3) the client, with `tick-rate`, the flags of accounts and `reload`.
 
 See [[tick-rate]], [[live-scripts]], [[permissions-with-accounts]].

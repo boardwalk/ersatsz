@@ -70,7 +70,7 @@ std::unique_ptr<session::Server> create_switching_host(script::SharedScripts fou
         return nullptr;
     }
     return std::make_unique<session::Server>(game::create_host(
-        std::move(made->level), std::nullopt, nullptr, check::get_scripts(), false, recipe, {},
+        std::move(made->level), std::nullopt, nullptr, check::get_scripts(), false, recipe,
         [found = std::move(found)] mutable { return std::exchange(found, nullptr); }));
 }
 

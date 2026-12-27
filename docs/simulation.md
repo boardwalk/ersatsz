@@ -81,14 +81,16 @@ Scripts choose between two kinds of time. The question is whether something shou
 - **Scripts never count turns or ticks,** so that they do not depend on how often they run. Times in scripts are in seconds. A script stores the world time when something began or is due, and compares it with `sim:get_seconds_since`. That rounds away the error of subtracting two world times, which would otherwise cost a turn now and then.
 - Something happens in the first turn after its time has come, not in an exact one. Whatever moves or grows goes on by `sim.turn_seconds`, the time that the turn covers.
 - **Awake time** is for what has to pause while nobody is near. Nothing needs it yet. The script stores the seconds left, and takes off `sim.turn_seconds` in each turn. A character's stops when its player leaves, and that of other objects when nobody is near. Held objects get no turns, so whoever holds them has to count.
-- **World time** is `sim:get_world_time()`, in seconds. Store the time when something is due, not how long is left, because a sleeping object cannot count. It is the simulation's tick divided by the tick rate, so every machine agrees on it.
+- **World time** is `sim:get_world_time()`, in seconds. Store the time when something is due, not how long is left, because a sleeping object cannot count. It is counted from the tick and the time of the last change of the tick rate (`src/sim/world_clock.h`), so every machine agrees on it.
 - The host saves it with the date (`world/time`, `src/game/world_time.h`), and adds the time that has passed when it opens the world again. After a crash, that covers the time since the last save. Without a saved world, the time starts at zero.
 
 ### Tick rate
 
-The simulation runs at 60 ticks a second unless the setting `host.tick_rate` says otherwise. Any whole number from 15 to 120 works (`src/timing/tick_rate.h`).
+Each world has its own tick rate, which is saved with it. A new world runs at 60 ticks a second. Any whole number from 15 to 120 works (`src/timing/tick_rate.h`).
 
-- A `sim::Simulation` gets its tick rate when it is made, and keeps it. The host reads the setting when a world starts, and tells its clients in `WorldInfo`. A client's own setting is not used when it joins.
+- `game::Host::set_tick_rate` changes it while the world runs. The host sends the change `ClockSet` between two ticks, like its other changes, so every machine changes at the same tick. A client that joins gets it before its first tick. Nothing calls it yet.
+- While the world is closed, set it with `ersatsz-store put FOLDER world/tick_rate 30`.
+- The simulation is the only one that keeps the rate. Everything else asks it each tick, such as the server's loop, the connections and the client's clock. A wait that was already counted in ticks, such as one for a lost packet, gets longer or shorter once.
 - More ticks make movement and hits finer and cost more processor time. Everything takes the same time and goes as far at every rate, except for rounding to whole ticks. The results are not exactly the same.
 - Code that means a time keeps it in seconds, and changes it to ticks with `TickRate::convert_to_ticks`. Only what is about the ticks themselves is counted in ticks, such as how many are spare or sent again.
 - Nothing passes through walls in a long tick, because everything that moves is swept along its way: characters by the physics engine, and what flies by `sim:find_path_hit`. A script that moves something with `sim:set_place` alone has to do that too.

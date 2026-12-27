@@ -153,6 +153,11 @@ template <typename Fields> void describe(Fields& fields, SiteRemoved& removed) {
 template <typename Fields> void describe(Fields& fields, ScriptsSwitched& switched) {
     fields("version", switched.version);
 }
+template <typename Fields> void describe(Fields& fields, ClockSet& set) {
+    fields("ticks_per_second", set.ticks_per_second);
+    fields("tick", set.tick);
+    fields("time", set.time);
+}
 template <typename Fields> void describe(Fields& fields, SiteComing& coming) {
     fields("number", coming.number);
     fields("placement", coming.placement);

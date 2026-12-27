@@ -55,7 +55,7 @@ The mannequin and its clips are from Quaternius' Universal Animation Library (`a
 
 ## Movement between frames
 
-The simulation runs at 60 ticks a second, or as `host.tick_rate` says, and everything that moves is drawn between its last two ticks: characters, and objects without a body, such as projectiles (`src/client/lying_objects.cpp`). A move faster than 120 m/s, which is 2 m in a tick at 60, is a jump, and is not blended.
+The simulation runs at 60 ticks a second, or at the rate of the world, and everything that moves is drawn between its last two ticks: characters, and objects without a body, such as projectiles (`src/client/lying_objects.cpp`). A move faster than 120 m/s, which is 2 m in a tick at 60, is a jump, and is not blended.
 
 FSR 3 needs to know how far each pixel moved. The renderer keeps the camera of the last frame for each view, and an instance that moves has its transform from the last frame. When a camera jumps, such as through a portal, FSR 3 starts again.
 

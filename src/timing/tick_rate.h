@@ -9,8 +9,8 @@
 
 namespace timing {
 
-// The ticks of a simulation in a second. A host chooses it at startup, and its
-// followers use the same one. Keep times in seconds, and convert them here.
+// The ticks of a simulation in a second. Each world has its own, which can
+// change while it runs. Keep times in seconds, and convert them here.
 class TickRate {
 public:
     static constexpr std::uint32_t kLowest = 15;

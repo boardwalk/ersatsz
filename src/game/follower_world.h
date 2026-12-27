@@ -24,7 +24,7 @@ sim::PlacedSource make_site_lookup(const places::PlacedSites& places);
 class FollowerWorld {
 public:
     FollowerWorld(world::Level level, const script::SharedScripts& scripts,
-                  std::uint32_t scripts_version, timing::TickRate tick_rate);
+                  std::uint32_t scripts_version);
 
     // Loads them, so that a later change can switch to them.
     void add_scripts(std::uint32_t version, const script::SharedScripts& scripts);

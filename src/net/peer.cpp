@@ -70,11 +70,17 @@ std::string make_refusal(std::uint64_t hello_id, Refusal reason) {
 } // namespace
 
 Server::Server(std::unique_ptr<Datagrams> datagrams, std::uint64_t build, std::uint64_t seed,
-               const KeyPair& own, std::size_t max_clients, std::string_view dictionary,
-               timing::TickRate tick_rate)
+               const KeyPair& own, std::size_t max_clients, std::string_view dictionary)
     : datagrams_(std::move(datagrams)),
       compressor_(dictionary.empty() ? nullptr : std::make_shared<Compressor>(dictionary)),
-      build_(build), own_(own), max_clients_(max_clients), chance_(seed), tick_rate_(tick_rate) {}
+      build_(build), own_(own), max_clients_(max_clients), chance_(seed) {}
+
+void Server::set_tick_rate(timing::TickRate tick_rate) {
+    tick_rate_ = tick_rate;
+    for (const auto& [id, client] : clients_) {
+        client->connection.set_tick_rate(tick_rate);
+    }
+}
 
 Server::~Server() {
     try {

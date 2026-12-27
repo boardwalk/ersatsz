@@ -36,8 +36,7 @@ public:
     // Only clients with the same `build` and `dictionary` can connect. Without
     // a dictionary, packets are not compressed.
     Server(std::unique_ptr<Datagrams> datagrams, std::uint64_t build, std::uint64_t seed,
-           const KeyPair& own, std::size_t max_clients = 64, std::string_view dictionary = {},
-           timing::TickRate tick_rate = {});
+           const KeyPair& own, std::size_t max_clients = 64, std::string_view dictionary = {});
     // Tells every client that it leaves.
     ~Server();
     Server(const Server&) = delete;
@@ -51,6 +50,9 @@ public:
         receive();
         send();
     }
+
+    // For how often `receive` and `send` are called.
+    void set_tick_rate(timing::TickRate tick_rate);
 
     // Returns connection ids since the last call. Disconnected ones can be
     // found until they are returned here.

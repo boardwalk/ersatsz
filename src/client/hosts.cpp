@@ -5,8 +5,6 @@
 #include "net/udp.h"
 #include "script/scripts.h"
 #include "session/transport.h"
-#include "settings/settings.h"
-#include "timing/tick_rate.h"
 #include "timing/timing.h"
 #include "work/work.h"
 
@@ -38,22 +36,6 @@ void request_stop(int /*signal*/) {
     stop_requested = true;
 }
 
-const settings::Section kSection("host",
-                                 "The worlds that this machine runs, for you or for others.");
-const settings::Number kTickRate(kSection, "tick_rate", float{timing::TickRate::kDefault},
-                                 float{timing::TickRate::kLowest},
-                                 float{timing::TickRate::kHighest},
-                                 "how many times a second the world moves on; less needs less of\n"
-                                 "the processor, and players who join always use the host's; a\n"
-                                 "change waits until you next start a world from the main menu",
-                                 settings::Reload::Live, settings::Digits::Whole);
-
-timing::TickRate choose_tick_rate() {
-    const timing::TickRate tick_rate(static_cast<std::uint32_t>(std::lround(kTickRate.get())));
-    logging::log_info(kLog, "the world runs at {} ticks a second", tick_rate.get_per_second());
-    return tick_rate;
-}
-
 } // namespace
 
 std::unique_ptr<session::Server> create_level_host(const game::Recipe& recipe, bool bot) {
@@ -62,9 +44,9 @@ std::unique_ptr<session::Server> create_level_host(const game::Recipe& recipe, b
     if (!made) {
         return nullptr;
     }
-    return std::make_unique<session::Server>(
-        game::create_host(std::move(made->level), std::nullopt, nullptr, scripts, bot, recipe,
-                          choose_tick_rate(), script::take_new_scripts));
+    return std::make_unique<session::Server>(game::create_host(std::move(made->level), std::nullopt,
+                                                               nullptr, scripts, bot, recipe,
+                                                               script::take_new_scripts));
 }
 
 std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool* already_open) {
@@ -87,10 +69,12 @@ std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool
     if (!opened) {
         return nullptr;
     }
+    logging::log_info(kLog, "the world runs at {} ticks a second",
+                      opened->state.tick_rate.get_per_second());
     // Use the level as the recipe makes it, as clients do.
     return std::make_unique<session::Server>(
         game::create_host(std::move(made->level), std::move(opened->state), std::move(made->map),
-                          scripts, false, recipe, choose_tick_rate(), script::take_new_scripts));
+                          scripts, false, recipe, script::take_new_scripts));
 }
 
 net::KeyPair load_or_create_keys(const std::optional<std::filesystem::path>& file) {
@@ -149,8 +133,6 @@ int run_server(std::unique_ptr<session::Server> host, const ListenAddress& addre
     session::HostTransport hosting(*host, std::move(socket), std::random_device()(), key_pair);
     std::signal(SIGINT, request_stop);
     std::signal(SIGTERM, request_stop);
-    const timing::TickRate tick_rate = host->get_simulation().get_tick_rate();
-    const timing::Duration tick = tick_rate.get_length();
     // When further behind than this, drop the ticks instead of catching up.
     constexpr std::chrono::milliseconds kMaxCatchUp(250);
     timing::Time next = timing::get_time();
@@ -163,6 +145,8 @@ int run_server(std::unique_ptr<session::Server> host, const ListenAddress& addre
         hosting.receive();
         const timing::Stopwatch stopwatch;
         host->run_tick();
+        // A tick can change the rate.
+        const timing::Duration tick = host->get_simulation().get_tick_rate().get_length();
         const timing::Duration ticked = stopwatch.get_elapsed();
         hosting.send();
         if (hosting.count_clients() != clients || host->count_players() != players) {

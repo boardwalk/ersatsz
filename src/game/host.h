@@ -52,6 +52,7 @@ struct WorldState {
     // As loaded, until the simulation takes them.
     std::optional<sim::ObjectsState> objects;
     double time = 0.0; // world time, in seconds
+    timing::TickRate tick_rate;
     std::unique_ptr<store::Store> store;
     std::unique_ptr<places::SiteStorage> stored_sites;
     // The sites that were placed since the last save, and since the world was opened.
@@ -87,7 +88,7 @@ public:
     // a level of its own. Remote clients build the level from `recipe`.
     Host(world::Level level, std::optional<WorldState> world,
          std::shared_ptr<const land::MapLand> map, script::SharedScripts scripts, bool bot,
-         Recipe recipe, timing::TickRate tick_rate, ScriptSource script_source);
+         Recipe recipe, ScriptSource script_source);
     ~Host() override;
     Host(const Host&) = delete;
     Host& operator=(const Host&) = delete;
@@ -98,6 +99,8 @@ public:
     [[nodiscard]] Simulation& get_simulation() override {
         return *simulation_;
     }
+    // For everyone, from the next tick on. A saved world keeps it.
+    void set_tick_rate(timing::TickRate tick_rate);
     // On a host with a saved world, a seat must log in before it can list or
     // play characters.
     void add_client(session::ClientId client) override;
@@ -207,6 +210,7 @@ private:
         std::uint64_t due = 0;
     };
     [[nodiscard]] static script::SharedScripts choose_client_scripts(script::Scripts scripts);
+    [[nodiscard]] ClockSet make_clock_change() const;
     void check_for_scripts();
     void prepare_scripts(script::Scripts scripts);
     void send_coming_scripts(session::ClientId client);
@@ -274,6 +278,6 @@ private:
 [[nodiscard]] std::unique_ptr<session::Game>
 create_host(world::Level level, std::optional<WorldState> world,
             std::shared_ptr<const land::MapLand> map, script::SharedScripts scripts, bool bot,
-            Recipe recipe = {}, timing::TickRate tick_rate = {}, ScriptSource script_source = {});
+            Recipe recipe = {}, ScriptSource script_source = {});
 
 } // namespace game

@@ -41,7 +41,6 @@ record::Value encode(const WorldInfo& world) {
     map.set("recipe", record::make_value(world.recipe));
     map.set("scripts", encode_scripts(*world.scripts));
     map.set("scripts_version", record::make_value(world.scripts_version));
-    map.set("ticks_per_second", record::make_value(world.ticks_per_second));
     return record::Value(std::move(map));
 }
 
@@ -49,12 +48,10 @@ bool decode(const record::Value& value, WorldInfo& world) {
     const auto* map = value.get_if<record::Map>();
     const record::Value* recipe = map != nullptr ? map->find("recipe") : nullptr;
     const record::Value* version = map != nullptr ? map->find("scripts_version") : nullptr;
-    const record::Value* rate = map != nullptr ? map->find("ticks_per_second") : nullptr;
     world.scripts = decode_scripts(map != nullptr ? map->find("scripts") : nullptr);
-    return world.scripts != nullptr && recipe != nullptr && version != nullptr && rate != nullptr &&
+    return world.scripts != nullptr && recipe != nullptr && version != nullptr &&
            record::read_value(*recipe, world.recipe) &&
-           record::read_value(*version, world.scripts_version) &&
-           record::read_value(*rate, world.ticks_per_second);
+           record::read_value(*version, world.scripts_version);
 }
 
 record::Value encode(const ScriptsComing& coming) {

@@ -139,14 +139,23 @@ struct ScriptsSwitched {
     std::uint32_t version = 0;
 };
 
+// A new tick rate from the next tick on. `tick` was the last one of the old rate, with
+// the world time `time`.
+struct ClockSet {
+    static constexpr std::string_view kName = "clock_set";
+    std::uint32_t ticks_per_second = timing::TickRate::kDefault;
+    std::uint64_t tick = 0;
+    double time = 0.0;
+};
+
 // Replaces all of the character's modes.
 struct ModesSet {
     static constexpr std::string_view kName = "modes_set";
     sim::CharacterId character = 0;
     std::uint8_t modes = 0;
 };
-using Change =
-    std::variant<CharacterAdded, CharacterRemoved, ColumnWoken, PartitionMessage, RequestMade,
-                 SiteComing, SiteAdded, SiteRemoved, ModesSet, IdsGranted, ScriptsSwitched>;
+using Change = std::variant<CharacterAdded, CharacterRemoved, ColumnWoken, PartitionMessage,
+                            RequestMade, SiteComing, SiteAdded, SiteRemoved, ModesSet, IdsGranted,
+                            ScriptsSwitched, ClockSet>;
 
 } // namespace game

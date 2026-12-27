@@ -750,9 +750,9 @@ constexpr std::string_view kFallsName = "falls";
 class Simulation::State final : public Bodies {
 public:
     State(const std::vector<world::Piece>& pieces, GroundSource ground, PlacedSource nearby,
-          Kinds kinds, timing::TickRate tick_rate)
-        : shared_(pieces, std::move(ground), std::move(nearby), tick_rate),
-          objects_(std::move(kinds), tick_rate) {
+          Kinds kinds)
+        : shared_(pieces, std::move(ground), std::move(nearby)), objects_(std::move(kinds)) {
+        set_clock({});
         objects_.set_bodies(*this);
     }
 
@@ -947,16 +947,13 @@ public:
         tick_ += 1;
     }
 
-    [[nodiscard]] timing::TickRate get_tick_rate() const {
-        return objects_.get_tick_rate();
+    void set_clock(const WorldClock& clock) {
+        objects_.set_clock(clock);
+        shared_.tick_seconds = static_cast<float>(clock.tick_rate.get_seconds());
     }
 
     [[nodiscard]] std::uint64_t get_tick() const {
         return tick_;
-    }
-
-    void set_tick(std::uint64_t tick) {
-        tick_ = tick;
     }
 
     [[nodiscard]] Collisions get_collisions() const {
@@ -1232,9 +1229,9 @@ private:
 };
 
 Simulation::Simulation(const std::vector<world::Piece>& pieces, GroundSource ground_source,
-                       PlacedSource placed_source, Kinds kinds, timing::TickRate tick_rate)
+                       PlacedSource placed_source, Kinds kinds)
     : state_(std::make_unique<State>(pieces, std::move(ground_source), std::move(placed_source),
-                                     std::move(kinds), tick_rate)) {}
+                                     std::move(kinds))) {}
 Simulation::~Simulation() = default;
 Simulation::Simulation(Simulation&&) noexcept = default;
 Simulation& Simulation::operator=(Simulation&&) noexcept = default;
@@ -1288,16 +1285,20 @@ void Simulation::step(const Inputs& inputs, const Rules& rules) {
     state_->step(inputs, rules);
 }
 
-void Simulation::set_tick(std::uint64_t tick) {
-    state_->set_tick(tick);
+void Simulation::set_clock(const WorldClock& clock) {
+    state_->set_clock(clock);
+}
+
+const WorldClock& Simulation::get_clock() const {
+    return state_->get_objects().get_clock();
 }
 
 timing::TickRate Simulation::get_tick_rate() const {
-    return state_->get_tick_rate();
+    return get_clock().tick_rate;
 }
 
 double Simulation::get_world_time() const {
-    return get_tick_rate().convert_to_seconds(get_tick());
+    return get_clock().get_time(get_tick());
 }
 
 std::uint64_t Simulation::get_tick() const {

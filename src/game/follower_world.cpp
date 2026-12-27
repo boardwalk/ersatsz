@@ -37,14 +37,14 @@ sim::GroundSource make_land_ground(const world::Land& land) {
 }
 
 FollowerWorld::FollowerWorld(world::Level level, const script::SharedScripts& scripts,
-                             std::uint32_t scripts_version, timing::TickRate tick_rate)
+                             std::uint32_t scripts_version)
     : level_(std::move(level)), site_maker_(std::make_shared<const dungeon::Generator>(scripts)) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? make_land_ground(*level_.land)
                                          : sim::GroundSource();
     simulation_ =
         std::make_unique<Simulation>(level_.pieces, ground, make_site_lookup(placed_sites_),
-                                     sim::load_kinds(scripts, scripts_version), tick_rate);
+                                     sim::load_kinds(scripts, scripts_version));
     // The host sends what a column contains as it wakes, and the ids it may
     // use.
     simulation_->set_storage(sim::get_empty_storage());
@@ -131,6 +131,12 @@ bool FollowerWorld::apply_change(const Change& change) {
         simulation_->grant_ids(ids->column, ids->range);
     } else if (const auto* switched = std::get_if<ScriptsSwitched>(&change)) {
         return replace_scripts(switched->version);
+    } else if (const auto* clock = std::get_if<ClockSet>(&change)) {
+        simulation_->set_clock({
+            .tick_rate = timing::TickRate(clock->ticks_per_second),
+            .tick = clock->tick,
+            .time = clock->time,
+        });
     } else if (const auto* site = std::get_if<SiteAdded>(&change)) {
         return put_site(*site);
     } else if (const auto* coming = std::get_if<SiteComing>(&change)) {
@@ -191,6 +197,7 @@ bool FollowerWorld::copy_from(const FollowerWorld& other) {
         update_sites();
     }
     simulation_->use_kinds(other.simulation_->get_kinds());
+    simulation_->set_clock(other.simulation_->get_clock());
     return simulation_->restore(other.simulation_->save());
 }
 

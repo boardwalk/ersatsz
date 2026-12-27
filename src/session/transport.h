@@ -57,7 +57,7 @@ public:
     void receive();
     void send();
 
-    // Call with the host's rate once it is known.
+    // Call with the host's rate once it is known, and when it changes.
     void set_tick_rate(timing::TickRate tick_rate) {
         client_.set_tick_rate(tick_rate);
     }

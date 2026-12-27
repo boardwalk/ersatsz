@@ -31,7 +31,7 @@ struct GroundShape {
 // Everything that partitions share. It does not change while they step.
 struct SharedShapes {
     SharedShapes(const std::vector<world::Piece>& pieces, GroundSource ground_,
-                 PlacedSource nearby_, timing::TickRate tick_rate);
+                 PlacedSource nearby_);
 
     [[nodiscard]] JPH::Ref<JPH::CharacterVirtualSettings>
     make_character_settings(CharacterId id) const;
@@ -52,7 +52,7 @@ struct SharedShapes {
 
     // Ordered to pack closely.
     JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
-    float tick_seconds;
+    float tick_seconds = 0.0F;
     GroundSource ground_source;
     PlacedSource placed_source;
     JPH::Ref<JPH::CharacterVirtualSettings> character_settings;

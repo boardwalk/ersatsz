@@ -36,12 +36,12 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 31;
+constexpr std::uint64_t kFormat = 32;
 constexpr const char* kWorldFolder = "world";
-// Held while the world is open.
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kObjectsKey = "world/objects";
 constexpr std::string_view kTimeKey = "world/time";
+constexpr std::string_view kTickRateKey = "world/tick_rate";
 constexpr std::string_view kSitePrefix = "site/";
 constexpr std::string_view kSiteColumnPrefix = "column_site/";
 constexpr std::string_view kNextSiteKey = "world/next_site";
@@ -182,6 +182,11 @@ bool read_world(WorldState& state) {
         SavedTime time;
         good = good && read_record(*bytes, time);
         state.time = get_time_now(time);
+    }
+    if (const std::optional<std::string> bytes = state.store->get(kTickRateKey)) {
+        std::uint32_t per_second = 0;
+        good = good && read_record(*bytes, per_second);
+        state.tick_rate = timing::TickRate(per_second);
     }
     // A new world has no number yet.
     const std::optional<std::string> realm = state.store->get(account::kRealmKey);
@@ -348,6 +353,9 @@ public:
         }
         return seen;
     }
+    [[nodiscard]] double get_world_time() const override {
+        return host_.simulation_->get_world_time();
+    }
     std::uint32_t add_site(const places::Placement& placement) override {
         const std::uint32_t number = placed_sites_.add(placement);
         host_.add_coming_site(number, placement);
@@ -362,7 +370,7 @@ private:
 
 Host::Host(world::Level level, std::optional<WorldState> world,
            std::shared_ptr<const land::MapLand> map, script::SharedScripts scripts, bool bot,
-           Recipe recipe, timing::TickRate tick_rate, ScriptSource script_source)
+           Recipe recipe, ScriptSource script_source)
     : map_(std::move(map)), level_(std::move(level)), recipe_(std::move(recipe)),
       scripts_(std::move(scripts)), client_scripts_(choose_client_scripts(*scripts_)),
       script_source_(std::move(script_source)),
@@ -374,7 +382,7 @@ Host::Host(world::Level level, std::optional<WorldState> world,
     simulation_ = std::make_unique<sim::Simulation>(level_.pieces, ground,
                                                     world_ ? game::make_site_lookup(*world_->places)
                                                            : sim::PlacedSource(),
-                                                    sim::load_kinds(scripts_), tick_rate);
+                                                    sim::load_kinds(scripts_));
     // Followers need to know what each column wakes with.
     columns_ = std::make_unique<ColumnStore>(
         world_ && world_->store ? world_->store.get() : nullptr, world_ ? world_->time : 0.0,
@@ -394,7 +402,7 @@ Host::Host(world::Level level, std::optional<WorldState> world,
     });
     // The messages below create nothing that a saved world already has.
     if (world_) {
-        simulation_->set_tick(tick_rate.convert_to_ticks(world_->time));
+        simulation_->set_clock({.tick_rate = world_->tick_rate, .tick = 0, .time = world_->time});
         if (const std::optional<sim::ObjectsState> kept = std::exchange(world_->objects, {})) {
             simulation_->restore_objects(*kept);
         }
@@ -405,7 +413,7 @@ Host::Host(world::Level level, std::optional<WorldState> world,
             absent_trails_ = load_trails(*world_->store);
         }
         planner_world_ = std::make_unique<PlannerWorld>(*this, *level_.land, *world_->places);
-        planner_ = std::make_unique<Planner>(*planner_world_, scripts_, dungeons_, tick_rate);
+        planner_ = std::make_unique<Planner>(*planner_world_, scripts_, dungeons_);
     }
 }
 
@@ -420,7 +428,6 @@ void Host::add_client(session::ClientId client) {
         .level = level_,
         .scripts = client_scripts_,
         .scripts_version = simulation_->get_kinds()->version,
-        .ticks_per_second = simulation_->get_tick_rate().get_per_second(),
     };
     if (info.level.land) {
         info.level.land->holes.clear();
@@ -483,6 +490,28 @@ void Host::finish_tick() {
         !players_.empty()) {
         save();
     }
+}
+
+void Host::set_tick_rate(timing::TickRate tick_rate) {
+    if (tick_rate == simulation_->get_tick_rate()) {
+        return;
+    }
+    simulation_->set_clock({
+        .tick_rate = tick_rate,
+        .tick = simulation_->get_tick(),
+        .time = simulation_->get_world_time(),
+    });
+    report_change(make_clock_change(), std::nullopt);
+    logging::log_info(kLog, "the world now runs at {} ticks a second", tick_rate.get_per_second());
+}
+
+ClockSet Host::make_clock_change() const {
+    const sim::WorldClock& clock = simulation_->get_clock();
+    return {
+        .ticks_per_second = clock.tick_rate.get_per_second(),
+        .tick = clock.tick,
+        .time = clock.time,
+    };
 }
 
 // There is no server yet during construction.
@@ -1083,6 +1112,8 @@ void Host::save() {
     }
     batch.put(std::string(kNextSiteKey), encode_record(world_->places->get_next_number()));
     batch.put(std::string(kTimeKey), encode_record(make_saved_time(simulation_->get_world_time())));
+    batch.put(std::string(kTickRateKey),
+              encode_record(simulation_->get_tick_rate().get_per_second()));
     batch.put(std::string(kObjectsKey),
               encode_record(sim::unload_columns(simulation_->save().objects)));
     columns_->save(batch, simulation_->get_column_contents(), lost);
@@ -1147,9 +1178,9 @@ void Host::update_trail(ActivePlayer& active) {
 std::unique_ptr<session::Game> create_host(world::Level level, std::optional<WorldState> world,
                                            std::shared_ptr<const land::MapLand> map,
                                            script::SharedScripts scripts, bool bot, Recipe recipe,
-                                           timing::TickRate tick_rate, ScriptSource script_source) {
+                                           ScriptSource script_source) {
     return std::make_unique<Host>(std::move(level), std::move(world), std::move(map),
-                                  std::move(scripts), bot, std::move(recipe), tick_rate,
+                                  std::move(scripts), bot, std::move(recipe),
                                   std::move(script_source));
 }
 

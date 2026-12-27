@@ -6,7 +6,6 @@
 #include "places/spots.h"
 #include "places/trail.h"
 #include "script/scripts.h"
-#include "timing/tick_rate.h"
 #include "work/work.h"
 #include "world/level.h"
 #include "world/position.h"
@@ -57,12 +56,12 @@ public:
         // The places players have seen near a point. `reach` is in cells.
         [[nodiscard]] virtual places::Viewpoints find_remembered(world::Cell near,
                                                                  std::int32_t reach) const = 0;
+        [[nodiscard]] virtual double get_world_time() const = 0;
         // Returns the number of the new site.
         virtual std::uint32_t add_site(const places::Placement& placement) = 0;
     };
 
-    Planner(WorldAccess& access, script::SharedScripts scripts, dungeon::SharedGenerator dungeons,
-            timing::TickRate tick_rate = {});
+    Planner(WorldAccess& access, script::SharedScripts scripts, dungeon::SharedGenerator dungeons);
     ~Planner();
     Planner(const Planner&) = delete;
     Planner& operator=(const Planner&) = delete;
@@ -112,10 +111,8 @@ private:
     std::unique_ptr<script::Machine> machine_;
     int step_ref_ = 0;
     int world_ref_ = 0;
-    timing::TickRate tick_rate_;
-    std::uint64_t ticks_ = 0;
-    // The tick when each player's next turn is due.
-    std::map<std::uint64_t, std::uint64_t> next_turns_;
+    // The world time when each player's next turn is due.
+    std::map<std::uint64_t, double> next_turns_;
     std::unique_ptr<Turn> turn_;
     // Destroying unfinished work would block, so it is kept until done.
     std::vector<std::variant<std::monostate, Spots, Way>> abandoned_;

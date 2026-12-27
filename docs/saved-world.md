@@ -11,6 +11,7 @@ Numbers in keys have ten digits, so that keys sort by number. Values are encoded
 | `world/next_site` | The number of the next site. Numbers are never reused. |
 | `world/objects` | What the simulation keeps besides the objects themselves: unused ids, and messages not handled yet (`sim::ObjectsState`). |
 | `world/time` | The world time in seconds, and the date when it was saved (`game::SavedTime`). |
+| `world/tick_rate` | The ticks a second. 60 if it is missing. |
 | `account/NAME` | An account (`account::Account`). |
 | `world/forget_times` | The sleeping columns that are to be forgotten, each with the world time when. See Forgetting. |
 | `column/EAST/SOUTH` | The contents of a column of sectors, if it has any (`sim::ColumnContents`), and whether it was forgotten. Read when the column wakes. |

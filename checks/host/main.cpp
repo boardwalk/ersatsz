@@ -33,6 +33,7 @@
 #include "sim/encoding.h"
 #include "sim/sim.h"
 #include "store/store.h"
+#include "tick_rate_checks.h"
 #include "timing/timing.h"
 #include "wires.h"
 #include "world/level.h"
@@ -1680,6 +1681,9 @@ public:
                                                      std::int32_t /*reach*/) const override {
         return {};
     }
+    [[nodiscard]] double get_world_time() const override {
+        return 0.0;
+    }
     std::uint32_t add_site(const places::Placement& placement) override {
         return placed_sites_.add(placement);
     }
@@ -1969,6 +1973,8 @@ int run(const char* map_path) {
     hostcheck::check_forgetting(map, keep.get_path());
     keep.clear();
     hostcheck::check_characters(map);
+    hostcheck::check_tick_rate_changed(map, keep.get_path());
+    keep.clear();
     check_sites(map, keep.get_path());
     keep.clear();
     check_site_range(map);

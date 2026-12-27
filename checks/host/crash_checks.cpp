@@ -104,14 +104,13 @@ void check_world_time(const std::shared_ptr<const land::MapLand>& map,
         expect(false, "a closed world opens again");
         return;
     }
+    again->state.tick_rate = kOtherRate;
     session::Server host(game::create_host(std::move(again->level), std::move(again->state), map,
-                                           check::get_scripts(), false, game::Recipe(),
-                                           kOtherRate));
+                                           check::get_scripts(), false));
     const std::uint64_t now = host.get_simulation().get_tick();
     const double time = host.get_simulation().get_world_time();
     expect(*closed_at == 1.5 && time >= *closed_at + kHour && time < *closed_at + (2 * kHour),
            "the time of a world goes on while it is closed, also with another tick rate");
-    // A distant client starts with a tick this high.
     Far far(host, {.delay = 3, .jitter = 1, .loss = 0.05F, .seed = 4});
     far.lag.get_link()->to_host.emplace_back(
         game::Login{.seat = 1, .name = "ann", .proof = {1, 2, 3}});

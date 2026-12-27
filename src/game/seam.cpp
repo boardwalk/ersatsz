@@ -9,11 +9,9 @@ namespace game {
 
 std::unique_ptr<FollowerWorld> create_follower_world(const session::HostMessage& message) {
     const auto* world = std::get_if<WorldInfo>(&message);
-    return world != nullptr
-               ? std::make_unique<FollowerWorld>(world->level, world->scripts,
-                                                 world->scripts_version,
-                                                 timing::TickRate(world->ticks_per_second))
-               : nullptr;
+    return world != nullptr ? std::make_unique<FollowerWorld>(world->level, world->scripts,
+                                                              world->scripts_version)
+                            : nullptr;
 }
 
 void prepare_follower_world(FollowerWorld& world, const session::HostMessage& message) {

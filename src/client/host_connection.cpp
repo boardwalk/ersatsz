@@ -37,21 +37,14 @@ const logging::Tag kLog("client.host_connection");
 
 class Pacer {
 public:
-    explicit Pacer(timing::TickRate tick_rate = {}) : tick_rate_(tick_rate) {}
-
-    void set_tick_rate(timing::TickRate tick_rate) {
-        tick_rate_ = tick_rate;
-    }
-
     // Drops ticks that are long overdue instead of catching up.
-    void wait() {
-        const timing::Duration tick = tick_rate_.get_length();
+    void wait(timing::TickRate tick_rate) {
+        const timing::Duration tick = tick_rate.get_length();
         std::this_thread::sleep_until(due_);
         due_ = std::max(due_ + tick, timing::get_time() - (10 * tick));
     }
 
 private:
-    timing::TickRate tick_rate_;
     timing::Time due_ = timing::get_time();
 };
 
@@ -131,7 +124,7 @@ public:
         if (socket) {
             remote_clients_.emplace(*host_, std::move(socket), std::random_device()(), keys_);
             if (pace) {
-                pacer_.emplace(host_->get_simulation().get_tick_rate());
+                pacer_.emplace();
             }
         }
     }
@@ -157,7 +150,7 @@ public:
         }
         send_looks(*host_->get_link(), looks);
         if (pacer_) {
-            pacer_->wait();
+            pacer_->wait(host_->get_simulation().get_tick_rate());
         }
         if (remote_clients_) {
             remote_clients_->receive();
@@ -239,7 +232,7 @@ public:
         if (socket) {
             remote_clients_.emplace(*host_, std::move(socket), std::random_device()(), keys_);
             if (options.keep_time) {
-                pacer_.emplace(host_->get_simulation().get_tick_rate());
+                pacer_.emplace();
             }
         }
         // Run until the host's first snapshot has made the round trip.
@@ -273,7 +266,7 @@ public:
         ahead_.run_tick(asked);
         lag_.advance();
         if (pacer_) {
-            pacer_->wait();
+            pacer_->wait(host_->get_simulation().get_tick_rate());
         }
         if (remote_clients_) {
             remote_clients_->receive();
@@ -356,8 +349,6 @@ public:
         run_tick({}, {});
         waited_ticks_ += 1;
         if (has_simulation()) {
-            joining_.set_tick_rate(get_tick_rate());
-            pacer_.set_tick_rate(get_tick_rate());
             // Trust the first key seen at an address.
             if (!known_key_ && joining_.get_host_key()) {
                 save_known_key(setup.user_folder, address_, *joining_.get_host_key());
@@ -426,7 +417,7 @@ public:
     void run_tick(const std::map<session::Seat, game::Input>& asked,
                   const std::map<session::Seat, game::Look>& looks) override {
         if (keep_time_) {
-            pacer_.wait();
+            pacer_.wait(has_simulation() ? get_tick_rate() : timing::TickRate());
         }
         if (tape_) {
             tape_->begin_tick();
@@ -436,6 +427,9 @@ public:
         messages_.append_range(std::views::as_rvalue(ahead_.receive_messages()));
         send_looks(*joining_.get_link(), looks);
         ahead_.run_tick(asked);
+        if (has_simulation()) {
+            joining_.set_tick_rate(get_tick_rate());
+        }
         joining_.send();
         if (tape_) {
             tape_->add_prediction(asked, looks);

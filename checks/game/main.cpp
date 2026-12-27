@@ -288,8 +288,9 @@ int step(lua_State* L) {
 
 int skip_seconds(lua_State* L) {
     sim::Simulation& simulation = get_world(L).simulation;
-    const std::uint64_t ticks = simulation.get_tick_rate().convert_to_ticks(luaL_checknumber(L, 2));
-    simulation.set_tick(simulation.get_tick() + ticks);
+    sim::WorldClock clock = simulation.get_clock();
+    clock.time += luaL_checknumber(L, 2);
+    simulation.set_clock(clock);
     return 0;
 }
 

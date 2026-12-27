@@ -102,6 +102,7 @@ std::vector<Change> Host::collect_follower_changes(session::ClientId client,
     std::vector<Change> changes;
     // It may have been told of a switch since its world, or have missed one.
     if (all) {
+        changes.emplace_back(make_clock_change());
         changes.emplace_back(ScriptsSwitched{.version = simulation_->get_kinds()->version});
     }
     for (const std::uint32_t number : sites.followed) {

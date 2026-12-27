@@ -42,7 +42,9 @@ public:
     }
     // Lets world time pass, as while the world is closed.
     void wait(std::uint64_t ticks) {
-        simulation_.set_tick(simulation_.get_tick() + ticks);
+        sim::WorldClock clock = simulation_.get_clock();
+        clock.time += clock.tick_rate.convert_to_seconds(ticks);
+        simulation_.set_clock(clock);
         step(2);
     }
     void take() {

@@ -86,7 +86,6 @@ struct WorldInfo {
     world::Level level;
     script::SharedScripts scripts;
     std::uint32_t scripts_version = 0;
-    std::uint32_t ticks_per_second = timing::TickRate::kDefault;
 };
 
 // The scripts that a ScriptsSwitched will soon change to.
