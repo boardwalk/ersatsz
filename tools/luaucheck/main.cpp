@@ -45,8 +45,10 @@ constexpr const char* kGame = "assets";
 constexpr std::array kSameEverywhere = {
     "assets/kinds/",
     "assets/dungeon/",
+    "assets/planner.luau",
     "checks/small_game/kinds/",
     "checks/small_game/dungeon/",
+    "checks/small_game/planner.luau",
 };
 constexpr const char* kInterface = "assets/interface";
 // The checks of the game's scripts, with types written by hand.

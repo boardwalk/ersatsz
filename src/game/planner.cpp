@@ -2,14 +2,13 @@
 
 #include "logging/logging.h"
 #include "lua.h"
-#include "luacode.h"
 #include "lualib.h"
+#include "script/machine.h"
 #include "sim/sim.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdlib>
 #include <new>
 #include <ranges>
 #include <string_view>
@@ -30,25 +29,11 @@ constexpr int kSpotTag = 4;
 
 // In metres. Players walk there, and all the land within it is searched.
 constexpr double kMaxSearchDistance = 4000.0;
-constexpr double kRetrySeconds = 10.0;
 constexpr double kMaxWaitSeconds = 3600.0;
 
 std::int32_t convert_to_cells(double metres) {
     return static_cast<std::int32_t>(std::lround(std::clamp(metres, 0.0, kMaxSearchDistance) *
                                                  static_cast<double>(world::kCellsPerMetre)));
-}
-
-int print(lua_State* L) {
-    std::string line;
-    const int count = lua_gettop(L);
-    for (int i = 1; i <= count; ++i) {
-        std::size_t size = 0;
-        const char* text = luaL_tolstring(L, i, &size);
-        line.append(i > 1 ? "\t" : "").append(text, size);
-        lua_pop(L, 1);
-    }
-    logging::log_info(kLog, "{}", line);
-    return 0;
 }
 
 template <typename T> void push(lua_State* L, int tag, T value) {
@@ -105,16 +90,6 @@ bool is_inside(const world::Box& box, world::Cell at) {
     const world::Cell in = at - box.low;
     return in.x >= 0 && in.x < box.size.x && in.y >= 0 && in.y < box.size.y && in.z >= 0 &&
            in.z < box.size.z;
-}
-
-// Scripts require "@planner" only for its types, so this returns nil.
-int require(lua_State* L) {
-    const char* path = luaL_checkstring(L, 1);
-    if (std::string_view(path) != "@planner") {
-        luaL_error(L, "require: %s does not exist; the planner can use @planner", path);
-    }
-    lua_pushnil(L);
-    return 1;
 }
 
 } // namespace
@@ -426,22 +401,16 @@ return nil
     return types;
 }
 
-Planner::Planner(WorldAccess& access, const script::SharedScripts& scripts,
+Planner::Planner(WorldAccess& access, script::SharedScripts scripts,
                  dungeon::SharedGenerator dungeons, timing::TickRate tick_rate)
-    : access_(access), dungeons_(std::move(dungeons)), state_(luaL_newstate()),
+    : access_(access), dungeons_(std::move(dungeons)),
+      machine_(std::make_unique<script::Machine>(kLog, std::move(scripts), "@planner")),
       tick_rate_(tick_rate) {
-    load_script(scripts);
+    load_script();
 }
 
 Planner::~Planner() {
     turn_.reset();
-    lua_close(state_);
-}
-
-void Planner::report_once(const std::string& what) {
-    if (reported_[what]++ == 0) {
-        logging::log_error(kLog, "{}", what);
-    }
 }
 
 std::optional<std::uint32_t> Planner::fill_spot(SpotState& held) {
@@ -468,19 +437,9 @@ std::optional<std::uint32_t> Planner::fill_spot(SpotState& held) {
     return number;
 }
 
-void Planner::load_script(const script::SharedScripts& scripts) {
-    lua_State* L = state_;
+void Planner::load_script() {
+    lua_State* L = machine_->get_state();
     lua_callbacks(L)->userdata = this;
-    luaL_openlibs(L);
-    lua_pushcfunction(L, print, "print");
-    lua_setglobal(L, "print");
-    lua_pushcfunction(L, require, "require");
-    lua_setglobal(L, "require");
-    // Scripts may not start coroutines, because turns wait by yielding.
-    for (const char* library : {"os", "debug", "coroutine"}) {
-        lua_pushnil(L);
-        lua_setglobal(L, library);
-    }
     lua_setuserdatadtor(L, kSpotTag, [](lua_State* /*L*/, void* spot) {
         static_cast<std::shared_ptr<SpotState>*>(spot)->~shared_ptr();
     });
@@ -506,47 +465,29 @@ void Planner::load_script(const script::SharedScripts& scripts) {
     lua_setreadonly(L, -1, 1);
     world_ref_ = lua_ref(L, -1);
     lua_pop(L, 1);
-    luaL_sandbox(L);
 
-    const auto script = scripts->find("planner");
-    if (script == scripts->end()) {
-        report_once("there is no planner.luau, so nothing will be placed");
-        return;
-    }
-    const std::string& source = script->second;
-    std::size_t size = 0;
-    char* bytecode = luau_compile(source.data(), source.size(), nullptr, &size);
-    const int loaded = luau_load(L, "=planner.luau", bytecode, size, 0);
-    std::free(bytecode); // NOLINT(*-no-malloc, *-owning-memory): Luau's to free so.
-    if (loaded != 0 || lua_pcall(L, 0, 1, 0) != LUA_OK) {
-        const char* message = lua_tostring(L, -1);
-        report_once(message != nullptr ? message : "planner.luau could not be run");
-        lua_settop(L, 0);
-        return;
-    }
+    machine_->run("planner");
     if (lua_istable(L, -1)) {
         lua_getfield(L, -1, "step");
     }
-    if (lua_isfunction(L, -1)) {
-        step_ref_ = lua_ref(L, -1);
-    } else {
-        report_once("planner.luau does not return a table with a step function, so nothing will be "
-                    "placed");
+    if (!lua_isfunction(L, -1)) {
+        machine_->stop("planner.luau does not return a table with a step function");
     }
+    step_ref_ = lua_ref(L, -1);
     lua_settop(L, 0);
 }
 
 void Planner::start_turn(std::uint64_t player) {
-    lua_State* thread = lua_newthread(state_);
+    lua_State* thread = lua_newthread(machine_->get_state());
     turn_ = std::make_unique<Turn>(Turn{
         .player = player,
         .thread = thread,
-        .ref = lua_ref(state_, -1),
+        .ref = lua_ref(machine_->get_state(), -1),
         .pending = {},
         .way_target = nullptr,
         .placed_count = 0,
     });
-    lua_pop(state_, 1);
+    lua_pop(machine_->get_state(), 1);
     lua_getref(thread, step_ref_);
     push(thread, kPlayerTag, player);
     lua_getref(thread, world_ref_);
@@ -557,14 +498,7 @@ void Planner::start_turn(std::uint64_t player) {
 // its stack.
 void Planner::resume(int values) {
     lua_State* thread = turn_->thread;
-    const int status = lua_resume(thread, nullptr, values);
-    if (status == LUA_YIELD) {
-        return;
-    }
-    if (status != LUA_OK) {
-        const char* message = lua_tostring(thread, -1);
-        report_once(message != nullptr ? message : "the script failed without a message");
-        end_turn(kRetrySeconds);
+    if (!machine_->resume(thread, values)) {
         return;
     }
     end_turn(lua_gettop(thread) > 0 && lua_isnumber(thread, -1) != 0 ? lua_tonumber(thread, -1)
@@ -572,7 +506,7 @@ void Planner::resume(int values) {
 }
 
 void Planner::end_turn(double wait) {
-    lua_unref(state_, turn_->ref);
+    lua_unref(machine_->get_state(), turn_->ref);
     next_turns_[turn_->player] =
         ticks_ + tick_rate_.convert_to_ticks(std::clamp(wait, 1.0, kMaxWaitSeconds));
     turn_->thread = nullptr;
@@ -619,9 +553,6 @@ void Planner::run_tick() {
         const auto* way = std::get_if<Way>(&waits);
         return (spots == nullptr || spots->is_ready()) && (way == nullptr || way->is_ready());
     });
-    if (step_ref_ == 0) {
-        return;
-    }
     if (!turn_) {
         std::optional<std::pair<std::uint64_t, std::uint64_t>> next;
         for (const std::uint64_t player : access_.get_players()) {
@@ -645,7 +576,7 @@ void Planner::run_tick() {
 int Planner::run_turns_for(std::uint64_t player) {
     int placed = 0;
     // Let another player's turn finish first.
-    while (step_ref_ != 0) {
+    while (true) {
         const bool is_own_turn = !turn_ || turn_->player == player;
         if (!turn_) {
             start_turn(player);
@@ -666,7 +597,7 @@ void Planner::remove_player(std::uint64_t player) {
     next_turns_.erase(player);
     if (turn_ && turn_->player == player) {
         abandoned_.push_back(std::move(turn_->pending));
-        lua_unref(state_, turn_->ref);
+        lua_unref(machine_->get_state(), turn_->ref);
         turn_.reset();
     }
 }

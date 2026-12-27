@@ -20,6 +20,9 @@
 #include <vector>
 
 struct lua_State;
+namespace script {
+class Machine;
+} // namespace script
 
 // Runs the host's script `planner`, which places things near players. Turns
 // run one at a time, but slow searches run in the background.
@@ -54,9 +57,8 @@ public:
         virtual std::uint32_t add_site(const places::Placement& placement) = 0;
     };
 
-    // If the script cannot run, this logs an error and never places anything.
-    Planner(WorldAccess& access, const script::SharedScripts& scripts,
-            dungeon::SharedGenerator dungeons, timing::TickRate tick_rate = {});
+    Planner(WorldAccess& access, script::SharedScripts scripts, dungeon::SharedGenerator dungeons,
+            timing::TickRate tick_rate = {});
     ~Planner();
     Planner(const Planner&) = delete;
     Planner& operator=(const Planner&) = delete;
@@ -93,18 +95,17 @@ private:
     };
     struct ScriptApi;
 
-    void load_script(const script::SharedScripts& scripts);
+    void load_script();
     void start_turn(std::uint64_t player);
     [[nodiscard]] bool is_ready() const;
     void continue_turn();
     void resume(int values);
     void end_turn(double wait);
-    void report_once(const std::string& what);
     std::optional<std::uint32_t> fill_spot(SpotState& held);
 
     WorldAccess& access_;
     dungeon::SharedGenerator dungeons_;
-    lua_State* state_;
+    std::unique_ptr<script::Machine> machine_;
     int step_ref_ = 0;
     int world_ref_ = 0;
     timing::TickRate tick_rate_;
@@ -114,8 +115,6 @@ private:
     std::unique_ptr<Turn> turn_;
     // Destroying unfinished work would block, so it is kept until done.
     std::vector<std::variant<std::monostate, Spots, Way>> abandoned_;
-    // Counts each error, to log it only once.
-    std::map<std::string, int> reported_;
 };
 
 } // namespace game

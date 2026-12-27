@@ -1725,19 +1725,6 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map) {
                apart,
            "a planner places nothing where something was placed after it searched");
 
-    // One script raises an error, and the other does not exist.
-    Stood failing(land, opened->level.start);
-    game::Planner fails(failing, script("world:find({ 'castle' }, player.at, 400, 550)"),
-                        check::get_dungeons());
-    game::Planner none(failing, std::make_shared<const script::Scripts>(), check::get_dungeons());
-    for (int tick = 0; tick < 700; ++tick) {
-        fails.run_tick();
-        none.run_tick();
-    }
-    expect(fails.run_turns_for(1) == 0 && none.run_turns_for(1) == 0 &&
-               failing.get_placed_sites().get_sites().empty(),
-           "a planner with a broken or missing script places nothing");
-
     // The player leaves during the search.
     Stood leaving(land, opened->level.start);
     game::Planner left(leaving, script(R"(

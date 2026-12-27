@@ -9,9 +9,9 @@
 #include <string>
 #include <string_view>
 
-// Runs Luau scripts that must do the same on every machine: the kinds of the
-// simulation, and the generator of dungeons. They are part of the game, so an
-// error in one stops it, as it cannot do without what the script should do.
+// Runs the game's Luau scripts: the kinds of the simulation, the generator of dungeons
+// and the planner. They do the same on every machine. An error in one stops the game,
+// as it cannot do without what the script should do.
 namespace script {
 
 class Machine {
@@ -38,6 +38,10 @@ public:
 
     // Calls the function under `count` arguments.
     void call(int count, int results) const;
+
+    // Runs a thread of the state with `count` values from its stack, until it ends or
+    // waits. Returns true if it ended.
+    [[nodiscard]] bool resume(lua_State* thread, int count) const;
 
     // Logs the error and ends the program.
     [[noreturn]] void stop(std::string_view what) const;

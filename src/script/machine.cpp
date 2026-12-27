@@ -38,7 +38,9 @@ Machine::Machine(const logging::Tag& tag, SharedScripts scripts, std::string typ
     lua_pushlightuserdata(L, this);
     lua_pushcclosure(L, require, "require", 1);
     lua_setglobal(L, "require");
-    for (const char* gone : {"os", "debug"}) {
+    // The program waits for some scripts by letting them yield, so none may start its own
+    // coroutines.
+    for (const char* gone : {"os", "debug", "coroutine"}) {
         lua_pushnil(L);
         lua_setglobal(L, gone);
     }
@@ -70,6 +72,15 @@ void Machine::call(int count, int results) const {
         stop(message != nullptr ? message : "no message");
     }
     lua_remove(L, handler);
+}
+
+bool Machine::resume(lua_State* thread, int count) const {
+    const int status = lua_resume(thread, nullptr, count);
+    if (status != LUA_OK && status != LUA_YIELD) {
+        luaL_traceback(state_, thread, luaL_tolstring(thread, -1, nullptr), 0);
+        stop(lua_tostring(state_, -1));
+    }
+    return status == LUA_OK;
 }
 
 void Machine::stop(std::string_view what) const {
