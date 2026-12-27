@@ -16,7 +16,8 @@ namespace session {
 struct PredictionStats {
     std::uint64_t confirmed = 0;
     std::uint64_t predicted = 0;
-    std::uint64_t rollbacks = 0;
+    // About inputs, such as one that came late. News from the host is not a guess.
+    std::uint64_t wrong_guesses = 0;
     std::uint64_t repeated_ticks = 0;
     std::uint64_t mismatches = 0;
 };

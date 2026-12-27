@@ -461,7 +461,7 @@ void check_prediction_alone() {
     }
     const session::PredictionStats after = far.ahead.get_stats();
     const Far::Alike alike = far.compare_ticks(from);
-    expect(after.rollbacks == settled.rollbacks && after.mismatches == 0 && alike.all &&
+    expect(after.repeated_ticks == settled.repeated_ticks && after.mismatches == 0 && alike.all &&
                alike.ticks >= 230,
            "with nobody else there every predicted tick is right");
     expect(measure_distance(hosts, host.get_simulation().get_character(who).feet) > 0.5F ||
@@ -498,8 +498,8 @@ void check_prediction_together() {
     const session::PredictionStats busy = far.ahead.get_stats();
     // A tick may be lost three or four times in a row, a round trip each. That
     // is about a second, and the client waits at two.
-    expect(busy.mismatches == 0 && busy.rollbacks > 10 && busy.repeated_ticks > busy.rollbacks &&
-               gone > 1.5F && far.furthest < 90,
+    expect(busy.mismatches == 0 && busy.wrong_guesses > 10 &&
+               busy.repeated_ticks > busy.wrong_guesses && gone > 1.5F && far.furthest < 90,
            "the client rolls back when it guessed another player wrongly, and matches the host");
     for (int tick = 0; tick < 100; ++tick) {
         host.get_link()->to_host.emplace_back(session::Input{.seat = 1, .input = {}});
@@ -546,8 +546,8 @@ void check_camera_guesses() {
     }
     int now = 0;
     // The other player's push, and how fast their camera turns by itself and by
-    // hand. Returns the number of rollbacks after the first 60 ticks.
-    const auto count_rollbacks = [&](float push, float turn_itself, float turn_by_hand) {
+    // hand. Returns the ticks that were predicted again after the first 60.
+    const auto count_repeated_ticks = [&](float push, float turn_itself, float turn_by_hand) {
         std::uint64_t settled = 0;
         for (int tick = 0; tick < 180; ++tick) {
             now += 1;
@@ -560,20 +560,20 @@ void check_camera_guesses() {
             host.get_link()->to_host.emplace_back(session::Input{.seat = 1, .input = input});
             far.run_both(host);
             if (tick == 60) {
-                settled = far.ahead.get_stats().rollbacks;
+                settled = far.ahead.get_stats().repeated_ticks;
             }
         }
-        return far.ahead.get_stats().rollbacks - settled;
+        return far.ahead.get_stats().repeated_ticks - settled;
     };
-    expect(count_rollbacks(0.0F, 0.0F, 0.001F) == 0,
+    expect(count_repeated_ticks(0.0F, 0.0F, 0.001F) == 0,
            "a player who looks around while standing causes no rollbacks");
-    expect(count_rollbacks(0.5F, 0.0005F, 0.0F) == 0,
+    expect(count_repeated_ticks(0.5F, 0.0005F, 0.0F) == 0,
            "a camera that turns by itself behind a running player causes no rollbacks");
-    expect(count_rollbacks(0.5F, 0.0F, 0.0005F) > 100,
+    expect(count_repeated_ticks(0.5F, 0.0F, 0.0005F) > 100,
            "a player who steers by turning the camera causes rollbacks");
-    static_cast<void>(count_rollbacks(0.0F, 0.0F, 0.001F));
+    static_cast<void>(count_repeated_ticks(0.0F, 0.0F, 0.001F));
     const std::uint64_t from = host.get_simulation().get_tick() + 1;
-    static_cast<void>(count_rollbacks(0.0F, 0.0F, 0.001F));
+    static_cast<void>(count_repeated_ticks(0.0F, 0.0F, 0.001F));
     const Far::Alike alike = far.compare_ticks(from);
     expect(far.ahead.get_stats().mismatches == 0 && alike.all && alike.ticks >= 170,
            "ticks that were not predicted again are the same as the host's");
@@ -721,7 +721,7 @@ void check_transport() {
                hosting.count_clients() == 2,
            "two clients connect to a host, and a player of each joins");
     expect(first.mismatches == 0 && second.mismatches == 0 && first.confirmed > 400 &&
-               second.confirmed > 400 && first.rollbacks > 0 &&
+               second.confirmed > 400 && first.repeated_ticks > 0 &&
                one.joining.count_unreadable() == 0 && two.joining.count_unreadable() == 0 &&
                one.ahead.get_simulation() != nullptr &&
                one.ahead.get_simulation()->get_characters().size() == 2,
@@ -1646,7 +1646,7 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
            "each client matches the host in its parts, before and after the portal");
     const session::PredictionStats ahead = far.ahead.get_stats();
     expect(ahead.mismatches == 0 && before_portal.mismatches == 0 && ahead.confirmed > 200 &&
-               ahead.predicted > ahead.confirmed && ahead.rollbacks > 0 &&
+               ahead.predicted > ahead.confirmed && ahead.repeated_ticks > 0 &&
                far.ahead.get_simulation() != nullptr &&
                far.ahead.get_simulation()->has_character(one) &&
                far.ahead.get_simulation()->has_character(two),

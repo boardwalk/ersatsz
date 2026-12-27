@@ -266,13 +266,13 @@ public:
         const session::PredictionStats stats = ahead_.get_stats();
         std::array<char, 96> line{};
         std::snprintf(
-            line.data(), line.size(), "host: %llu ticks ahead, rolled back %llu times",
+            line.data(), line.size(), "host: %llu ticks ahead, %llu wrong guesses",
             static_cast<unsigned long long>(stats.predicted - host_->get_simulation().get_tick()),
-            static_cast<unsigned long long>(stats.rollbacks));
+            static_cast<unsigned long long>(stats.wrong_guesses));
         std::vector<std::string> status = {line.data()};
         if (stats.mismatches > 0) {
             status.push_back("host: " + std::to_string(stats.mismatches) +
-                             " ticks predicted wrongly");
+                             " ticks differ from the server's, which is a bug");
         }
         if (lag_.get_traffic().unreadable > 0) {
             status.push_back("host: " + std::to_string(lag_.get_traffic().unreadable) +
@@ -412,16 +412,16 @@ public:
     [[nodiscard]] std::vector<std::string> get_status() const override {
         const session::PredictionStats stats = ahead_.get_stats();
         std::array<char, 96> line{};
-        std::snprintf(line.data(), line.size(), "host: %llu ticks ahead, rolled back %llu times",
+        std::snprintf(line.data(), line.size(), "host: %llu ticks ahead, %llu wrong guesses",
                       static_cast<unsigned long long>(stats.predicted - stats.confirmed),
-                      static_cast<unsigned long long>(stats.rollbacks));
+                      static_cast<unsigned long long>(stats.wrong_guesses));
         std::vector<std::string> status = {line.data()};
         if (joining_.has_timed_out()) {
             status.emplace_back("host: not responding");
         }
         if (stats.mismatches > 0) {
             status.push_back("host: " + std::to_string(stats.mismatches) +
-                             " ticks predicted wrongly");
+                             " ticks differ from the server's, which is a bug");
         }
         if (joining_.count_unreadable() > 0) {
             status.push_back("host: " + std::to_string(joining_.count_unreadable()) +

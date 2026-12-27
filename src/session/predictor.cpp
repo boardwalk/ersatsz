@@ -106,8 +106,10 @@ void Predictor::apply_updates() {
         // Compare results and not inputs: a wrong guess often changes nothing,
         // and if it matters later, that tick differs.
         const auto predicted = predicted_hashes_.find(update.tick);
-        if (!only_inputs || predicted == predicted_hashes_.end() ||
-            predicted->second != update.hash) {
+        const bool is_guessed = only_inputs && predicted != predicted_hashes_.end();
+        if (!is_guessed || predicted->second != update.hash) {
+            // After the first one, the later predictions were built on it.
+            stats_.wrong_guesses += is_guessed && !mispredicted_ ? 1 : 0;
             mispredicted_ = true;
         }
         if (!confirmed_->apply_tick(update)) {
@@ -139,9 +141,6 @@ void Predictor::redo_predictions() {
         stats_.mismatches += 1;
     }
     predicted_hashes_.clear();
-    if (predicted > confirmed) {
-        stats_.rollbacks += 1;
-    }
     for (std::uint64_t tick = confirmed + 1; tick <= predicted; ++tick) {
         step_predicted(tick);
         stats_.repeated_ticks += 1;

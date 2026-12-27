@@ -55,6 +55,8 @@ The client sends the input for each tick before the host reaches that tick, and 
 
 The client keeps the hash of each tick that it predicts, and compares it with the hash in the host's update. If they differ, or the update has changes, it copies the confirmed simulation and steps every tick since then again. It does not compare the inputs, because a wrong guess often changes nothing: another player's camera turns all the time, but matters only while it steers them. If a wrong guess matters only later, the hash of that later tick differs.
 
+So a client on the same machine as the host goes back too, by the few ticks that it is ahead. It happens whenever the host tells it something new, such as the parts that come into reach when its player crosses the border of a column, and usually changes nothing that anyone sees. The readout therefore only counts wrong guesses, where the host did nothing but use other inputs than the client expected.
+
 The host reports in `ticks_early` how far ahead the client was. The client steps extra ticks if that is too little, and skips one if it has been more than enough for a while. If the host is silent for two seconds, the client stops and waits.
 
 An input that arrives after its tick is used in the next one. If no input arrives, the character repeats its last one for half a second.
