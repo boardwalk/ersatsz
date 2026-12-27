@@ -192,8 +192,8 @@ void check_coming_from_far_away(const std::shared_ptr<const land::MapLand>& map)
     far.lag.get_link()->to_host.emplace_back(game::MoveCharacter{.seat = 1, .feet = away});
     ticks(60);
     const float furthest = measure_distance(start, simulation.get_character(who).feet);
-    // `down` takes the small game's character back.
-    far.run_both(host, {{1, sim::make_input({"down"})}});
+    // `fly_down` takes the small game's character back.
+    far.run_both(host, {{1, sim::make_input({"fly_down"})}});
     for (int tick = 0; tick < 60; ++tick) {
         far.run_both(host, {{1, sim::Input{}}});
     }

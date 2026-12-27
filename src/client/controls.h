@@ -10,9 +10,9 @@ namespace client {
 // Active whatever else is going on.
 inline const bindings::Layer kWindowLayer("window", "Always available.");
 // F1 always opens the menu too, whatever is bound here.
-inline const bindings::Action kShowMenu(kWindowLayer, "show_menu", bindings::Kind::Button,
-                                        {"pad:start", "key:escape"},
-                                        "open or close the menu; F1 always works too");
+inline const bindings::Action kToggleMenu(kWindowLayer, "toggle_menu", bindings::Kind::Button,
+                                          {"pad:start", "key:escape"},
+                                          "open or close the menu; F1 always works too");
 inline const bindings::Action kTakeScreenshot(kWindowLayer, "take_screenshot",
                                               bindings::Kind::Button, {"key:f12"},
                                               "take a screenshot");
@@ -63,11 +63,11 @@ inline const bindings::Action kSlot8(kWorldLayer, "slot_8", bindings::Kind::Butt
 inline const bindings::Action kToggleInventory(kWorldLayer, "toggle_inventory",
                                                bindings::Kind::Button, {"pad:back", "key:i"},
                                                "open or close the inventory");
-inline const bindings::Action kDown(kWorldLayer, "down", bindings::Kind::Button,
-                                    {"pad:east", "key:c"}, "fly down");
-inline const bindings::Action kFly(kWorldLayer, "fly", bindings::Kind::Button,
-                                   {"pad:north", "key:f"},
-                                   "start or stop flying, if you are allowed to");
+inline const bindings::Action kFlyDown(kWorldLayer, "fly_down", bindings::Kind::Button,
+                                       {"pad:east", "key:c"}, "go lower while flying");
+inline const bindings::Action kToggleFlying(kWorldLayer, "toggle_flying", bindings::Kind::Button,
+                                            {"pad:north", "key:f"},
+                                            "start or stop flying, if you are allowed to");
 inline const bindings::Action kReturnToStart(kWorldLayer, "return_to_start", bindings::Kind::Button,
                                              {"key:r"},
                                              "return to the start, if you are allowed to");
@@ -80,8 +80,8 @@ inline const bindings::Action kToggleMap(kWorldLayer, "toggle_map", bindings::Ki
 // The buttons whose state goes to the simulation under the action's name,
 // besides the push of kMove. The character's script reads them.
 inline const std::array<const bindings::Action*, 12> kCharacterButtons = {
-    &kJump,  &kSprint, &kDown,  &kUse,   &kSlot1, &kSlot2,
-    &kSlot3, &kSlot4,  &kSlot5, &kSlot6, &kSlot7, &kSlot8,
+    &kJump,  &kSprint, &kFlyDown, &kUse,   &kSlot1, &kSlot2,
+    &kSlot3, &kSlot4,  &kSlot5,   &kSlot6, &kSlot7, &kSlot8,
 };
 
 // Goes before all others, but only while a window of the interface is open.

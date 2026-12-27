@@ -1,5 +1,5 @@
 -- The menu of a game being played, opened and closed with F1 or the button
--- bound to show_menu. The game goes on behind it.
+-- bound to toggle_menu. The game goes on behind it.
 
 local host = require("@host")
 local ui = require("@game/interface/ui")

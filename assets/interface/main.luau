@@ -128,7 +128,7 @@ local entry: host.Entry = {
                 toggle_menu()
                 return true
             end
-        elseif e.kind == "action" and e.name == "show_menu" then
+        elseif e.kind == "action" and e.name == "toggle_menu" then
             toggle_menu()
             return true
         elseif e.kind == "action" and e.name == "toggle_inventory" then

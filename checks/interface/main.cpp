@@ -396,13 +396,13 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     drawn = draw_frame(main, facts);
     expect(main.get_error().empty() && drawn.size() > readout + 20,
            "the menu is drawn over the readout");
-    const auto show_menu = [&] {
-        static_cast<void>(main.handle_event({.kind = "action", .name = "show_menu", .text = ""}));
+    const auto toggle_menu = [&] {
+        static_cast<void>(main.handle_event({.kind = "action", .name = "toggle_menu", .text = ""}));
     };
     const auto go_back = [&] {
         static_cast<void>(main.handle_event({.kind = "action", .name = "go_back", .text = ""}));
     };
-    show_menu();
+    toggle_menu();
     const auto key = [&](const char* name) {
         static_cast<void>(main.handle_event({.kind = "key_down", .name = name, .text = ""}));
     };
@@ -415,7 +415,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     interface::Facts roomy = untimed;
     roomy.may_add_player = true;
     static_cast<void>(draw_frame(main, untimed));
-    show_menu();
+    toggle_menu();
     static_cast<void>(draw_frame(main, roomy));
     key("down");
     static_cast<void>(select());
@@ -610,8 +610,8 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
     interface::Host main(assets::find("interface"), "main", fonts, face);
     interface::Facts untimed;
     untimed.frame = 12;
-    const auto show_menu = [&] {
-        static_cast<void>(main.handle_event({.kind = "action", .name = "show_menu", .text = ""}));
+    const auto toggle_menu = [&] {
+        static_cast<void>(main.handle_event({.kind = "action", .name = "toggle_menu", .text = ""}));
     };
     const auto go_back = [&] {
         static_cast<void>(main.handle_event({.kind = "action", .name = "go_back", .text = ""}));
@@ -623,7 +623,7 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
         return main.handle_event({.kind = "action", .name = "select", .text = ""});
     };
     const std::size_t closed = draw_frame(main, untimed).size();
-    show_menu();
+    toggle_menu();
     const std::size_t menu = draw_frame(main, untimed).size();
     key("down");
     key("down");
@@ -642,13 +642,13 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
     key("up");
     static_cast<void>(select());
     static_cast<void>(draw_frame(main, untimed));
-    show_menu();
+    toggle_menu();
     expect(draw_frame(main, untimed).size() == closed,
            "the button that opens the menu also closes it");
     interface::Facts begun_there = untimed;
     begun_there.may_leave = true;
     static_cast<void>(draw_frame(main, begun_there));
-    show_menu();
+    toggle_menu();
     key("down");
     key("down");
     key("down");
@@ -656,11 +656,11 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
     const std::vector<interface::Request> leaving = main.take_requests();
     expect(get_only_request<interface::MainMenu>(leaving) != nullptr,
            "the game's menu can go back to the main menu, if the game started there");
-    show_menu();
+    toggle_menu();
     interface::Facts at_menu = untimed;
     at_menu.menu = interface::Menu{.told = "", .busy = false, .address = ""};
     const std::size_t choices = draw_frame(main, at_menu).size();
-    show_menu();
+    toggle_menu();
     expect(draw_frame(main, at_menu).size() == choices,
            "the game's menu does not open over the main menu");
     key("down");

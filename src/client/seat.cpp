@@ -1010,7 +1010,7 @@ void Seat::handle_press(const bindings::Press& press) {
         if (!bot_ && !latest_look_) {
             toggle_map();
         }
-    } else if (action == &kFly && !bot_ && can_fly_) {
+    } else if (action == &kToggleFlying && !bot_ && can_fly_) {
         toggle_flying();
     } else if (action == &kReturnToStart && !bot_ && can_fly_) {
         // Only those who may fly may move themselves.

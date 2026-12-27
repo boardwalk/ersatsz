@@ -352,7 +352,7 @@ local character: types.Kind<Character> = {
             sprint = update_sprint(self, sim, push ~= NO_PUSH, was_resting),
             jump = sim:is_held(self, "jump"),
             jump_pressed = sim:is_pressed(self, "jump"),
-            down = sim:is_held(self, "down"),
+            down = sim:is_held(self, "fly_down"),
         })
         -- One attack at a time, but a melee attack can start once the projectile
         -- has left.

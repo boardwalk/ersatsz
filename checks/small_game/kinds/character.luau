@@ -44,7 +44,7 @@ end
 
 local function fly(self: Self, sim: types.Sim, push: vector)
     local place = sim:get_place(self)
-    local up = (if sim:is_held(self, "jump") then 1 else 0) - (if sim:is_held(self, "down") then 1 else 0)
+    local up = (if sim:is_held(self, "jump") then 1 else 0) - (if sim:is_held(self, "fly_down") then 1 else 0)
     local velocity = (push + UP * up) * FLY_SPEED
     if place then
         sim:set_place(self, sim:add_offset(place, velocity * sim.turn_seconds))
@@ -124,12 +124,12 @@ local character: types.Kind<Character> = {
             return
         end
         run(self, sim, push)
-        -- `down` takes it back to its start, however far that is, and so does a fall.
+        -- `fly_down` takes it back to its start, however far that is, and so does a fall.
         local has_fallen = sim:has_fallen(self)
         if has_fallen then
             self.falls = (self.falls or 0) + 1
         end
-        if start and (has_fallen or sim:is_pressed(self, "down")) then
+        if start and (has_fallen or sim:is_pressed(self, "fly_down")) then
             sim:travel(self, start)
         end
     end,

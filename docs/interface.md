@@ -72,7 +72,7 @@ They can reach a quarter of the text size, or an eighth for text of 40 pixels an
 | `key_down`, `key_up` | `name` (SDL's name in lower case, such as `left_shift`), `repeated`, `shift`, `ctrl`, `alt` |
 | `pad_down`, `pad_up` | `name` (`south`, `east`, `west`, `north`, `dpad_up`, `start`, `left_shoulder` and so on) |
 | `pad_axis` | `name` (`left_x`, `left_y`, `right_x`, `right_y`, `left_trigger`, `right_trigger`), `value` from -1 to 1, with down and right positive |
-| `action` | `name`: something the player has bound to a button: `select`, `go_back`, `show_menu` or `toggle_inventory`. `select` and `go_back` come first, and if the script returns false, the button does whatever else it is bound to |
+| `action` | `name`: something the player has bound to a button: `select`, `go_back`, `toggle_menu` or `toggle_inventory`. `select` and `go_back` come first, and if the script returns false, the button does whatever else it is bound to |
 | `text` | `text`: what was typed, only while typing is on |
 
 ## Modules

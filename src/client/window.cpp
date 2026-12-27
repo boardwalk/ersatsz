@@ -147,7 +147,7 @@ bool WindowControls::handle_presses(interface::Host* host, const Stage& stage,
             requests.toggle_fullscreen = true;
             used = true;
         } else if ((press.action == &kSelect || press.action == &kGoBack ||
-                    press.action == &kShowMenu || press.action == &kToggleInventory) &&
+                    press.action == &kToggleMenu || press.action == &kToggleInventory) &&
                    host != nullptr && stage.can_interface_take(device.last_event)) {
             used = host->handle_event(
                        {.kind = "action", .name = press.action->get_key(), .text = ""}) ||
