@@ -38,8 +38,8 @@ const settings::Choice<Shape> kShape(kShapes, "shape", Shape::Round,
 // Turns on the readout in main.luau, so that it is checked too.
 const settings::Number kCount(kShapes, "count", 2.0F, 0.0F, 10.0F, "how many",
                               settings::Reload::AtStart);
-const settings::Section kInterface("interface", "The interface drawn over the game.");
-const settings::Boolean kReadout(kInterface, "readout", true, "show the frame rate");
+const settings::Section kDebug("debug", "For developers.");
+const settings::Boolean kReadout(kDebug, "readout", true, "show the frame rate");
 
 using check::expect;
 

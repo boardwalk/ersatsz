@@ -8,6 +8,7 @@ namespace {
 
 const settings::Section kScreen("screen", "The window and the picture.");
 const settings::Section kInterfaceSection("interface", "The interface drawn over the game.");
+const settings::Section kDebug("debug", "For developers, to see what the game does.");
 
 } // namespace
 
@@ -32,7 +33,7 @@ const settings::Number kLandLevels(kScreen, "land_levels", static_cast<float>(la
                                    "it, so 11 is 393 km",
                                    settings::Reload::AtStart);
 const settings::Choice<DebugView>
-    kDebugView(kScreen, "debug_view", DebugView::Off,
+    kDebugView(kDebug, "debug_view", DebugView::Off,
                {
                    {"off", DebugView::Off},
                    {"wireframe", DebugView::Wireframe},
@@ -41,19 +42,19 @@ const settings::Choice<DebugView>
                "draw something extra over the world, for debugging:\n"
                "wireframe is the edges of every triangle, and collisions\n"
                "the outlines of everything that collides");
-const settings::Number kGameSpeed(kScreen, "game_speed", 1.0F, 0.0F, 1.0F,
+const settings::Number kGameSpeed(kDebug, "game_speed", 1.0F, 0.0F, 1.0F,
                                   "how fast the game runs, for debugging: 0.1 is a tenth of the\n"
                                   "speed, and 0 is a pause; it does nothing in a game that others\n"
                                   "can join");
 const settings::Boolean
-    kMarkers(kScreen, "markers", true,
+    kMarkers(kDebug, "markers", true,
              "mark places that nothing else shows with a cross: purple where a\n"
              "portal leads, and red at an object that cannot be seen");
 const settings::Number
     kInterfaceScale(kInterfaceSection, "scale", 1.0F, 0.5F, 3.0F,
                     "the size of the interface; 1 is the size the screen asks for");
 // Drawn by the interface's main.luau.
-const settings::Boolean kReadout(kInterfaceSection, "readout", false,
+const settings::Boolean kReadout(kDebug, "readout", false,
                                  "show the frame rate, the time for each frame and tick, and the\n"
                                  "character's position");
 

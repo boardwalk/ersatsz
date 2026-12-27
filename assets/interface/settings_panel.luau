@@ -1,6 +1,7 @@
--- The window that shows and changes the client's settings, one section at a
--- time. A change takes effect at once, unless the setting is only read at the
--- start, and is saved. A slider's is saved when it is released.
+-- The window that shows and changes the client's settings: the sections on the
+-- left, and the settings of one of them on the right. A change takes effect at
+-- once, unless the setting is only read at the start, and is saved. A slider's
+-- is saved when it is released.
 
 local ui = require("@game/interface/ui")
 local settings = require("@settings")
@@ -13,10 +14,21 @@ panel.on_back = function() end
 local LABEL_WIDTH = 190
 local CONTROL_WIDTH = 200
 local VALUE_WIDTH = 56
+local ROW_HEIGHT = 32
+local LIST_HEIGHT = 12 * ROW_HEIGHT
+local SECTIONS_WIDTH = 150
 local HELP_SIZE = 12
+local HELP_HEIGHT = 72
+local CURRENT = { 1, 1, 1, 0.05 }
+-- The keys of the list of sections and of every setting's control.
+local SECTIONS = "sections"
+local CONTROL = "control"
 
 -- The name of the section shown.
 local shown: string? = nil
+-- The setting whose help is shown. Without one, the section's help is.
+local current: string? = nil
+local rows: { { key: string, node: ui.Node } } = {}
 -- The count of changes when the window was last refreshed.
 local seen = -1
 
@@ -31,6 +43,17 @@ end
 
 local function format_name(key: string): string
     return (string.gsub(key, "_", " "))
+end
+
+-- With a star if any of its settings was changed.
+local function format_section(section: settings.Section): string
+    local name = string.gsub(format_name(section.name), "^%l", string.upper)
+    for _, setting in section.settings do
+        if setting.value ~= setting.default then
+            return name .. " *"
+        end
+    end
+    return name
 end
 
 local function format_number(value: number): string
@@ -53,6 +76,7 @@ local function make_control(section: string, setting: settings.Setting): ui.Node
         return ui.row({
             gap = 8,
             ui.slider({
+                key = CONTROL,
                 value = setting.value,
                 min = setting.min,
                 max = setting.max,
@@ -69,6 +93,7 @@ local function make_control(section: string, setting: settings.Setting): ui.Node
     elseif setting.kind == "boolean" then
         return ui.checkbox({
             if setting.value then "on" else "off",
+            key = CONTROL,
             checked = setting.value,
             width = CONTROL_WIDTH,
             on_change = function(on: boolean)
@@ -77,6 +102,7 @@ local function make_control(section: string, setting: settings.Setting): ui.Node
         })
     end
     return ui.menu({
+        key = CONTROL,
         choices = setting.names,
         selected = find_index(setting.names, setting.value),
         width = CONTROL_WIDTH,
@@ -91,80 +117,123 @@ local function make_row(section: string, setting: settings.Setting): ui.Node
     if setting.value ~= setting.default then
         name ..= " *"
     end
-    local lines: ui.GroupProps = {
-        gap = 2,
+    return ui.row({
         key = setting.key,
-        ui.row({
-            gap = 8,
-            ui.text({ name, width = LABEL_WIDTH }),
-            make_control(section, setting),
-        }),
-    }
-    local help = setting.help
-    if setting.at_start then
-        help ..= " (at the next start)"
+        height = ROW_HEIGHT,
+        gap = 8,
+        ground = if setting.key == current then CURRENT else nil,
+        ui.space({ width = 0 }),
+        ui.text({ name, width = LABEL_WIDTH }),
+        make_control(section, setting),
+    })
+end
+
+local function make_help(section: settings.Section): ui.Node
+    local help = section.help
+    for _, setting in section.settings do
+        if setting.key == current then
+            help = setting.help .. (if setting.at_start then "\n(at the next start)" else "")
+        end
     end
+    local lines: ui.GroupProps = { gap = 2, height = HELP_HEIGHT }
     for line in string.gmatch(help, "[^\n]+") do
         table.insert(lines, ui.text({ line, size = HELP_SIZE, color = ui.theme.dim }))
     end
-    table.insert(lines, ui.space({ height = 6 }))
     return ui.column(lines)
+end
+
+local function show_section(name: string)
+    shown, current = name, nil
+    refresh()
 end
 
 local function make_view(): ui.Node
     local sections = settings.list()
-    local names: { string } = {}
+    local names: { string }, titles: { string } = {}, {}
     for _, section in sections do
         table.insert(names, section.name)
+        table.insert(titles, format_section(section))
     end
     local index = find_index(names, shown)
     local section = sections[index]
     shown = section.name
-    local rows: ui.ListProps = { max_height = 420, gap = 0 }
+    rows = {}
+    -- With the section's name as its key, each section starts at the top.
+    local list: ui.ListProps = { key = section.name, height = LIST_HEIGHT }
     for _, setting in section.settings do
-        table.insert(rows, make_row(section.name, setting))
+        local row = make_row(section.name, setting)
+        table.insert(rows, { key = setting.key, node = row })
+        table.insert(list, row)
     end
-    local top: ui.GroupProps = { gap = 10 }
-    table.insert(
-        top,
-        ui.menu({
-            choices = names,
-            selected = index,
-            width = 240,
-            fill_across = false,
-            on_change = function(_: number, name: string)
-                shown = name
-                refresh()
-            end,
-        })
-    )
-    local about: ui.GroupProps = { gap = 2 }
-    for line in string.gmatch(section.help, "[^\n]+") do
-        table.insert(about, ui.text({ line, color = ui.theme.dim }))
+    return ui.row({
+        gap = 12,
+        ui.column({
+            width = SECTIONS_WIDTH,
+            fill_across = true,
+            ui.picker({
+                key = SECTIONS,
+                choices = titles,
+                selected = index,
+                on_change = function(chosen: number)
+                    show_section(names[chosen])
+                end,
+                on_enter = function()
+                    if win then
+                        win:focus_first(CONTROL)
+                    end
+                end,
+            }),
+            ui.space({ fill = true }),
+            ui.text({ "* changed from the default", size = HELP_SIZE, color = ui.theme.dim }),
+        }),
+        ui.column({ gap = 10, ui.list(list), make_help(section) }),
+    })
+end
+
+local function find_focused_row(): string?
+    for _, row in rows do
+        if ui.has_focus(row.node) then
+            return row.key
+        end
     end
-    table.insert(top, ui.column(about))
-    table.insert(top, ui.list(rows))
-    table.insert(top, ui.text({ "* changed from the default", size = HELP_SIZE, color = ui.theme.dim }))
-    return ui.column(top)
+    return nil
+end
+
+-- The setting under the mouse, or the one with the focus if that moved last.
+local function find_current(): string?
+    if not ui.is_pointing() then
+        return find_focused_row()
+    end
+    for _, row in rows do
+        if ui.get_state(row.node).hovered then
+            return row.key
+        end
+    end
+    return current
 end
 
 local window = ui.window({
     title = "Settings",
-    width = 580,
     modal = true,
     level = 20,
     view = make_view,
     on_close = function(w: ui.Window)
         w:close()
     end,
+    -- From the settings back to the sections, and then out.
     on_back = function(w: ui.Window)
-        w:close()
-        panel.on_back()
+        if find_focused_row() then
+            w:focus_first(SECTIONS)
+        else
+            w:close()
+            panel.on_back()
+        end
     end,
 })
 win = window
 
 function panel.open()
+    current = nil
     seen = settings.count_changes()
     window:open()
     window:focus_first()
@@ -183,10 +252,14 @@ function panel.is_open(): boolean
     return window:is_open()
 end
 
--- Shows changes made in the settings file.
+-- Shows changes made in the settings file, and the help of another setting.
 function panel.update()
-    if window:is_open() and settings.count_changes() ~= seen then
-        seen = settings.count_changes()
+    if not window:is_open() then
+        return
+    end
+    local found = find_current()
+    if settings.count_changes() ~= seen or found ~= current then
+        seen, current = settings.count_changes(), found
         window:refresh()
     end
 end

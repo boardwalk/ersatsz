@@ -56,6 +56,7 @@ Every widget takes these:
 | `ui.checkbox` | words, `checked`, `on_change(checked)` | |
 | `ui.slider` | `value`, `min = 0`, `max = 1`, `step = 0`, `on_change(value)`, `on_release(value)` | `on_change` runs while it moves and `on_release` when it is released. A step of 0 moves freely. |
 | `ui.menu` | `choices`, `selected`, `on_change(index, choice)` | One of several, stepped through with its arrows. |
+| `ui.picker` | `choices`, `selected`, `on_change(index, choice)`, `on_enter()` | One of several, all shown under one another. Up and down choose, and `on_enter` runs for right, Return, Space and the south button. |
 | `ui.field` | `text`, `secret`, `on_edit(text)`, `on_commit(text)` | A line to type in. Return, Tab or a click elsewhere commits it, and going back undoes it. `secret` shows stars. |
 
 `pad` is room inside the edges.
@@ -106,6 +107,8 @@ When a window closes it releases the mouse and the focus, and a field in it comm
 |---|---|
 | `ui.measure(words, size)` | Returns the width of a line of text, and remembers it. |
 | `ui.arrange(tree, x, y, width, height)` | Gives each node of a tree its box: `x`, `y`, `w` and `h`. |
+| `ui.has_focus(node)` | Tells whether a node or one inside it has the focus. |
+| `ui.is_pointing()` | Tells whether the mouse was used last, and not a key or the gamepad. |
 | `ui.is_equal(a, b)` | Compares two values, going into tables. |
 
 `ui.theme` holds the colours and sizes used when a widget has none of its own. The types that scripts can name are `ui.Node`, `ui.Window`, `ui.WindowProps`, `ui.State`, `ui.Color`, and the props of each widget, such as `ui.ButtonProps`.

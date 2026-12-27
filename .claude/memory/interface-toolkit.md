@@ -47,7 +47,7 @@ interface toolkit, for debugging and for polished game interfaces alike.
    keyboard, gamepad. **Built and committed 2026-12-17.**
    - Recordings hold only what reaches the stage (`client::stage_share`):
      releases always pass, and a taken stick reaches the stage at rest.
-   - Windows can be `input = false` or `modal`. The readout follows the live setting `interface.readout`, off by default (user's choice; F2 removed 2026-12-18); main.luau reads it through `@settings` when `settings.count_changes()` moves.
+   - Windows can be `input = false` or `modal`. The readout follows the live setting `debug.readout`, off by default (user's choice; F2 removed 2026-12-18); main.luau reads it through `@settings` when `settings.count_changes()` moves.
    - The interface is scaled by pixel density × the `interface.scale`
      setting.
    - No `sim::Input` route yet: nothing acts on the game (see `issues.md`).
@@ -79,3 +79,5 @@ or the settings panel by hand. Open issues are under "Interface" and
 **How to apply:** the toolkit is now ordinary code on main. Build interface
 work on `ui.luau` and the host, not beside them. Open issues are under "Interface text" in `issues.md`. See
 [[cpu-decides-gpu-draws]] and [[no-unused-support]].
+
+2026-12-27, the user: hard to find sections when only one shows at a time, and the settings for debugging deserved a section. Chosen from four layouts: sections listed on the left (`ui.picker`), help for one setting at a time under the list, a star on sections with changes; on a controller, back goes from the settings to the sections. `debug` holds `debug_view`, `game_speed`, `markers` and `readout`. The Controls window could get the same layout later, once this one has been tried. The toolkit's types are in `ui_types.luau` since then.

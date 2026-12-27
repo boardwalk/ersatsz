@@ -119,13 +119,13 @@ The `get_look` function of a kind says what its objects look like, as a list of 
 
 ## Markers
 
-The setting `screen.markers` draws crosses on the ground at places that nothing else shows: purple where a portal leads, and red at any object without a look, such as a spawner (`src/client/markers.cpp`). They do not collide. It is separate from the debug view, so that it can stay on while playing.
+The setting `debug.markers` draws crosses on the ground at places that nothing else shows: purple where a portal leads, and red at any object without a look, such as a spawner (`src/client/markers.cpp`). They do not collide. It is separate from the debug view, so that it can stay on while playing.
 
 ## Seeing what collides
 
-The debug view `collisions` shows the outlines of everything that collides. Choose it with the setting `screen.debug_view`, which `--replay` uses too. The outlines come from the physics engine itself (`Simulation::get_collisions`), so nothing has to be set up for a new kind of object, and the view cannot differ from what the simulation uses. While it is on, movement is not blended between ticks: the picture shows the last tick.
+The debug view `collisions` shows the outlines of everything that collides. Choose it with the setting `debug.debug_view`, which `--replay` uses too. The outlines come from the physics engine itself (`Simulation::get_collisions`), so nothing has to be set up for a new kind of object, and the view cannot differ from what the simulation uses. While it is on, movement is not blended between ticks: the picture shows the last tick.
 
-To look closely, set `screen.game_speed` below 1: 0.1 runs the game at a tenth of the speed, and 0 pauses it. Ticks come less often but stay the same, so the same tests are made with the same results. Turning and zooming the camera and the interface keep their speed. It does nothing in a game that others can join, or on a server.
+To look closely, set `debug.game_speed` below 1: 0.1 runs the game at a tenth of the speed, and 0 pauses it. Ticks come less often but stay the same, so the same tests are made with the same results. Turning and zooming the camera and the interface keep their speed. It does nothing in a game that others can join, or on a server.
 
 | Colour | |
 |---|---|

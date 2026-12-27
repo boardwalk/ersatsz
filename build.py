@@ -139,7 +139,7 @@ RENDER_CHECKS = {
 }
 # Settings for some of the checks. The others use the defaults.
 RENDER_CHECK_SETTINGS = {
-    "collisions": 'return { screen = { debug_view = "collisions" } }\n',
+    "collisions": 'return { debug = { debug_view = "collisions" } }\n',
 }
 RENDER_CHECK_REFERENCES = ROOT / "checks" / "pictures"
 # The game's own files in a package, as patterns under assets/. They get the same places

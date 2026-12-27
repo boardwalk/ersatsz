@@ -2,285 +2,24 @@
 -- to use it, and lists the widgets and what they take.
 
 local host = require("@host")
+local types = require("@game/interface/ui_types")
 
-export type Color = host.Color
-export type Key = string | number
-
-export type State = {
-    hovered: boolean?,
-    pressed: boolean?,
-    focused: boolean?,
-    bar: boolean?,
-    value: number?,
-    -- True if the left half of a menu was pressed.
-    back: boolean?,
-    -- A field's text while it is typed in.
-    edit: string?,
-    cursor: number?,
-    offset: number?,
-    scroll: number?,
-}
-
--- A widget: the props it was given, and what the toolkit adds.
-export type Node = {
-    kind: string,
-    state: State,
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    -- The size it would like.
-    nw: number,
-    nh: number,
-    parent: Node?,
-    children: { Node }?,
-    key: Key?,
-    width: number?,
-    height: number?,
-    max_height: number?,
-    fill: boolean?,
-    fill_across: boolean?,
-    ground: Color?,
-    gap: number?,
-    pad: number?,
-    left: number?,
-    top: number?,
-    text: string,
-    size: number?,
-    color: Color?,
-    align: string?,
-    outline: host.Outline?,
-    shadow: host.Shadow?,
-    glow: host.Glow?,
-    disabled: boolean?,
-    checked: boolean?,
-    value: number?,
-    min: number?,
-    max: number?,
-    step: number?,
-    choices: { string }?,
-    selected: number?,
-    secret: boolean?,
-    on_click: ((Node) -> ())?,
-    -- For widgets that take input: see docs/toolkit.md.
-    focusable: boolean?,
-    typing: boolean?,
-    press: ((Node, number, number) -> ())?,
-    drag: ((Node, number, number) -> ())?,
-    release: ((Node) -> ())?,
-    focus: ((Node) -> ())?,
-    handle_key: ((Node, host.Event) -> boolean)?,
-    blur: ((Node) -> ())?,
-    words_width: number?,
-    -- The height of all of a list's rows.
-    content: number?,
-}
-
--- Props are written out in full, since Luau checks a table against an
--- intersection of types less well.
-export type Common = {
-    key: Key?,
-    width: number?,
-    height: number?,
-    fill: boolean?,
-    fill_across: boolean?,
-    ground: Color?,
-    left: number?,
-    top: number?,
-    disabled: boolean?,
-    on_click: ((Node) -> ())?,
-}
-export type GroupProps = {
-    key: Key?,
-    width: number?,
-    height: number?,
-    fill: boolean?,
-    fill_across: boolean?,
-    ground: Color?,
-    left: number?,
-    top: number?,
-    disabled: boolean?,
-    on_click: ((Node) -> ())?,
-    gap: number?,
-    pad: number?,
-    [number]: Node,
-}
-export type ListProps = {
-    key: Key?,
-    width: number?,
-    height: number?,
-    fill: boolean?,
-    fill_across: boolean?,
-    ground: Color?,
-    left: number?,
-    top: number?,
-    disabled: boolean?,
-    on_click: ((Node) -> ())?,
-    gap: number?,
-    max_height: number?,
-    [number]: Node,
-}
-export type TextProps = {
-    key: Key?,
-    width: number?,
-    height: number?,
-    fill: boolean?,
-    fill_across: boolean?,
-    ground: Color?,
-    left: number?,
-    top: number?,
-    disabled: boolean?,
-    on_click: ((Node) -> ())?,
-    [number]: string,
-    text: string?,
-    size: number?,
-    color: Color?,
-    align: ("left" | "center" | "right")?,
-    outline: host.Outline?,
-    shadow: host.Shadow?,
-    glow: host.Glow?,
-}
-export type ButtonProps = {
-    key: Key?,
-    width: number?,
-    height: number?,
-    fill: boolean?,
-    fill_across: boolean?,
-    ground: Color?,
-    left: number?,
-    top: number?,
-    disabled: boolean?,
-    on_click: ((Node) -> ())?,
-    [number]: string,
-    text: string?,
-    size: number?,
-    color: Color?,
-}
-export type CheckboxProps = {
-    key: Key?,
-    width: number?,
-    height: number?,
-    fill: boolean?,
-    fill_across: boolean?,
-    ground: Color?,
-    left: number?,
-    top: number?,
-    disabled: boolean?,
-    on_click: ((Node) -> ())?,
-    [number]: string,
-    text: string?,
-    size: number?,
-    color: Color?,
-    checked: boolean?,
-    on_change: ((boolean) -> ())?,
-}
-export type SliderProps = {
-    key: Key?,
-    width: number?,
-    height: number?,
-    fill: boolean?,
-    fill_across: boolean?,
-    ground: Color?,
-    left: number?,
-    top: number?,
-    disabled: boolean?,
-    on_click: ((Node) -> ())?,
-    value: number?,
-    min: number?,
-    max: number?,
-    step: number?,
-    on_change: ((number) -> ())?,
-    on_release: ((number) -> ())?,
-}
-export type MenuProps = {
-    key: Key?,
-    width: number?,
-    height: number?,
-    fill: boolean?,
-    fill_across: boolean?,
-    ground: Color?,
-    left: number?,
-    top: number?,
-    disabled: boolean?,
-    on_click: ((Node) -> ())?,
-    choices: { string }?,
-    selected: number?,
-    size: number?,
-    color: Color?,
-    on_change: ((number, string) -> ())?,
-}
-export type FieldProps = {
-    key: Key?,
-    width: number?,
-    height: number?,
-    fill: boolean?,
-    fill_across: boolean?,
-    ground: Color?,
-    left: number?,
-    top: number?,
-    disabled: boolean?,
-    on_click: ((Node) -> ())?,
-    text: string?,
-    size: number?,
-    color: Color?,
-    on_commit: ((string) -> ())?,
-    on_edit: ((string) -> ())?,
-    secret: boolean?,
-}
-
-export type WindowProps = {
-    view: (() -> Node)?,
-    x: number?,
-    y: number?,
-    anchor: string?,
-    margin: number?,
-    width: number?,
-    height: number?,
-    ground: Color?,
-    pad: number?,
-    title: string?,
-    on_close: ((Window) -> ())?,
-    level: number?,
-    input: boolean?,
-    modal: boolean?,
-    on_back: ((Window) -> ())?,
-}
-export type Window = {
-    view: (() -> Node)?,
-    x: number?,
-    y: number?,
-    anchor: string,
-    margin: number?,
-    width: number?,
-    height: number?,
-    ground: Color?,
-    pad: number?,
-    title: string?,
-    on_close: ((Window) -> ())?,
-    level: number?,
-    input: boolean?,
-    modal: boolean?,
-    on_back: ((Window) -> ())?,
-    -- Goes up with each window opened. Nil while it is closed.
-    order: number?,
-    tree: Node,
-    box_x: number,
-    box_y: number,
-    box_w: number,
-    box_h: number,
-    close_hovered: boolean?,
-    open: (self: Window) -> (),
-    close: (self: Window) -> (),
-    is_open: (self: Window) -> boolean,
-    refresh: (self: Window) -> (),
-    move: (self: Window, x: number?, y: number?, width: number?, height: number?) -> (),
-    get_box: (self: Window) -> (number, number, number, number),
-    update_layout: (self: Window) -> (),
-    get_title_height: (self: Window) -> number,
-    get_close_box: (self: Window) -> (number, number, number, number),
-    draw: (self: Window) -> (),
-    focus_first: (self: Window, key: (string | number)?) -> (),
-}
+export type Color = types.Color
+export type Key = types.Key
+export type State = types.State
+export type Node = types.Node
+export type Common = types.Common
+export type GroupProps = types.GroupProps
+export type ListProps = types.ListProps
+export type TextProps = types.TextProps
+export type ButtonProps = types.ButtonProps
+export type CheckboxProps = types.CheckboxProps
+export type SliderProps = types.SliderProps
+export type MenuProps = types.MenuProps
+export type PickerProps = types.PickerProps
+export type FieldProps = types.FieldProps
+export type WindowProps = types.WindowProps
+export type Window = types.Window
 
 local ui = {}
 
@@ -322,6 +61,12 @@ ui.theme = {
         title = { size = 14, height = 28, ground = { 0.13, 0.14, 0.17 } },
     },
 }
+
+-- True if a key or the gamepad moved the focus last.
+local focus_shown = false
+-- True if the mouse was used last, and not a key or the gamepad.
+local pointing = false
+local mouse_x: number?, mouse_y: number? = nil, nil
 
 -- ---- Measuring ----
 
@@ -424,6 +169,22 @@ end
 
 function ui.get_state(node: Node): State
     return node.state
+end
+
+function ui.has_focus(node: Node): boolean
+    if node.state.focused then
+        return true
+    end
+    for _, child in node.children or {} do
+        if ui.has_focus(child) then
+            return true
+        end
+    end
+    return false
+end
+
+function ui.is_pointing(): boolean
+    return pointing
 end
 
 -- ---- Layout ----
@@ -619,8 +380,6 @@ end
 -- ---- Drawing ----
 
 local drawers: { [string]: (Node) -> () } = {}
--- True if a key or the gamepad moved the focus last.
-local focus_shown = false
 
 local function fill(x: number, y: number, w: number, h: number, color: Color)
     host.fill(x, y, x + w, y + h, color)
@@ -911,6 +670,78 @@ drawers.menu = function(node: Node)
     draw_words("‹", node.x + (theme.arrow - ui.measure("‹", size)) / 2, node, size, color)
     draw_words("›", node.x + node.w - (theme.arrow + ui.measure("›", size)) / 2, node, size, color)
     draw_words(choice, node.x + (node.w - ui.measure(choice, size)) / 2, node, size, color)
+    show_focus(node)
+end
+
+local PICKER_STEPS: { [string]: number } = { up = -1, dpad_up = -1, down = 1, dpad_down = 1 }
+local PICKER_ENTERS: { [string]: boolean } = {
+    right = true,
+    dpad_right = true,
+    ["return"] = true,
+    space = true,
+    keypad_enter = true,
+    south = true,
+}
+
+local function get_picker_index(node: Node, y: number): number
+    return math.floor((y - node.y) / ui.theme.control.height) + 1
+end
+
+function ui.picker(props: PickerProps?): Node
+    local node = make_node("picker", props)
+    local on_change = if props then props.on_change else nil
+    local on_enter = if props then props.on_enter else nil
+    local function choose(index: number)
+        local choice = (node.choices or {})[index]
+        if choice ~= nil and index ~= node.selected and on_change then
+            on_change(index, choice)
+        end
+    end
+    node.focusable = true
+    node.press = function(_: Node, _x: number, y: number)
+        choose(get_picker_index(node, y))
+    end
+    node.handle_key = function(_: Node, e: host.Event): boolean
+        local name = if e.kind == "key_down" then e.name elseif e.kind == "pad_down" then e.name else ""
+        local step = PICKER_STEPS[name]
+        if step then
+            choose((node.selected or 1) + step)
+            return true
+        elseif PICKER_ENTERS[name] and on_enter then
+            on_enter()
+            return true
+        end
+        return false
+    end
+    return node
+end
+
+measurers.picker = function(node: Node): (number, number)
+    local theme = ui.theme.control
+    local choices = node.choices or {}
+    local widest = 0
+    for _, choice in choices do
+        widest = math.max(widest, ui.measure(choice, get_text_size(node)))
+    end
+    return node.width or math.ceil(widest) + 2 * theme.pad, node.height or #choices * theme.height
+end
+
+drawers.picker = function(node: Node)
+    local theme = ui.theme.control
+    local size = get_text_size(node)
+    local ascent, descent = get_line_metrics(size)
+    local under = if node.state.hovered and mouse_y then get_picker_index(node, mouse_y) else nil
+    for i, choice in node.choices or {} do
+        local top = node.y + (i - 1) * theme.height
+        if i == node.selected then
+            fill(node.x, top, node.w, theme.height, theme.hovered)
+            fill(node.x, top, 3, theme.height, ui.theme.accent)
+        elseif i == under then
+            fill(node.x, top, node.w, theme.height, theme.ground)
+        end
+        local baseline = top + (theme.height - ascent - descent) / 2 + ascent
+        host.draw_text(node.x + theme.pad, baseline, choice, size, get_text_color(node))
+    end
     show_focus(node)
 end
 
@@ -1257,7 +1088,6 @@ type Held = {
     dy: number,
 }
 
-local mouse_x: number?, mouse_y: number? = nil, nil
 local held: Held? = nil
 -- States marked as hovered, to clear them again.
 local hovered: { State } = {}
@@ -1658,6 +1488,7 @@ end
 
 local function handle_mouse_move(e: host.MouseMove): boolean
     mouse_x, mouse_y = e.x, e.y
+    pointing = true
     if held then
         handle_drag(held, e)
         return true
@@ -1752,6 +1583,7 @@ function ui.handle_event(e: host.Event): boolean
     end
     if e.kind == "key_down" or e.kind == "pad_down" then
         focus_shown = true
+        pointing = false
     end
     handle_command(win, e)
     return true
