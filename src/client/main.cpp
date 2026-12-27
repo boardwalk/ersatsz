@@ -533,8 +533,6 @@ bool play_stage(const client::Options& options, render::Renderer& renderer, clie
     bindings::Editor editor(
         {
             &client::kWorldLayer,
-            &client::kMapLayer,
-            &client::kInventoryLayer,
             &client::kWindowLayer,
             &client::kMenuLayer,
         },

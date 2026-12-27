@@ -147,7 +147,7 @@ bool WindowControls::handle_presses(interface::Host* host, const Stage& stage,
             requests.toggle_fullscreen = true;
             used = true;
         } else if ((press.action == &kBack || press.action == &kShowMenu ||
-                    press.action == &kCloseInventory) &&
+                    press.action == &kToggleInventory) &&
                    host != nullptr && stage.can_interface_take(device.last_event)) {
             used = host->handle_event(
                        {.kind = "action", .name = press.action->get_key(), .text = ""}) ||
@@ -161,8 +161,6 @@ WindowControls::DeviceState::DeviceState() {
     menu_player.set_layers({&kMenuLayer});
     player.set_layers({
         &kWorldLayer,
-        &kMapLayer,
-        &kInventoryLayer,
         &kWindowLayer,
     });
 }

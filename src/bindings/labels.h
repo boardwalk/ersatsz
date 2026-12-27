@@ -15,7 +15,7 @@ std::string make_label(Button button, SDL_GamepadType type);
 // For example "L1 + Cross" or "Back (hold 1 s)".
 std::string make_label(const Binding& binding, SDL_GamepadType type);
 
-// Turns "look_behind" into "Look behind".
+// Turns "reset_camera" into "Reset camera".
 std::string make_sentence(std::string_view name);
 
 } // namespace bindings

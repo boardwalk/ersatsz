@@ -37,7 +37,7 @@ The simulation must never use a setting, because it has to do the same on every 
 
 ## Bindings
 
-`bindings.luau` works the same way. Its sections are layers, such as playing in the world or using the map, and its settings are actions. An action has a list of bindings:
+`bindings.luau` works the same way. Its sections are layers, such as playing in the world or using a menu, and its settings are actions. An action has a list of bindings:
 
 ```lua
 return {
@@ -58,7 +58,7 @@ const bindings::Action kJump(kWorld, "jump", bindings::Kind::Button,
 ## Which action a button does
 
 - The highest active layer that has a binding for the button gets it. In that layer, the binding with the most modifiers is used. With L1 held, South does what `pad:l1+south` is bound to, if there is such a binding.
-- A button belongs to that layer until it is released. A button that opens the map does nothing in the map until it is pressed again.
+- A button belongs to that layer until it is released.
 - An action normally starts when the button is pressed. If the button is also bound to being held, or is a modifier in an active layer, its own action waits until the button is released. It is skipped if the button was used for something else by then.
 - Directions never wait.
 - A button counts as held until a tick has seen it, so a short tap is not lost.

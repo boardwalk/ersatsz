@@ -28,11 +28,11 @@ const settings::Number kWheelStep(kSection, "wheel_step", 0.15F, 0.01F, 0.9F,
                                   "how far one notch of the wheel moves the camera, as a share of\n"
                                   "its distance");
 const settings::Number kSwing(kSection, "swing", 0.15F, 0.0F, 5.0F,
-                              "how fast look_behind swings the camera behind the character:\n"
+                              "how fast reset_camera swings the camera behind the character:\n"
                               "half-life in seconds");
 const settings::Number kStartPitch(kSection, "start_pitch", 10.0F, -89.0F, 89.0F,
                                    "the camera's starting angle above the character, in degrees;\n"
-                                   "look_behind returns to it");
+                                   "reset_camera returns to it");
 const settings::Number kLowest(kSection, "lowest", -30.0F, -89.0F, 89.0F,
                                "the camera's lowest angle above the character, in degrees");
 const settings::Number kHighest(kSection, "highest", 80.0F, -89.0F, 89.0F,

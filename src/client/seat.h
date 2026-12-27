@@ -131,7 +131,6 @@ private:
     [[nodiscard]] sim::CharacterView interpolate_character() const;
     void reset_to_start();
     void toggle_map();
-    void update_control_layers();
     void toggle_flying();
     void request_placement(const world::Position& feet);
     [[nodiscard]] bool has_arrived();
@@ -162,7 +161,6 @@ private:
     [[nodiscard]] std::vector<render::Instance>
     create_character_parts(const world::Position& view, const sim::CharacterView& character,
                            Frame frame) const;
-    bool handle_zoom(const bindings::Press& press);
     void handle_press(const bindings::Press& press);
     [[nodiscard]] std::optional<sim::ObjectId> find_usable_object() const;
     [[nodiscard]] sim::Input read_player_input();

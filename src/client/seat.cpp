@@ -180,7 +180,9 @@ Seat::Seat(StageState& state, const game::Welcome& welcome, bool can_fly)
       emerging_copy_(renderer_, render::Group::Others, 1U << through_bit_),
       doorways_(renderer_, render::Group::Doorways, get_world_view_mask()),
       places_(renderer_, render::Group::Scenery, 1U << map_bit_) {
-    update_control_layers();
+    // The window's actions are handled in main.cpp, but listed so nothing else
+    // uses their keys.
+    controls_.set_layers({&kWorldLayer, &kWindowLayer});
     latest_.feet = welcome.feet;
     snap_to_simulation();
     camera_.snap_behind(latest_.facing);
@@ -253,10 +255,11 @@ bool Seat::is_capturing_mouse() const {
 
 void Seat::handle_event(const SDL_Event& event) {
     const std::vector<bindings::Press> presses = controls_.handle(event);
+    const bindings::MouseMovement moved = controls_.take_mouse_movement(kLook);
     if (map_open_) {
-        map_camera_.rotate_by_mouse(controls_.take_mouse_movement(kMapLook));
+        map_camera_.rotate_by_mouse(moved);
     } else {
-        camera_.rotate_by_mouse(controls_.take_mouse_movement(kLook));
+        camera_.rotate_by_mouse(moved);
     }
     for (const bindings::Press& press : presses) {
         handle_press(press);
@@ -310,7 +313,7 @@ void Seat::update_frame(const Elapsed& elapsed, float tick_fraction, timing::Tim
     previously_drawn_ = drawn_;
     tick_fraction_ = tick_fraction;
     update_fades(elapsed.game);
-    const bindings::Push look = controls_.get_push(map_open_ ? kMapLook : kLook);
+    const bindings::Push look = controls_.get_push(kLook);
     if (latest_look_) {
         // In a replay, use the recorded look.
         focus_ = get_view_point().aim;
@@ -693,18 +696,7 @@ void Seat::toggle_map() {
     if (map_open_) {
         map_camera_.open(FollowCamera::get_pivot(get_camera_subject()), camera_.get_yaw());
     }
-    update_control_layers();
     jump_pending_ = true;
-}
-
-// The window's actions are handled in main.cpp, but listed so nothing else
-// uses their keys.
-void Seat::update_control_layers() {
-    if (map_open_) {
-        controls_.set_layers({&kWorldLayer, &kMapLayer, &kWindowLayer});
-    } else {
-        controls_.set_layers({&kWorldLayer, &kWindowLayer});
-    }
 }
 
 // The host decides whether the player may fly.
@@ -995,33 +987,26 @@ std::vector<render::Instance> Seat::create_character_parts(const world::Position
     return instances;
 }
 
-// Returns whether the press was a zoom action.
-bool Seat::handle_zoom(const bindings::Press& press) {
-    const bindings::Action* action = press.action;
-    if (action == &kZoomIn || action == &kZoomOut) {
-        if (!map_open_) {
-            camera_.zoom(action == &kZoomIn ? press.amount : -press.amount);
-        }
-        return true;
-    }
-    if (action == &kMapZoomIn || action == &kMapZoomOut) {
-        map_camera_.zoom(action == &kMapZoomIn ? press.amount : -press.amount);
-        return true;
-    }
-    return false;
-}
-
 void Seat::handle_press(const bindings::Press& press) {
     const bindings::Action* action = press.action;
-    if (handle_zoom(press) || press.count == 0) {
+    if (action == &kZoomIn || action == &kZoomOut) {
+        const float notches = action == &kZoomIn ? press.amount : -press.amount;
+        if (map_open_) {
+            map_camera_.zoom(notches);
+        } else {
+            camera_.zoom(notches);
+        }
+        return;
+    }
+    if (press.count == 0) {
         // The wheel has not turned a whole notch yet.
         return;
     }
-    if (action == &kLookBehind) {
+    if (action == &kResetCamera) {
         if (!map_open_) {
             camera_.start_swing_behind();
         }
-    } else if (action == (map_open_ ? &kCloseMap : &kOpenMap)) {
+    } else if (action == &kToggleMap) {
         if (!bot_ && !latest_look_) {
             toggle_map();
         }
@@ -1030,7 +1015,8 @@ void Seat::handle_press(const bindings::Press& press) {
     } else if (action == &kGoBack && !bot_ && can_fly_) {
         // Only those who may fly may move themselves.
         reset_to_start();
-    } else if (action == &kOpenInventory) {
+    } else if (action == &kToggleInventory) {
+        // The interface takes the press that closes it.
         inventory_requested_ = !map_open_;
     } else if (action == &kLeave) {
         wants_to_leave_ = true;

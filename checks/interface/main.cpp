@@ -709,7 +709,7 @@ void check_inventory(text::Fonts& fonts, text::FaceId face) {
     const auto* put_down = get_only_request<interface::DropObject>(handling);
     expect(put_down != nullptr && put_down->id == 71, "another object can be put down");
     const auto close_inventory = [&] {
-        return main.handle_event({.kind = "action", .name = "close_inventory", .text = ""});
+        return main.handle_event({.kind = "action", .name = "toggle_inventory", .text = ""});
     };
     expect(close_inventory(), "an open inventory takes the button that closes it");
     handling = main.take_requests();

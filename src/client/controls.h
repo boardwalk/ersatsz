@@ -27,14 +27,15 @@ inline const bindings::Action kMove(kWorldLayer, "move", bindings::Kind::Directi
                                     {"pad:left_stick", "keys:w,a,s,d", "keys:up,left,down,right"},
                                     "run");
 inline const bindings::Action kLook(kWorldLayer, "look", bindings::Kind::Look,
-                                    {"pad:right_stick", "mouse:right+motion"}, "turn the camera");
-inline const bindings::Action kLookBehind(kWorldLayer, "look_behind", bindings::Kind::Button,
-                                          {"pad:r3", "mouse:right (tap)"},
-                                          "turn the camera behind the character");
+                                    {"pad:right_stick", "mouse:right+motion"},
+                                    "turn the camera, also on the map");
+inline const bindings::Action kResetCamera(kWorldLayer, "reset_camera", bindings::Kind::Button,
+                                           {"pad:r3", "mouse:right (tap)"},
+                                           "put the camera back behind the character");
 inline const bindings::Action kZoomIn(kWorldLayer, "zoom_in", bindings::Kind::Button,
-                                      {"mouse:wheel_up"}, "move the camera closer");
+                                      {"mouse:wheel_up"}, "zoom in, also on the map");
 inline const bindings::Action kZoomOut(kWorldLayer, "zoom_out", bindings::Kind::Button,
-                                       {"mouse:wheel_down"}, "move the camera further away");
+                                       {"mouse:wheel_down"}, "zoom out, also on the map");
 inline const bindings::Action kJump(kWorldLayer, "jump", bindings::Kind::Button,
                                     {"pad:south", "key:space"}, "jump, or fly up");
 inline const bindings::Action kSprint(kWorldLayer, "sprint", bindings::Kind::Button,
@@ -59,21 +60,21 @@ inline const bindings::Action kSlot7(kWorldLayer, "slot_7", bindings::Kind::Butt
                                      "use the skill in slot 7");
 inline const bindings::Action kSlot8(kWorldLayer, "slot_8", bindings::Kind::Button, {"key:8"},
                                      "use the skill in slot 8");
-inline const bindings::Action kOpenInventory(kWorldLayer, "open_inventory", bindings::Kind::Button,
-                                             {"pad:dpad_down", "key:i"}, "open the inventory");
+inline const bindings::Action kToggleInventory(kWorldLayer, "toggle_inventory",
+                                               bindings::Kind::Button, {"pad:back", "key:i"},
+                                               "open or close the inventory");
 inline const bindings::Action kDown(kWorldLayer, "down", bindings::Kind::Button,
                                     {"pad:east", "key:c"}, "fly down");
 inline const bindings::Action kFly(kWorldLayer, "fly", bindings::Kind::Button,
                                    {"pad:north", "key:f"},
                                    "start or stop flying, if you are allowed to");
-inline const bindings::Action kGoBack(kWorldLayer, "go_back", bindings::Kind::Button,
-                                      {"pad:back", "key:r"},
+inline const bindings::Action kGoBack(kWorldLayer, "go_back", bindings::Kind::Button, {"key:r"},
                                       "go back to the start, if you are allowed to");
 inline const bindings::Action kLeave(kWorldLayer, "leave", bindings::Kind::Button,
                                      {"pad:back (hold 1)", "key:backspace (hold 1)"},
                                      "leave the game while the others keep playing");
-inline const bindings::Action kOpenMap(kWorldLayer, "open_map", bindings::Kind::Button,
-                                       {"pad:dpad_up", "key:m"}, "open the map");
+inline const bindings::Action kToggleMap(kWorldLayer, "toggle_map", bindings::Kind::Button,
+                                         {"pad:dpad_up", "key:m"}, "open or close the map");
 
 // The buttons whose state goes to the simulation under the action's name,
 // besides the push of kMove. The character's script reads them.
@@ -81,24 +82,6 @@ inline const std::array<const bindings::Action*, 12> kCharacterButtons = {
     &kJump,  &kSprint, &kDown,  &kUse,   &kSlot1, &kSlot2,
     &kSlot3, &kSlot4,  &kSlot5, &kSlot6, &kSlot7, &kSlot8,
 };
-
-// Actions not bound here fall through to the world's bindings.
-inline const bindings::Layer
-    kMapLayer("map", "In the map. Actions without a binding here use the ones for the world.");
-inline const bindings::Action kCloseMap(kMapLayer, "close_map", bindings::Kind::Button,
-                                        {"pad:dpad_up", "key:m"}, "close the map");
-inline const bindings::Action kMapLook(kMapLayer, "look", bindings::Kind::Look,
-                                       {"pad:right_stick", "mouse:right+motion"}, "turn the map");
-inline const bindings::Action kMapZoomIn(kMapLayer, "zoom_in", bindings::Kind::Button,
-                                         {"mouse:wheel_up"}, "zoom in");
-inline const bindings::Action kMapZoomOut(kMapLayer, "zoom_out", bindings::Kind::Button,
-                                          {"mouse:wheel_down"}, "zoom out");
-
-// The panel handles its own input (inventory_panel.luau).
-inline const bindings::Layer kInventoryLayer("inventory", "In the inventory.");
-inline const bindings::Action kCloseInventory(kInventoryLayer, "close_inventory",
-                                              bindings::Kind::Button, {"key:i"},
-                                              "close the inventory");
 
 // Goes before all others, but only while a window of the interface is open.
 inline const bindings::Layer kMenuLayer("menus", "In menus and other windows.");

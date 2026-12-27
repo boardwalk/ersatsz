@@ -131,7 +131,7 @@ local entry: host.Entry = {
         elseif e.kind == "action" and e.name == "show_menu" then
             toggle_menu()
             return true
-        elseif e.kind == "action" and e.name == "close_inventory" then
+        elseif e.kind == "action" and e.name == "toggle_inventory" then
             return inventory_panel.close()
         end
         return ui.handle_event(e)
