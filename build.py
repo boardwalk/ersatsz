@@ -991,7 +991,10 @@ def make_mac_app(files: dict[str, Path | bytes], archive: Path) -> None:
         run(["codesign", "--force", "--sign", "-", str(signed)], quiet=True)
     run(["codesign", "--verify", "--strict", "--deep", str(app)])
     archive.unlink(missing_ok=True)
-    run(["ditto", "-c", "-k", "--keepParent", str(app), str(archive)])
+    # Without these options, the archive has a file of macOS attributes, ._NAME, beside every
+    # file. On Steam those stay, and the game would load them as scripts.
+    run(["ditto", "-c", "-k", "--norsrc", "--noextattr", "--noqtn", "--keepParent", str(app),
+         str(archive)])
 
 
 def read_manifest_hashes(text: str) -> dict[str, str]:
