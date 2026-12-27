@@ -1,13 +1,17 @@
-# Uploads the game to Steam and sets it live on the beta branch "latest".
+# Uploads the packages in the release "latest" to Steam, and sets them live on the
+# beta branch "latest".
 #
-# Start this by hand on the Actions page, after the builds for Linux (ci.yml) and
-# Windows (windows.yml) have finished for the newest commit of main. It fails
-# without uploading anything if one of them is missing.
+# Start this by hand on the Actions page, after the builds for Linux (ci.yml),
+# Windows (windows.yml) and the Mac (macos.yml) have finished. It fails without
+# uploading anything if one of them is missing.
 
 name: Publish to Steam
 
 on:
   workflow_dispatch:
+
+# Lets the job ask for the pass that it downloads the packages with.
+enable-openid-connect: true
 
 jobs:
   steam:
@@ -15,27 +19,42 @@ jobs:
     runs-on: docker
     container:
       image: docker.io/steamcmd/steamcmd:ubuntu-24
-      # The packages, and the build account's saved login, which Steam may change
-      # at every use. The runner's configuration must list both under
-      # valid_volumes. See docs/admin.md for logging in.
+      # The build account's saved login, which Steam may change at every use. The
+      # runner's configuration must list it under valid_volumes. See docs/admin.md
+      # for logging in.
       volumes:
-        - ersatsz-ci-cache:/cache
         - ersatsz-steam-login:/root/.local/share/Steam
     steps:
-      - name: Install git and Python
+      - name: Install tools
         run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl git jq python3
 
-      - name: Check out
+      - name: Check out the release
         env:
           TOKEN: ${{ github.token }}
         run: |
           git init --quiet .
           git config http.extraheader "Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
-          git fetch --quiet --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git fetch --quiet --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" refs/tags/latest
           git checkout --quiet FETCH_HEAD
           git config --unset http.extraheader
 
+      # Forgejo does not let the job's own token download from a private
+      # repository, so this uses an authorized integration: see docs/admin.md.
+      - name: Download the packages
+        env:
+          # Names the integration. It is not a secret.
+          AUDIENCE: u:1:49baa2dd-8b73-4e96-9532-b7999d0940bf
+        run: |
+          pass=$(curl --fail --silent --show-error -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq --exit-status --raw-output .value)
+          mkdir packages
+          for name in ersatsz-linux-x86_64.tar.gz ersatsz-windows-x86_64.zip ersatsz-macos-arm64.zip; do
+            echo "downloading $name"
+            curl --fail --silent --show-error --location -H "Authorization: bearer $pass" \
+              --output "packages/$name" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/latest/$name"
+          done
+
       - name: Upload to Steam
-        run: python3 tools/publish_steam.py "/cache/packages/$GITHUB_SHA"
+        run: GITHUB_SHA=$(git rev-parse HEAD) python3 tools/publish_steam.py packages

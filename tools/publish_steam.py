@@ -25,6 +25,7 @@ APP = 5980570
 DEPOTS = {
     "ersatsz-linux-x86_64.tar.gz": 5980571,
     "ersatsz-windows-x86_64.zip": 5980572,
+    "ersatsz-macos-arm64.zip": 5980573,
 }
 # Players only get builds from the branch "default", which Steam lets nobody set live
 # from a script.
@@ -59,13 +60,18 @@ def unpack_package(archive: Path, target: Path) -> Path:
     """Unpack a package, and return the folder with the game's files."""
     if archive.suffix == ".zip":
         with zipfile.ZipFile(archive) as zipped:
-            zipped.extractall(target)
+            for entry in zipped.infolist():
+                path = zipped.extract(entry, target)
+                # Python leaves out the mode, without which a Mac app cannot start.
+                if mode := entry.external_attr >> 16 & 0o777:
+                    os.chmod(path, mode)
     else:
         with tarfile.open(archive) as tar:
             tar.extractall(target, filter="data")
-    # The archive has everything in one folder, which players should not see.
+    # The archive has everything in one folder, which players should not see, unless it is
+    # a Mac app.
     [content] = target.iterdir()
-    return content
+    return target if content.suffix == ".app" else content
 
 
 def main() -> None:

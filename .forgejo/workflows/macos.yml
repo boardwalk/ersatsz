@@ -3,7 +3,7 @@
 # Start this by hand on the Actions page. A build of main is added to the
 # release "latest", which the Linux build (ci.yml) makes, so wait until that
 # has finished for the same commit. Every push to main replaces the release, so
-# run this again after a push.
+# run this again after a push. steam.yml publishes the release to Steam.
 
 name: macOS
 

@@ -4,7 +4,7 @@
 # Start this by hand on the Actions page. A build of main is added to the
 # release "latest", which the Linux build (ci.yml) makes, so wait until that
 # has finished for the same commit. Every push to main replaces the release, so
-# run this again after a push. Then steam.yml can publish both to Steam.
+# run this again after a push. steam.yml publishes the release to Steam.
 
 name: Windows
 
@@ -53,10 +53,3 @@ jobs:
         env:
           RELEASE_TOKEN: ${{ github.token }}
         run: uv run tools/publish_release.py --add latest build/dist/*.zip
-
-      # See the same step in ci.yml.
-      - name: Leave the package for steam.yml
-        if: github.ref == 'refs/heads/main'
-        run: |
-          mkdir -p "/cache/packages/$GITHUB_SHA"
-          cp build/dist/ersatsz-windows-x86_64.zip "/cache/packages/$GITHUB_SHA/"

@@ -72,12 +72,3 @@ jobs:
         env:
           RELEASE_TOKEN: ${{ github.token }}
         run: uv run tools/publish_release.py latest build/dist/*.tar.gz
-
-      # In the cache, because Forgejo does not let a job download a release from a
-      # private repository. Packages are kept for a week.
-      - name: Leave the package for steam.yml
-        if: github.ref == 'refs/heads/main'
-        run: |
-          mkdir -p "/cache/packages/$GITHUB_SHA"
-          find /cache/packages -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} +
-          cp build/dist/ersatsz-linux-x86_64.tar.gz "/cache/packages/$GITHUB_SHA/"
