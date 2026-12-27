@@ -10,6 +10,7 @@
 #include "world/position.h"
 
 #include <cmath>
+#include <numbers>
 #include <utility>
 #include <variant>
 
@@ -27,9 +28,9 @@ public:
         simulation_.add_character(kWho, start_);
         const world::LevelObject portal = world::make_portal_object({
             .position = world::add_offset(start_, {3.0F, 0.0F, 0.0F}),
-            .facing = 0,
+            .facing = {1.0F, 0.0F, 0.0F},
             .to = world::add_offset(start_, {0.0F, 0.0F, 8.0F}),
-            .quarter_turns = 1,
+            .turn = 0.5F * std::numbers::pi_v<float>,
         });
         send(game::make_object_message(portal, 0));
         simulation_.step({});

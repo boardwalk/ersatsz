@@ -36,7 +36,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 28;
+constexpr std::uint64_t kFormat = 29;
 constexpr const char* kWorldFolder = "world";
 // Held while the world is open.
 constexpr const char* kClaimFile = "open.lock";
@@ -964,7 +964,7 @@ world::Position Host::find_position_beside(const ActivePlayer& active) const {
         first.feet = get_feet(*players_.front());
         first.facing = {0.0F, 0.0F, 1.0F};
     }
-    const world::Vec3 right = world::rotate_quarters(first.facing, 1);
+    const world::Vec3 right(-first.facing.z, 0.0F, first.facing.x);
     constexpr float kApart = 1.2F;
     world::Position at = first.feet;
     for (int ring = 1; ring <= 4; ++ring) {

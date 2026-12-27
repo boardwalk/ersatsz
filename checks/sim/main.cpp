@@ -226,15 +226,15 @@ world::Level make_course(world::Cell base) {
     });
     made.objects.push_back(world::make_portal_object({
         .position = world::make_position(base + world::Cell(120, 0, middle)),
-        .facing = 0,
+        .facing = {1.0F, 0.0F, 0.0F},
         .to = world::make_position(base + world::Cell(128, 0, middle)),
-        .quarter_turns = 0,
+        .turn = 0.0F,
     }));
     made.objects.push_back(world::make_portal_object({
         .position = world::make_position(base + world::Cell(150, 0, middle)),
-        .facing = 0,
+        .facing = {1.0F, 0.0F, 0.0F},
         .to = world::make_position(base + world::Cell(6, 0, middle)),
-        .quarter_turns = 0,
+        .turn = 0.0F,
     }));
     made.start = world::make_position(base + world::Cell(4, 0, middle));
     return made;

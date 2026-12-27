@@ -150,12 +150,12 @@ bool has_valid_way_out(const world::Level& dungeon) {
     const std::vector<world::Portal> portals = find_portals(dungeon);
     bool right = portals.size() == 1;
     for (const world::Portal& portal : portals) {
-        const bool faces_east = portal.facing % 2U == 0;
+        const Vec3 sideways(-portal.facing.z, 0.0F, portal.facing.x);
         for (const float aside : {-0.9F, 0.0F, 0.9F}) {
             for (const float up :
                  {0.1F, world::kPortalHeight * 0.5F, world::kPortalHeight - 0.1F}) {
-                const Position in = world::add_offset(
-                    portal.position, faces_east ? Vec3{0.0F, up, aside} : Vec3{aside, up, 0.0F});
+                const Position in =
+                    world::add_offset(portal.position, (sideways * aside) + Vec3(0.0F, up, 0.0F));
                 right = right && spaces_at(in) == 1 && count_solid_at(dungeon, in) == 0;
             }
         }
@@ -167,8 +167,9 @@ bool has_valid_way_out(const world::Level& dungeon) {
         right = right && std::abs(onto.x) < 0.01F && std::abs(onto.y) < 0.01F &&
                 std::abs(onto.z) < 0.01F && std::abs(beyond.y) < 0.01F &&
                 std::abs(std::hypot(beyond.x, beyond.z) - 1.0F) < 0.01F &&
-                std::abs(faces_east ? beyond.z : beyond.x) < 0.01F && spaces_at(stood) == 0 &&
-                world::is_inside(dungeon.sky, portal.to) && count_solid_at(dungeon, stood) == 0 &&
+                std::abs((beyond.x * sideways.x) + (beyond.z * sideways.z)) < 0.01F &&
+                spaces_at(stood) == 0 && world::is_inside(dungeon.sky, portal.to) &&
+                count_solid_at(dungeon, stood) == 0 &&
                 count_solid_at(dungeon, world::add_offset(portal.to, {0.0F, -0.25F, 0.0F})) == 1;
     }
     return right;

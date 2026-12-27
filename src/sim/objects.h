@@ -194,7 +194,7 @@ public:
     find_marked(std::string_view name) const;
     void update_motion(ObjectId id, const world::Position& position, world::Vec3 velocity);
     // Turns the way an object faces, and counts the journey in kTravels.
-    void apply_travel(ObjectId id, std::uint8_t quarter_turns);
+    void apply_travel(ObjectId id, float turn);
 
     // Held objects have no position here.
     [[nodiscard]] std::vector<ObjectInfo> get_objects() const;

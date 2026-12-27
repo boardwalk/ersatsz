@@ -84,16 +84,6 @@ constexpr float kMinLookahead = 0.1F;
 // line if it misses the speeds by over kMaxCurveError, and else a curve.
 constexpr float kMaxCurveError = 0.03F;
 
-// Signed: which side of the portal the point is on.
-float get_distance_across(const world::Portal& portal, const world::Position& point) {
-    const world::Vec3 offset = world::get_offset(portal.position, point);
-    return portal.facing % 2U == 0 ? offset.x : offset.z;
-}
-
-std::uint8_t get_reverse_turn(const world::Portal& portal) {
-    return static_cast<std::uint8_t>(4U - (portal.quarter_turns % 4U));
-}
-
 using bindings::Device;
 using PieceGroup = view::LevelMeshes::PieceGroup;
 
@@ -136,25 +126,24 @@ float get_land_radius(const world::Land& land) {
 
 // The horizontal direction through the doorway, away from `place`.
 world::Vec3 get_way_through(const world::Portal& portal, const world::Position& place) {
-    const world::Vec3 way = world::rotate_quarters({1.0F, 0.0F, 0.0F}, portal.facing);
-    return get_distance_across(portal, place) < 0.0F ? way : way * -1.0F;
+    return world::get_distance_along_facing(portal, place) < 0.0F ? portal.facing
+                                                                  : portal.facing * -1.0F;
 }
 
 // True if a part of the character may be through the doorway, such as a hand
 // or what it holds.
 bool is_in_doorway(const world::Portal& portal, const world::Position& middle) {
     constexpr float kReach = 2.0F; // metres
-    const world::Vec3 way = world::rotate_quarters({1.0F, 0.0F, 0.0F}, portal.facing);
-    return std::abs(get_distance_across(portal, middle)) < kReach &&
-           world::is_portal_crossed(portal, world::add_offset(middle, way * -kReach),
-                                    world::add_offset(middle, way * kReach));
+    return std::abs(world::get_distance_along_facing(portal, middle)) < kReach &&
+           world::is_portal_crossed(portal, world::add_offset(middle, portal.facing * -kReach),
+                                    world::add_offset(middle, portal.facing * kReach));
 }
 
 sim::CharacterView move_through(sim::CharacterView character, const world::Portal& portal) {
     character.feet = world::get_exit_position(portal, character.feet);
-    character.velocity = world::rotate_quarters(character.velocity, portal.quarter_turns);
-    character.facing = world::rotate_quarters(character.facing, portal.quarter_turns);
-    character.ground_up = world::rotate_quarters(character.ground_up, portal.quarter_turns);
+    character.velocity = world::rotate_around_up(character.velocity, portal.turn);
+    character.facing = world::rotate_around_up(character.facing, portal.turn);
+    character.ground_up = world::rotate_around_up(character.ground_up, portal.turn);
     return character;
 }
 
@@ -162,7 +151,7 @@ sim::CharacterView move_through(sim::CharacterView character, const world::Porta
 render::Mat4 get_doorway_transform(const world::Portal& portal, const world::Position& view) {
     const render::Vec3 half(kDoorwayThickness * 0.5F, world::kPortalHeight * 0.5F,
                             world::kPortalWidth * 0.5F);
-    const float turn = static_cast<float>(portal.facing) * -0.5F * std::numbers::pi_v<float>;
+    const float turn = std::atan2(-portal.facing.z, portal.facing.x);
     const world::Position middle =
         world::add_offset(portal.position, {0.0F, world::kPortalHeight * 0.5F, 0.0F});
     return render::make_transform(
@@ -397,9 +386,9 @@ render::Scene Seat::build_scene() const {
                                                     kMiddle))) {
             character.append_range(
                 create_moving_instances([&](const sim::CharacterView& real, Frame frame) {
-                    return create_body_instances(
-                        view, world::get_entry_position(portal, real.feet),
-                        world::rotate_quarters(real.facing, get_reverse_turn(portal)), frame);
+                    return create_body_instances(view, world::get_entry_position(portal, real.feet),
+                                                 world::rotate_around_up(real.facing, -portal.turn),
+                                                 frame);
                 }));
             const render::Vec3 near = convert_to_render(get_way_through(portal, eye) * -1.0F);
             const world::Vec3 middle = world::get_offset(view, portal.position);
@@ -498,13 +487,8 @@ render::DoorwayView Seat::build_doorway_view(const world::Portal& portal,
     through.camera.position = convert_to_render(world::get_offset(view, far_eye));
     through.camera.target = convert_to_render(world::get_offset(view, far_target));
     // Clip whatever lies between the camera and the doorway.
-    world::Vec3 across = world::rotate_quarters({1.0F, 0.0F, 0.0F}, portal.facing);
-    if (render::compute_dot(convert_to_render(across),
-                            convert_to_render(world::get_offset(portal.position, eye))) > 0.0F) {
-        across = across * -1.0F;
-    }
     const render::Vec3 toward =
-        convert_to_render(world::rotate_quarters(across, portal.quarter_turns));
+        convert_to_render(world::rotate_around_up(get_way_through(portal, eye), portal.turn));
     // Clip at the doorway's near face so nothing inside the doorway disappears from
     // both sides.
     const render::View::Plane plane{
@@ -521,8 +505,7 @@ render::DoorwayView Seat::build_doorway_view(const world::Portal& portal,
         things.append_range(create_moving_instances([&](const sim::CharacterView& real,
                                                         Frame frame) {
             return create_body_instances(view, world::get_exit_position(portal, real.feet),
-                                         world::rotate_quarters(real.facing, portal.quarter_turns),
-                                         frame);
+                                         world::rotate_around_up(real.facing, portal.turn), frame);
         }));
     }
     emerging_copy_.update(set_origin(std::move(things), through.origin));
@@ -773,11 +756,11 @@ FollowCamera::Subject Seat::get_camera_subject() const {
     std::optional<FollowCamera::Doorway> doorway;
     if (crossed_portal_) {
         // Follow the character as if it were still on the camera's side.
-        const std::uint8_t back = get_reverse_turn(*crossed_portal_);
+        const float back = -crossed_portal_->turn;
         character.feet = world::get_entry_position(*crossed_portal_, character.feet);
-        character.velocity = world::rotate_quarters(character.velocity, back);
-        character.facing = world::rotate_quarters(character.facing, back);
-        character.ground_up = world::rotate_quarters(character.ground_up, back);
+        character.velocity = world::rotate_around_up(character.velocity, back);
+        character.facing = world::rotate_around_up(character.facing, back);
+        character.ground_up = world::rotate_around_up(character.ground_up, back);
         doorway = FollowCamera::Doorway{
             .foot = crossed_portal_->position,
             .way = crossing_direction_,
@@ -1086,10 +1069,7 @@ sim::Input Seat::read_player_input() {
     // The camera's yaw, pitch and the player's own turning of it, in half
     // turns. A camera still on the other side of a portal is turned like it.
     constexpr float kHalfTurn = std::numbers::pi_v<float>;
-    const float ahead =
-        crossed_portal_
-            ? -0.5F * kHalfTurn * static_cast<float>(crossed_portal_->quarter_turns % 4U)
-            : 0.0F;
+    const float ahead = crossed_portal_ ? -crossed_portal_->turn : 0.0F;
     const auto wrap = [&](float radians) {
         return std::remainder(radians + ahead, 2.0F * kHalfTurn) / kHalfTurn;
     };

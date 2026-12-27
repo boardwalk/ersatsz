@@ -99,7 +99,7 @@ from tools.toolchain import (
 # the same value. After an intended change to the simulation, the course, the dungeon,
 # the land or the inputs, run the check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "b212f4b31e8b7727"
+CHECK_CHECKSUM = "6e7f784b53c4af3e"
 
 # The checksum that checks/script must print, for the results of number arithmetic in a
 # Luau script. It must also be the same on every machine.
@@ -225,7 +225,7 @@ MODULES = [
     # Runs the Luau scripts that must do the same on every machine.
     Module("script", libraries=("Jolt", "Luau")),
     # Positions, pieces and levels.
-    Module("world"),
+    Module("world", libraries=("Jolt",)),
     # The land, made from the map of the world.
     Module("land"),
     # Dungeons, generated or made by hand.

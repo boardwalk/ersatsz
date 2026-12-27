@@ -564,9 +564,7 @@ void FollowCamera::pin_to(float yaw, float pitch, float distance) {
 }
 
 void FollowCamera::move_through(const world::Portal& portal) {
-    const auto turned = [&](world::Vec3 v) {
-        return world::rotate_quarters(v, portal.quarter_turns);
-    };
+    const auto turned = [&](world::Vec3 v) { return world::rotate_around_up(v, portal.turn); };
     origin_ = world::get_exit_position(portal, origin_);
     doorway_foot_ = world::get_exit_position(portal, doorway_foot_);
     last_pivot_ = turned(last_pivot_);
@@ -581,10 +579,9 @@ void FollowCamera::move_through(const world::Portal& portal) {
     turn(strayed_east_, strayed_up_, strayed_south_);
     last_eye_ = world::get_exit_position(portal, last_eye_);
     eye_speed_ = turned(eye_speed_);
-    // A quarter turn from east to south turns the yaw a quarter turn back.
-    // Turning total_rotation_ too keeps the player's push direction.
-    const float by =
-        -0.5F * std::numbers::pi_v<float> * static_cast<float>(portal.quarter_turns % 4U);
+    // The yaw goes from south towards east, so the other way. Turning
+    // total_rotation_ too keeps the player's push direction.
+    const float by = -portal.turn;
     yaw_ = wrap_angle(yaw_ + by);
     total_rotation_ += by;
     last_heading_ = wrap_angle(last_heading_ + by);

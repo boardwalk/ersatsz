@@ -36,6 +36,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -265,30 +266,52 @@ void check_land_ground() {
     check_levels(land, centre);
 }
 
-// Two opposite portals must bring a point back exactly.
+// Two opposite portals must bring a point back.
 void check_portals() {
+    constexpr float kQuarter = 0.5F * std::numbers::pi_v<float>;
+    const Vec3 to_east{1.0F, 0.0F, 0.0F};
+    const auto is_near = [](Vec3 a, Vec3 b) {
+        const Vec3 off = a - b;
+        return std::abs(off.x) < 1e-5F && std::abs(off.y) < 1e-5F && std::abs(off.z) < 1e-5F;
+    };
     const Position at = world::make_position(Cell(5000, 40, -7000));
     const Position far = world::make_position(Cell(900'000, 60, 300'000));
-    const world::Portal there{.position = at, .facing = 0, .to = far, .quarter_turns = 1};
-    const world::Portal back{.position = far, .facing = 0, .to = at, .quarter_turns = 3};
+    const world::Portal there{.position = at, .facing = to_east, .to = far, .turn = 0.7F};
+    const world::Portal back{.position = far, .facing = to_east, .to = at, .turn = -0.7F};
     const Position here = world::add_offset(at, {0.3F, 1.1F, -0.7F});
     const Position out = world::get_exit_position(there, here);
-    const Vec3 off = world::get_offset(far, out);
-    const Position again = world::get_exit_position(back, out);
-    expect(std::abs(off.x - 0.7F) < 1e-5F && std::abs(off.y - 1.1F) < 1e-5F &&
-               std::abs(off.z - 0.3F) < 1e-5F && world::get_offset(here, again) == Vec3(),
-           "going through a portal turns a position, and going back restores it exactly");
-    expect(world::rotate_quarters({1.0F, 2.0F, 3.0F}, 1) == Vec3(-3.0F, 2.0F, 1.0F) &&
-               world::rotate_quarters(world::rotate_quarters({1.0F, 2.0F, 3.0F}, 3), 1) ==
-                   Vec3(1.0F, 2.0F, 3.0F),
-           "a quarter turn turns east to south exactly");
+    expect(
+        is_near(world::get_offset(far, out), world::rotate_around_up({0.3F, 1.1F, -0.7F}, 0.7F)) &&
+            is_near(world::get_offset(here, world::get_exit_position(back, out)), Vec3()) &&
+            is_near(world::get_offset(here, world::get_entry_position(there, out)), Vec3()),
+        "going through a portal turns a position, and going back restores it");
+    expect(is_near(world::rotate_around_up({1.0F, 2.0F, 3.0F}, kQuarter), {-3.0F, 2.0F, 1.0F}) &&
+               world::rotate_around_up({1.0F, 2.0F, 3.0F}, 0.0F) == Vec3(1.0F, 2.0F, 3.0F),
+           "a quarter turn turns east to south, and no turn changes nothing");
 
     const auto across = [&](const world::Portal& portal, Vec3 from, Vec3 to) {
         return world::is_portal_crossed(portal, world::add_offset(at, from),
                                         world::add_offset(at, to));
     };
-    const world::Portal east{.position = at, .facing = 0, .to = far, .quarter_turns = 0};
-    const world::Portal south{.position = at, .facing = 1, .to = far, .quarter_turns = 0};
+    const world::Portal east{
+        .position = at,
+        .facing = to_east,
+        .to = far,
+        .turn = 0.0F,
+    };
+    const world::Portal south{
+        .position = at,
+        .facing = {0.0F, 0.0F, 1.0F},
+        .to = far,
+        .turn = 0.0F,
+    };
+    // Its frame goes from (0.8, -0.6) to (-0.8, 0.6), east and south.
+    const world::Portal slanted{
+        .position = at,
+        .facing = {0.6F, 0.0F, 0.8F},
+        .to = far,
+        .turn = 0.0F,
+    };
     expect(across(east, {-0.1F, 0.8F, 0.5F}, {0.1F, 0.8F, 0.5F}) &&
                across(east, {0.1F, 0.8F, -0.9F}, {-0.1F, 0.8F, -0.9F}) &&
                !across(east, {-0.1F, 0.8F, 1.2F}, {0.1F, 0.8F, 1.2F}) &&
@@ -296,7 +319,10 @@ void check_portals() {
                !across(east, {-0.3F, 0.8F, 0.0F}, {-0.1F, 0.8F, 0.0F}) &&
                !across(east, {0.0F, 0.8F, -0.3F}, {0.0F, 0.8F, 0.3F}) &&
                across(south, {0.5F, 0.8F, -0.1F}, {0.5F, 0.8F, 0.1F}) &&
-               !across(south, {-0.1F, 0.8F, 0.5F}, {0.1F, 0.8F, 0.5F}),
+               !across(south, {-0.1F, 0.8F, 0.5F}, {0.1F, 0.8F, 0.5F}) &&
+               across(slanted, {0.7F, 0.8F, -0.7F}, {0.7F, 0.8F, -0.4F}) &&
+               !across(slanted, {0.9F, 0.8F, -0.9F}, {0.9F, 0.8F, -0.5F}) &&
+               !across(slanted, {0.7F, 0.8F, 0.4F}, {0.7F, 0.8F, 0.7F}),
            "a doorway is entered only by crossing it inside its frame, from either side");
 }
 

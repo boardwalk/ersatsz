@@ -62,7 +62,7 @@ struct Character {
     std::optional<world::Position> destination;
     // Set when it was sent somewhere or went through a portal this tick: the
     // portal's turn, and where it goes if that is over another column.
-    std::optional<std::uint8_t> travel_turns;
+    std::optional<float> travel_turn;
     std::optional<world::Position> travel_exit;
 };
 
@@ -491,7 +491,7 @@ public:
         queries_.begin_tick();
         for (Character& character : characters_) {
             character.start = convert_from_jolt(character.body->GetPosition());
-            character.travel_turns.reset();
+            character.travel_turn.reset();
         }
     }
 
@@ -686,7 +686,7 @@ private:
         character.travel_exit.reset();
         if (character.destination) {
             character.body->SetLinearVelocity(JPH::Vec3::sZero());
-            put_at_exit(character, *character.destination, 0);
+            put_at_exit(character, *character.destination, 0.0F);
             character.destination.reset();
             return;
         }
@@ -704,15 +704,14 @@ private:
             return;
         }
         const world::Position exit = world::get_exit_position(*entered, old_feet);
-        const world::Vec3 velocity = world::rotate_quarters(
-            convert_from_jolt(character.body->GetLinearVelocity()), entered->quarter_turns);
+        const world::Vec3 velocity = world::rotate_around_up(
+            convert_from_jolt(character.body->GetLinearVelocity()), entered->turn);
         character.body->SetLinearVelocity(convert_to_jolt(velocity));
-        put_at_exit(character, exit, entered->quarter_turns);
+        put_at_exit(character, exit, entered->turn);
     }
 
-    void put_at_exit(Character& character, const world::Position& exit,
-                     std::uint8_t quarter_turns) const {
-        character.travel_turns = quarter_turns;
+    void put_at_exit(Character& character, const world::Position& exit, float turn) const {
+        character.travel_turn = turn;
         if (get_column(exit.sector) != column_) {
             character.travel_exit = exit;
             return;
@@ -930,8 +929,8 @@ public:
         objects_.end_tick();
         for (const auto& [column, partition] : partitions_) {
             for (const Character& character : partition->get_characters()) {
-                if (character.travel_turns) {
-                    objects_.apply_travel(character.id, *character.travel_turns);
+                if (character.travel_turn) {
+                    objects_.apply_travel(character.id, *character.travel_turn);
                 }
             }
         }

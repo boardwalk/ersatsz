@@ -40,10 +40,9 @@ struct Land {
 // doorway's foot.
 struct Portal {
     Position position;
-    // In quarter turns from east towards south, like `quarter_turns`.
-    std::uint8_t facing = 0;
+    Vec3 facing{1.0F, 0.0F, 0.0F}; // level, and one metre long
     Position to;
-    std::uint8_t quarter_turns = 0;
+    float turn = 0.0F; // in radians from east towards south
 
     bool operator==(const Portal&) const = default;
 };
@@ -51,18 +50,9 @@ struct Portal {
 constexpr float kPortalWidth = 2.0F;
 constexpr float kPortalHeight = 3.0F;
 
-[[nodiscard]] constexpr Vec3 rotate_quarters(Vec3 v, std::uint8_t quarters) {
-    switch (quarters % 4U) {
-    case 1:
-        return {-v.z, v.y, v.x};
-    case 2:
-        return {-v.x, v.y, -v.z};
-    case 3:
-        return {v.z, v.y, -v.x};
-    default:
-        return v;
-    }
-}
+[[nodiscard]] Vec3 rotate_around_up(Vec3 v, float turn);
+
+[[nodiscard]] float get_distance_along_facing(const Portal& portal, const Position& position);
 
 [[nodiscard]] Position get_exit_position(const Portal& portal, const Position& position);
 
@@ -96,8 +86,7 @@ struct Level {
     std::optional<Land> land;
     std::vector<LevelObject> objects;
     Position start;
-    // A walk from the start through the level and back. Tests use it to check that the
-    // way is open.
+    // A walk from the start through the level and back, to check that it is open.
     std::vector<Position> circuit;
 };
 

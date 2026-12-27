@@ -6,10 +6,10 @@ local types = require("@sim")
 type Portal = {
     -- Goes through the middle of the other side's foot, as its own place does.
     leads_to: types.Place,
-    -- The way through the doorway: along one of the grid's directions.
+    -- The way through the doorway. Only its direction along the ground counts.
     facing: vector,
-    -- Turns whatever goes through it, from east towards south.
-    quarter_turns: number?,
+    -- Turns whatever goes through it, in radians from east towards south.
+    turn: number?,
 }
 
 local portal: types.Kind<Portal> = {

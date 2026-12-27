@@ -1019,7 +1019,7 @@ Objects::find_marked(std::string_view name) const {
     return marked;
 }
 
-void Objects::apply_travel(ObjectId id, std::uint8_t quarter_turns) {
+void Objects::apply_travel(ObjectId id, float turn) {
     Object* found = find_object(id);
     if (found == nullptr) {
         return;
@@ -1027,7 +1027,7 @@ void Objects::apply_travel(ObjectId id, std::uint8_t quarter_turns) {
     for (const std::string_view name : {kFacing, kHitFrom, kHitTo, kBodyFrom, kBodyTo}) {
         const Value* value = find_value(found->values, name);
         if (const auto* way = value != nullptr ? std::get_if<world::Vec3>(value) : nullptr) {
-            sim::set_value(found->values, name, world::rotate_quarters(*way, quarter_turns));
+            sim::set_value(found->values, name, world::rotate_around_up(*way, turn));
         }
     }
     const Value* before = find_value(found->values, kTravels);

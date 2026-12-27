@@ -125,11 +125,18 @@ public:
     }
 
     void add_exit_portal(const Exit& exit, world::Cell destination) {
+        // In the order of world::Side.
+        static constexpr std::array<world::Vec3, 4> kDirections = {
+            world::Vec3(1.0F, 0.0F, 0.0F),
+            world::Vec3(0.0F, 0.0F, 1.0F),
+            world::Vec3(-1.0F, 0.0F, 0.0F),
+            world::Vec3(0.0F, 0.0F, -1.0F),
+        };
         level_.objects.push_back(world::make_portal_object({
             .position = get_position(exit.cell),
-            .facing = static_cast<std::uint8_t>(exit.side),
+            .facing = kDirections.at(static_cast<std::size_t>(exit.side)),
             .to = get_position(destination),
-            .quarter_turns = 0,
+            .turn = 0.0F,
         }));
     }
 

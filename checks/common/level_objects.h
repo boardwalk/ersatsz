@@ -5,9 +5,7 @@
 #include "world/position.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -28,8 +26,9 @@ template <typename T>
         if (object.kind == "portal" && leads_to != nullptr && facing != nullptr) {
             portals.push_back({
                 .position = object.position,
-                .facing = std::abs(facing->x) > 0.5F ? std::uint8_t{0} : std::uint8_t{1},
+                .facing = *facing,
                 .to = *leads_to,
+                .turn = 0.0F,
             });
         }
     }

@@ -4,7 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
+#include <numbers>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -18,13 +18,24 @@ template <typename T> const T* find_value_of(const Object& object, std::string_v
     return value != nullptr ? std::get_if<T>(value) : nullptr;
 }
 
-// Scripts can give any number.
-std::uint8_t convert_to_quarter_turns(const double* number) {
-    if (number == nullptr || !(std::abs(*number) < 1.0e9)) {
-        return 0;
+// Scripts can give any number. The sine of a huge one is not the same on every
+// machine, so this stays within one full turn.
+float convert_to_turn(const double* radians) {
+    if (radians == nullptr || !std::isfinite(*radians)) {
+        return 0.0F;
     }
-    const double turns = std::fmod(std::floor(*number), 4.0);
-    return static_cast<std::uint8_t>(turns < 0.0 ? turns + 4.0 : turns);
+    return static_cast<float>(std::fmod(*radians, 2.0 * std::numbers::pi));
+}
+
+// Makes it level and one metre long. Without a direction, it is east.
+world::Vec3 convert_to_facing(const world::Vec3* way) {
+    if (way != nullptr) {
+        const float length = std::sqrt((way->x * way->x) + (way->z * way->z));
+        if (length > 1.0e-3F && std::isfinite(length)) {
+            return {way->x / length, 0.0F, way->z / length};
+        }
+    }
+    return {1.0F, 0.0F, 0.0F};
 }
 
 } // namespace
@@ -34,14 +45,11 @@ std::optional<world::Portal> make_portal(const Object& object) {
     if (leads_to == nullptr) {
         return std::nullopt;
     }
-    const auto* way = find_value_of<world::Vec3>(object, kFacing);
-    // It is the same from both sides.
-    const bool faces_east = way == nullptr || std::abs(way->x) >= std::abs(way->z);
     return world::Portal{
         .position = object.position,
-        .facing = faces_east ? std::uint8_t{0} : std::uint8_t{1},
+        .facing = convert_to_facing(find_value_of<world::Vec3>(object, kFacing)),
         .to = *leads_to,
-        .quarter_turns = convert_to_quarter_turns(find_value_of<double>(object, kQuarterTurns)),
+        .turn = convert_to_turn(find_value_of<double>(object, kTurn)),
     };
 }
 
