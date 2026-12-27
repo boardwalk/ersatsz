@@ -80,11 +80,11 @@ void check_site(const Site& site) {
 
 } // namespace
 
-PlacedSite make_placed_site(const script::SharedScripts& scripts, std::uint32_t number,
+PlacedSite make_placed_site(const dungeon::Generator& dungeons, std::uint32_t number,
                             const Placement& placement) {
     check_site(placement.site);
     dungeon::GeneratedDungeon made =
-        make_site_dungeon(scripts, placement.site, placement.seed, placement.attempt);
+        make_site_dungeon(dungeons, placement.site, placement.seed, placement.attempt);
     Placement found = placement;
     found.attempt = made.attempt;
     return build_placed_site(number, found, std::move(made.level), true);

@@ -270,18 +270,18 @@ world::Box get_site_area(const Site& site) {
     return area;
 }
 
-world::Cell get_site_room_size(const script::SharedScripts& scripts, std::string_view kind) {
-    const world::Cell usual_size = dungeon::make_envelope(scripts, kind, {}).size;
+world::Cell get_site_room_size(const dungeon::Kind& kind) {
+    const world::Cell usual_size = dungeon::make_envelope(kind, {}).size;
     return {usual_size.x + kMaxCuttingLength, 0, usual_size.z};
 }
 
-std::optional<Site> make_site(const script::SharedScripts& scripts, const world::Land& land,
-                              const Room& room, std::string_view kind) {
+std::optional<Site> make_site(const world::Land& land, const Room& room,
+                              const dungeon::Kind& kind) {
     if (land.map == nullptr) {
         return std::nullopt;
     }
     const auto align = [](std::int32_t at) { return world::divide_down(at, kAlign) * kAlign; };
-    const world::Box usual_envelope = dungeon::make_envelope(scripts, kind, {});
+    const world::Box usual_envelope = dungeon::make_envelope(kind, {});
     // The envelope is at the east end of the room. It is the cutting that must
     // be aligned, not the envelope.
     const std::int32_t cutting_offset =
@@ -292,7 +292,7 @@ std::optional<Site> make_site(const script::SharedScripts& scripts, const world:
         land, corner,
         corner + world::Cell(usual_envelope.size.x + kCuttingWall, 0, usual_envelope.size.z));
     Site site;
-    site.kind = kind;
+    site.kind = kind.name;
     site.envelope = {
         .low =
             {
@@ -373,10 +373,10 @@ find_way_to_site(const world::Land& land, world::Cell from, const Site& site,
     return path;
 }
 
-dungeon::GeneratedDungeon make_site_dungeon(const script::SharedScripts& scripts, const Site& site,
+dungeon::GeneratedDungeon make_site_dungeon(const dungeon::Generator& dungeons, const Site& site,
                                             std::uint64_t seed, std::uint32_t first_attempt) {
     dungeon::GeneratedDungeon result =
-        generate_dungeon(scripts, site.kind, seed, site.envelope, site.cutting, first_attempt);
+        dungeons.generate(site.kind, seed, site.envelope, site.cutting, first_attempt);
     for (const world::Box& box : site.tower) {
         result.level.pieces.push_back(make_grid_piece(world::Shape::Box, box));
     }

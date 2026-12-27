@@ -445,7 +445,7 @@ void push_dungeon(lua_State* L, dungeon::GeneratedDungeon made, world::Cell size
 int make_dungeon(lua_State* L) {
     const std::string kind = luaL_checkstring(L, 1);
     const auto seed = static_cast<std::uint64_t>(luaL_checknumber(L, 2));
-    world::Box envelope = dungeon::make_envelope(check::get_scripts(), kind, kMiddle);
+    world::Box envelope = check::make_envelope(kind, kMiddle);
     if (!lua_isnoneornil(L, 3)) {
         const world::Vec3 shape = get_vector(L, 3);
         envelope.size = {
@@ -454,15 +454,14 @@ int make_dungeon(lua_State* L) {
             static_cast<std::int32_t>(shape.z) * dungeon::kColumnCells,
         };
     }
-    push_dungeon(L, dungeon::generate_dungeon(check::get_scripts(), kind, seed, envelope),
-                 envelope.size);
+    push_dungeon(L, check::get_dungeons()->generate(kind, seed, envelope), envelope.size);
     return 1;
 }
 
 int make_room_samples(lua_State* L) {
     lua_newtable(L);
     int count = 0;
-    for (dungeon::RoomSample& sample : dungeon::make_room_samples(check::get_scripts(), kMiddle)) {
+    for (dungeon::RoomSample& sample : check::get_dungeons()->make_room_samples(kMiddle)) {
         dungeon::GeneratedDungeon made;
         made.level = std::move(sample.level);
         push_dungeon(L, std::move(made), {});

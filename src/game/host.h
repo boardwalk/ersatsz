@@ -2,6 +2,7 @@
 
 #include "account/account.h"
 #include "bot/walker.h"
+#include "dungeon/generator.h"
 #include "files/files.h"
 #include "game/column_store.h"
 #include "game/object_messages.h"
@@ -211,6 +212,7 @@ private:
     world::Level level_;
     Recipe recipe_;
     script::SharedScripts scripts_;
+    dungeon::SharedGenerator dungeons_;
     std::optional<WorldState> world_;
     session::Server* server_ = nullptr;
     std::map<session::ClientId, ClientInfo> clients_;

@@ -4,7 +4,6 @@
 #include "logging/logging.h"
 #include "lua.h"
 #include "lualib.h"
-#include "script/machine.h"
 
 #include <algorithm>
 #include <bit>
@@ -233,104 +232,70 @@ private:
     lua_State* L;
 };
 
-class Generator {
-public:
-    explicit Generator(script::SharedScripts scripts)
-        : machine_(kLog, std::move(scripts), "@dungeon") {
-        lua_State* L = machine_.get_state();
-        lua_createtable(L, 0, 1);
-        lua_createtable(L, 0, 1);
-        lua_pushcfunction(L, choose_below, "choose_below");
-        lua_setfield(L, -2, "choose_below");
-        lua_setfield(L, -2, "__index");
-        lua_setuserdatametatable(L, kChanceTag);
-        machine_.run("dungeon/main");
-        if (!lua_istable(L, -1)) {
-            machine_.stop("main.luau does not return a table");
-        }
-        main_ref_ = lua_ref(L, -1);
-        lua_pop(L, 1);
-    }
-
-    [[nodiscard]] const script::SharedScripts& get_scripts() const {
-        return machine_.get_scripts();
-    }
-
-    [[nodiscard]] std::optional<Interior> generate(const Request& request) const {
-        lua_State* L = machine_.get_state();
-        push_function("generate");
-        lua_createtable(L, 0, 5);
-        lua_pushlstring(L, request.kind.data(), request.kind.size());
-        lua_setfield(L, -2, "kind");
-        push_cell(L, request.size);
-        lua_setfield(L, -2, "size");
-        push_cell(L, request.entrance);
-        lua_setfield(L, -2, "entrance");
-        lua_pushnumber(L, request.first_attempt);
-        lua_setfield(L, -2, "first_attempt");
-        lua_pushlightuserdata(L, std::bit_cast<void*>(request.seed));
-        lua_pushcclosure(L, make_chance, "make_chance", 1);
-        lua_setfield(L, -2, "make_chance");
-        machine_.call(1, 1);
-        std::optional<Interior> interior;
-        if (!lua_isnil(L, -1)) {
-            interior = Reader(machine_).read_interior();
-        }
-        lua_pop(L, 1);
-        return interior;
-    }
-
-    [[nodiscard]] std::vector<Kind> read_kinds() const {
-        lua_State* L = machine_.get_state();
-        lua_getref(L, main_ref_);
-        std::vector<Kind> kinds = Reader(machine_).read_kinds();
-        lua_pop(L, 1);
-        return kinds;
-    }
-
-    [[nodiscard]] std::vector<Interior> make_samples() const {
-        push_function("make_samples");
-        machine_.call(0, 1);
-        const Reader reader(machine_);
-        std::vector<Interior> samples = reader.read_list<&Reader::read_interior>();
-        lua_pop(machine_.get_state(), 1);
-        return samples;
-    }
-
-private:
-    void push_function(const char* name) const {
-        lua_State* L = machine_.get_state();
-        lua_getref(L, main_ref_);
-        lua_getfield(L, -1, name);
-        lua_remove(L, -2);
-    }
-
-    script::Machine machine_;
-    int main_ref_ = LUA_NOREF;
-};
-
-// Threads cannot share the state of the scripts, so each has its own.
-const Generator& get_generator(const script::SharedScripts& scripts) {
-    thread_local std::optional<Generator> generator;
-    if (!generator || generator->get_scripts() != scripts) {
-        generator.emplace(scripts);
-    }
-    return *generator;
-}
-
 } // namespace
 
-std::vector<Kind> get_kinds(const script::SharedScripts& scripts) {
-    return get_generator(scripts).read_kinds();
+Designer::Designer(script::SharedScripts scripts) : machine_(kLog, std::move(scripts), "@dungeon") {
+    lua_State* L = machine_.get_state();
+    lua_createtable(L, 0, 1);
+    lua_createtable(L, 0, 1);
+    lua_pushcfunction(L, choose_below, "choose_below");
+    lua_setfield(L, -2, "choose_below");
+    lua_setfield(L, -2, "__index");
+    lua_setuserdatametatable(L, kChanceTag);
+    machine_.run("dungeon/main");
+    if (!lua_istable(L, -1)) {
+        machine_.stop("main.luau does not return a table");
+    }
+    main_ref_ = lua_ref(L, -1);
+    lua_pop(L, 1);
 }
 
-std::optional<Interior> make_interior(const script::SharedScripts& scripts,
-                                      const Request& request) {
-    return get_generator(scripts).generate(request);
+std::vector<Kind> Designer::read_kinds() const {
+    lua_State* L = machine_.get_state();
+    lua_getref(L, main_ref_);
+    std::vector<Kind> kinds = Reader(machine_).read_kinds();
+    lua_pop(L, 1);
+    return kinds;
 }
 
-std::vector<Interior> make_samples(const script::SharedScripts& scripts) {
-    return get_generator(scripts).make_samples();
+std::optional<Interior> Designer::make_interior(const Request& request) const {
+    lua_State* L = machine_.get_state();
+    push_function("generate");
+    lua_createtable(L, 0, 5);
+    lua_pushlstring(L, request.kind.data(), request.kind.size());
+    lua_setfield(L, -2, "kind");
+    push_cell(L, request.size);
+    lua_setfield(L, -2, "size");
+    push_cell(L, request.entrance);
+    lua_setfield(L, -2, "entrance");
+    lua_pushnumber(L, request.first_attempt);
+    lua_setfield(L, -2, "first_attempt");
+    lua_pushlightuserdata(L, std::bit_cast<void*>(request.seed));
+    lua_pushcclosure(L, make_chance, "make_chance", 1);
+    lua_setfield(L, -2, "make_chance");
+    machine_.call(1, 1);
+    std::optional<Interior> interior;
+    if (!lua_isnil(L, -1)) {
+        interior = Reader(machine_).read_interior();
+    }
+    lua_pop(L, 1);
+    return interior;
+}
+
+std::vector<Interior> Designer::make_samples() const {
+    push_function("make_samples");
+    machine_.call(0, 1);
+    const Reader reader(machine_);
+    std::vector<Interior> samples = reader.read_list<&Reader::read_interior>();
+    lua_pop(machine_.get_state(), 1);
+    return samples;
+}
+
+void Designer::push_function(const char* name) const {
+    lua_State* L = machine_.get_state();
+    lua_getref(L, main_ref_);
+    lua_getfield(L, -1, name);
+    lua_remove(L, -2);
 }
 
 std::string_view get_script_types() {

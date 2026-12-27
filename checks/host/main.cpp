@@ -1372,7 +1372,7 @@ void check_recipes() {
 void check_site_validation(const places::Placement& placed) {
     const auto refused = [](const places::Placement& placement) {
         try {
-            static_cast<void>(places::make_placed_site(check::get_scripts(), 1, placement));
+            static_cast<void>(places::make_placed_site(*check::get_dungeons(), 1, placement));
         } catch (const std::exception&) {
             return true;
         }
@@ -1712,7 +1712,8 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map) {
             assert(not (world:place(spot) and world:place(spot)))
         end
         assert(#world:find_near(player.at, 800) >= before)
-    )"));
+    )"),
+                      check::get_dungeons());
     const int placed = all.run_turns_for(1);
     bool apart = true;
     for (const auto& [number, one] : greedy.get_placed_sites().get_sites()) {
@@ -1726,8 +1727,9 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map) {
 
     // One script raises an error, and the other does not exist.
     Stood failing(land, opened->level.start);
-    game::Planner fails(failing, script("world:find({ 'castle' }, player.at, 400, 550)"));
-    game::Planner none(failing, std::make_shared<const script::Scripts>());
+    game::Planner fails(failing, script("world:find({ 'castle' }, player.at, 400, 550)"),
+                        check::get_dungeons());
+    game::Planner none(failing, std::make_shared<const script::Scripts>(), check::get_dungeons());
     for (int tick = 0; tick < 700; ++tick) {
         fails.run_tick();
         none.run_tick();
@@ -1740,7 +1742,8 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map) {
     Stood leaving(land, opened->level.start);
     game::Planner left(leaving, script(R"(
         world:place(world:find({ "hall" }, player.at, 400, 550)[1])
-    )"));
+    )"),
+                       check::get_dungeons());
     left.run_tick();
     left.remove_player(1);
     expect(leaving.get_placed_sites().get_sites().empty(),

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dungeon/generator.h"
+#include "script/machine.h"
 #include "script/scripts.h"
 #include "world/level.h"
 #include "world/pieces.h"
@@ -57,22 +59,24 @@ struct Request {
     std::uint32_t first_attempt = 0;
 };
 
-// `shape` is the usual size of the envelope: columns east, floors, and columns south.
-struct Kind {
-    std::string name;
-    world::Cell shape;
+// The scripts in a Lua state of their own, which only one thread at a time can use.
+class Designer {
+public:
+    explicit Designer(script::SharedScripts scripts);
+
+    [[nodiscard]] std::vector<Kind> read_kinds() const;
+
+    // Returns nothing if no attempt works out.
+    [[nodiscard]] std::optional<Interior> make_interior(const Request& request) const;
+
+    // Returns every room design by itself, for tests.
+    [[nodiscard]] std::vector<Interior> make_samples() const;
+
+private:
+    void push_function(const char* name) const;
+
+    script::Machine machine_;
+    int main_ref_ = LUA_NOREF;
 };
-// The kinds in assets/dungeon/kinds.luau.
-[[nodiscard]] std::vector<Kind> get_kinds(const script::SharedScripts& scripts);
-
-// Returns nothing if no attempt works out.
-[[nodiscard]] std::optional<Interior> make_interior(const script::SharedScripts& scripts,
-                                                    const Request& request);
-
-// Returns every room design by itself, for tests.
-[[nodiscard]] std::vector<Interior> make_samples(const script::SharedScripts& scripts);
-
-// The contents of assets/types/dungeon.luau.
-[[nodiscard]] std::string_view get_script_types();
 
 } // namespace dungeon

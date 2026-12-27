@@ -2,7 +2,6 @@
 
 #include "dungeon/generator.h"
 #include "places/rooms.h"
-#include "script/scripts.h"
 #include "world/level.h"
 #include "world/position.h"
 
@@ -42,19 +41,17 @@ struct Site {
 constexpr std::int32_t kTowerHeight = 84;
 
 // Enough for a cutting on ground that rises a little.
-[[nodiscard]] world::Cell get_site_room_size(const script::SharedScripts& scripts,
-                                             std::string_view kind);
+[[nodiscard]] world::Cell get_site_room_size(const dungeon::Kind& kind);
 
-[[nodiscard]] std::optional<Site> make_site(const script::SharedScripts& scripts,
-                                            const world::Land& land, const Room& room,
-                                            std::string_view kind);
+[[nodiscard]] std::optional<Site> make_site(const world::Land& land, const Room& room,
+                                            const dungeon::Kind& kind);
 
 // Finds a walk to the top of the cutting, if there is one without a long detour.
 [[nodiscard]] std::optional<std::vector<world::Position>>
 find_way_to_site(const world::Land& land, world::Cell from, const Site& site,
                  const std::vector<world::Box>& obstacles);
 
-[[nodiscard]] dungeon::GeneratedDungeon make_site_dungeon(const script::SharedScripts& scripts,
+[[nodiscard]] dungeon::GeneratedDungeon make_site_dungeon(const dungeon::Generator& dungeons,
                                                           const Site& site, std::uint64_t seed,
                                                           std::uint32_t first_attempt = 0);
 

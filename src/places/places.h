@@ -2,7 +2,6 @@
 
 #include "places/site.h"
 #include "places/trail.h"
-#include "script/scripts.h"
 #include "world/level.h"
 #include "world/position.h"
 
@@ -50,8 +49,8 @@ struct PlacedSite {
 
 // Both of these work on any thread, and throw if the dungeon cannot be made in
 // the site.
-[[nodiscard]] PlacedSite make_placed_site(const script::SharedScripts& scripts,
-                                          std::uint32_t number, const Placement& placement);
+[[nodiscard]] PlacedSite make_placed_site(const dungeon::Generator& dungeons, std::uint32_t number,
+                                          const Placement& placement);
 
 [[nodiscard]] PlacedSite make_placed_exterior(std::uint32_t number, const Placement& placement);
 

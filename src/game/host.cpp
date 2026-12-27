@@ -377,7 +377,8 @@ Host::Host(world::Level level, std::optional<WorldState> world,
            std::shared_ptr<const land::MapLand> map, script::SharedScripts scripts, bool bot,
            Recipe recipe, timing::TickRate tick_rate)
     : map_(std::move(map)), level_(std::move(level)), recipe_(std::move(recipe)),
-      scripts_(std::move(scripts)), world_(std::move(world)), bot_(bot), site_maker_(scripts_) {
+      scripts_(std::move(scripts)), dungeons_(std::make_shared<const dungeon::Generator>(scripts_)),
+      world_(std::move(world)), bot_(bot), site_maker_(dungeons_) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? game::make_land_ground(*level_.land)
                                          : sim::GroundSource();
@@ -415,7 +416,7 @@ Host::Host(world::Level level, std::optional<WorldState> world,
             absent_trails_ = load_trails(*world_->store);
         }
         planner_world_ = std::make_unique<PlannerWorld>(*this, *level_.land, *world_->places);
-        planner_ = std::make_unique<Planner>(*planner_world_, scripts_, tick_rate);
+        planner_ = std::make_unique<Planner>(*planner_world_, scripts_, dungeons_, tick_rate);
     }
 }
 

@@ -65,7 +65,7 @@ std::optional<Options> parse_options(const std::vector<std::string_view>& argume
             return std::nullopt;
         }
         const std::string value(arguments.at(index));
-        if (name == "--kind" && dungeon::has_kind(measure::get_scripts(), value)) {
+        if (name == "--kind" && measure::get_dungeons().find_kind(value) != nullptr) {
             options.kind = value;
         } else if (name == "--seeds") {
             options.seeds = std::max(std::strtoull(value.c_str(), nullptr, 10), 1ULL);
@@ -205,14 +205,14 @@ void print_results(const measure::Results& results) {
     }
 }
 
-void describe_one(const std::string& kind, std::uint64_t seed, const measure::Abilities& abilities,
-                  bool walks) {
+void describe_one(const dungeon::Kind& kind, std::uint64_t seed,
+                  const measure::Abilities& abilities, bool walks) {
     const Measured measured = measure::measure_dungeon(kind, seed, abilities, walks);
     if (measured.played.players.empty()) {
-        std::println("{} {} cannot be finished", kind, measured.seed);
+        std::println("{} {} cannot be finished", kind.name, measured.seed);
         return;
     }
-    print_dungeon(kind, measured);
+    print_dungeon(kind.name, measured);
     print_walks(measured);
 }
 
@@ -234,11 +234,11 @@ int run(const Options& options) {
     const std::string before = read_before(options.before);
     const physics::Runtime physics;
     const measure::Abilities abilities = measure::measure_abilities();
-    const std::vector<std::string> kinds = options.kind.empty()
-                                               ? dungeon::get_kind_names(measure::get_scripts())
-                                               : std::vector<std::string>{options.kind};
     std::vector<measure::Results> all;
-    for (const std::string& kind : kinds) {
+    for (const dungeon::Kind& kind : measure::get_dungeons().get_kinds()) {
+        if (!options.kind.empty() && kind.name != options.kind) {
+            continue;
+        }
         if (options.seed) {
             describe_one(kind, *options.seed, abilities, options.walks);
             continue;

@@ -8,6 +8,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <ranges>
 #include <stdexcept>
@@ -272,54 +274,6 @@ void add_cutting_exterior(LevelBuilder& builder, const world::Box& envelope, con
     builder.add_walk_outside({cutting.approach}, builder.get_position(destination));
 }
 
-GeneratedDungeon generate(const script::SharedScripts& scripts, std::string_view kind,
-                          std::uint64_t seed, std::uint32_t first_attempt,
-                          const world::Box& envelope, const std::optional<Cutting>& cutting) {
-    if (!has_kind(scripts, kind)) {
-        throw std::invalid_argument("there is no such kind of dungeon");
-    }
-    const std::int32_t east = envelope.size.x / kColumnCells;
-    const std::int32_t south = envelope.size.z / kColumnCells;
-    const std::int32_t floors = envelope.size.y / kFloorCells;
-    if (east < 2 || south < 1 || floors < 5 || floors > kMaxEnvelopeFloors ||
-        east > kMaxEnvelopeColumns || south > kMaxEnvelopeColumns) {
-        throw std::invalid_argument("an envelope is too small or too big for a dungeon");
-    }
-    const std::optional<Interior> interior =
-        make_interior(scripts, {
-                                   .kind = kind,
-                                   .seed = seed,
-                                   .size = envelope.size,
-                                   .entrance = get_entrance_cell(envelope),
-                                   .first_attempt = first_attempt,
-                               });
-    if (!interior || !interior->exit) {
-        throw std::runtime_error("no attempt at a dungeon works out");
-    }
-    LevelBuilder builder(envelope.low);
-    builder.add_interior(*interior);
-    if (cutting) {
-        add_cutting_exterior(builder, envelope, *cutting, *interior->exit);
-    } else {
-        add_field(builder, envelope, *interior->exit);
-    }
-    const auto place = [&builder](const std::vector<std::array<world::Cell, 2>>& pairs) {
-        std::vector<std::array<world::Position, 2>> placed;
-        placed.reserve(pairs.size());
-        for (const auto& [from, to] : pairs) {
-            placed.push_back({builder.get_position(from), builder.get_position(to)});
-        }
-        return placed;
-    };
-    return {
-        .level = std::move(builder.get_level()),
-        .attempt = interior->attempt,
-        .room_names = interior->room_names,
-        .drops = place(interior->drops),
-        .doors = place(interior->doors),
-    };
-}
-
 } // namespace
 
 world::Position get_entrance(const world::Box& envelope) {
@@ -336,38 +290,16 @@ world::Box get_cutting_air(const world::Box& envelope, const Cutting& cutting) {
     };
 }
 
-std::vector<std::string> get_kind_names(const script::SharedScripts& scripts) {
-    return get_kinds(scripts) | std::views::transform(&Kind::name) | std::ranges::to<std::vector>();
-}
-
-bool has_kind(const script::SharedScripts& scripts, std::string_view name) {
-    return std::ranges::contains(get_kinds(scripts), name, &Kind::name);
-}
-
-world::Box make_envelope(const script::SharedScripts& scripts, std::string_view kind,
-                         world::Cell low) {
-    const std::vector<Kind> kinds = get_kinds(scripts);
-    const auto found = std::ranges::find(kinds, kind, &Kind::name);
-    if (found == kinds.end()) {
-        throw std::invalid_argument("there is no such kind of dungeon");
-    }
-    const world::Cell shape = found->shape;
+world::Box make_envelope(const Kind& kind, world::Cell low) {
     return {
         .low = low,
-        .size = {shape.x * kColumnCells, shape.y * kFloorCells, shape.z * kColumnCells},
+        .size =
+            {
+                kind.shape.x * kColumnCells,
+                kind.shape.y * kFloorCells,
+                kind.shape.z * kColumnCells,
+            },
     };
-}
-
-GeneratedDungeon generate_dungeon(const script::SharedScripts& scripts, std::string_view kind,
-                                  std::uint64_t seed, const world::Box& envelope) {
-    return generate(scripts, kind, seed, 0, envelope, std::nullopt);
-}
-
-GeneratedDungeon generate_dungeon(const script::SharedScripts& scripts, std::string_view kind,
-                                  std::uint64_t seed, const world::Box& envelope,
-                                  const Cutting& cutting, std::uint32_t first_attempt) {
-    check_cutting(envelope, cutting);
-    return generate(scripts, kind, seed, first_attempt, envelope, cutting);
 }
 
 world::Level make_exterior(const world::Box& envelope, const Cutting& cutting) {
@@ -401,9 +333,102 @@ RoomSample make_sample(const Interior& interior, world::Cell low) {
 
 } // namespace
 
-std::vector<RoomSample> make_room_samples(const script::SharedScripts& scripts, world::Cell low) {
+template <typename Work> auto Generator::use_designer(const Work& work) const {
+    std::unique_ptr<Designer> designer;
+    {
+        const std::scoped_lock lock(mutex_);
+        if (!idle_.empty()) {
+            designer = std::move(idle_.back());
+            idle_.pop_back();
+        }
+    }
+    if (!designer) {
+        designer = std::make_unique<Designer>(scripts_);
+    }
+    auto result = work(*designer);
+    const std::scoped_lock lock(mutex_);
+    idle_.push_back(std::move(designer));
+    return result;
+}
+
+Generator::Generator(script::SharedScripts scripts)
+    : scripts_(std::move(scripts)),
+      kinds_(use_designer([](const Designer& designer) { return designer.read_kinds(); })) {}
+
+Generator::~Generator() = default;
+
+const Kind* Generator::find_kind(std::string_view name) const {
+    const auto found = std::ranges::find(kinds_, name, &Kind::name);
+    return found == kinds_.end() ? nullptr : &*found;
+}
+
+GeneratedDungeon Generator::generate_with(std::string_view kind, std::uint64_t seed,
+                                          const world::Box& envelope, const Cutting* cutting,
+                                          std::uint32_t first_attempt) const {
+    if (find_kind(kind) == nullptr) {
+        throw std::invalid_argument("there is no such kind of dungeon");
+    }
+    const std::int32_t east = envelope.size.x / kColumnCells;
+    const std::int32_t south = envelope.size.z / kColumnCells;
+    const std::int32_t floors = envelope.size.y / kFloorCells;
+    if (east < 2 || south < 1 || floors < 5 || floors > kMaxEnvelopeFloors ||
+        east > kMaxEnvelopeColumns || south > kMaxEnvelopeColumns) {
+        throw std::invalid_argument("an envelope is too small or too big for a dungeon");
+    }
+    const Request request = {
+        .kind = kind,
+        .seed = seed,
+        .size = envelope.size,
+        .entrance = get_entrance_cell(envelope),
+        .first_attempt = first_attempt,
+    };
+    const std::optional<Interior> interior = use_designer(
+        [&request](const Designer& designer) { return designer.make_interior(request); });
+    if (!interior || !interior->exit) {
+        throw std::runtime_error("no attempt at a dungeon works out");
+    }
+    LevelBuilder builder(envelope.low);
+    builder.add_interior(*interior);
+    if (cutting != nullptr) {
+        add_cutting_exterior(builder, envelope, *cutting, *interior->exit);
+    } else {
+        add_field(builder, envelope, *interior->exit);
+    }
+    const auto place = [&builder](const std::vector<std::array<world::Cell, 2>>& pairs) {
+        std::vector<std::array<world::Position, 2>> placed;
+        placed.reserve(pairs.size());
+        for (const auto& [from, to] : pairs) {
+            placed.push_back({builder.get_position(from), builder.get_position(to)});
+        }
+        return placed;
+    };
+    return {
+        .level = std::move(builder.get_level()),
+        .attempt = interior->attempt,
+        .room_names = interior->room_names,
+        .drops = place(interior->drops),
+        .doors = place(interior->doors),
+    };
+}
+
+GeneratedDungeon Generator::generate(std::string_view kind, std::uint64_t seed,
+                                     const world::Box& envelope) const {
+    return generate_with(kind, seed, envelope, nullptr, 0);
+}
+
+GeneratedDungeon Generator::generate(std::string_view kind, std::uint64_t seed,
+                                     const world::Box& envelope, const Cutting& cutting,
+                                     std::uint32_t first_attempt) const {
+    check_cutting(envelope, cutting);
+    return generate_with(kind, seed, envelope, &cutting, first_attempt);
+}
+
+std::vector<RoomSample> Generator::make_room_samples(world::Cell low) const {
+    const std::vector<Interior> interiors =
+        use_designer([](const Designer& designer) { return designer.make_samples(); });
     std::vector<RoomSample> samples;
-    for (const Interior& interior : make_samples(scripts)) {
+    samples.reserve(interiors.size());
+    for (const Interior& interior : interiors) {
         samples.push_back(make_sample(interior, low));
     }
     return samples;

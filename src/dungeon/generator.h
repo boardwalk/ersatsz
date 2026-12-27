@@ -6,19 +6,28 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
 
 // Cuts a dungeon that the scripts in assets/dungeon design out of the rock in a box of
-// the world, its envelope (docs/dungeons.md). Works on any thread.
+// the world, its envelope (docs/dungeons.md).
 namespace dungeon {
 
 constexpr std::int32_t kColumnCells = 40;
 constexpr std::int32_t kFloorCells = 8;
 
-[[nodiscard]] std::vector<std::string> get_kind_names(const script::SharedScripts& scripts);
-[[nodiscard]] bool has_kind(const script::SharedScripts& scripts, std::string_view name);
+// Each kind in assets/dungeon/kinds.luau has one. `shape` is the usual size of the
+// envelope: columns east, floors, and columns south.
+struct Kind {
+    std::string name;
+    world::Cell shape;
+};
+
+// An envelope of the usual size.
+[[nodiscard]] world::Box make_envelope(const Kind& kind, world::Cell low);
 
 struct GeneratedDungeon {
     world::Level level;
@@ -30,17 +39,8 @@ struct GeneratedDungeon {
     std::vector<std::array<world::Position, 2>> doors;
 };
 
-// Throws if there is no such kind, here and below.
-[[nodiscard]] world::Box make_envelope(const script::SharedScripts& scripts, std::string_view kind,
-                                       world::Cell low);
-
 constexpr std::int32_t kMaxEnvelopeFloors = 31;
 constexpr std::int32_t kMaxEnvelopeColumns = 8;
-
-// Puts a field over the dungeon. Throws if the size is unsuitable.
-[[nodiscard]] GeneratedDungeon generate_dungeon(const script::SharedScripts& scripts,
-                                                std::string_view kind, std::uint64_t seed,
-                                                const world::Box& envelope);
 
 constexpr std::int32_t kCuttingStep = 8;
 
@@ -63,13 +63,7 @@ struct Cutting {
 
 [[nodiscard]] world::Box get_cutting_air(const world::Box& envelope, const Cutting& cutting);
 
-// Puts a cutting beside the dungeon. Throws if it is too steep or too low.
-[[nodiscard]] GeneratedDungeon generate_dungeon(const script::SharedScripts& scripts,
-                                                std::string_view kind, std::uint64_t seed,
-                                                const world::Box& envelope, const Cutting& cutting,
-                                                std::uint32_t first_attempt = 0);
-
-// Makes only what generate_dungeon() puts outside the envelope.
+// Makes only what a generator puts outside the envelope.
 [[nodiscard]] world::Level make_exterior(const world::Box& envelope, const Cutting& cutting);
 
 // The middle of the bottom edge of the entrance.
@@ -80,7 +74,56 @@ struct RoomSample {
     std::string name;
     world::Level level;
 };
-[[nodiscard]] std::vector<RoomSample> make_room_samples(const script::SharedScripts& scripts,
-                                                        world::Cell low);
+
+class Designer;
+
+// Makes dungeons with one set of scripts. Every thread can use it.
+class Generator {
+public:
+    explicit Generator(script::SharedScripts scripts);
+    ~Generator();
+    Generator(const Generator&) = delete;
+    Generator& operator=(const Generator&) = delete;
+    Generator(Generator&&) = delete;
+    Generator& operator=(Generator&&) = delete;
+
+    [[nodiscard]] const std::vector<Kind>& get_kinds() const {
+        return kinds_;
+    }
+
+    // Null if there is no such kind.
+    [[nodiscard]] const Kind* find_kind(std::string_view name) const;
+
+    // Puts a field over the dungeon. Throws if there is no such kind, or the size is
+    // unsuitable.
+    [[nodiscard]] GeneratedDungeon generate(std::string_view kind, std::uint64_t seed,
+                                            const world::Box& envelope) const;
+
+    // Puts a cutting beside it instead. Also throws if that is too steep or too low.
+    [[nodiscard]] GeneratedDungeon generate(std::string_view kind, std::uint64_t seed,
+                                            const world::Box& envelope, const Cutting& cutting,
+                                            std::uint32_t first_attempt = 0) const;
+
+    [[nodiscard]] std::vector<RoomSample> make_room_samples(world::Cell low) const;
+
+private:
+    // Calls `work` with a designer that no other thread is using.
+    template <typename Work> auto use_designer(const Work& work) const;
+
+    [[nodiscard]] GeneratedDungeon generate_with(std::string_view kind, std::uint64_t seed,
+                                                 const world::Box& envelope, const Cutting* cutting,
+                                                 std::uint32_t first_attempt) const;
+
+    script::SharedScripts scripts_;
+    mutable std::mutex mutex_;
+    mutable std::vector<std::unique_ptr<Designer>> idle_;
+    // Declared last, because a designer reads them.
+    std::vector<Kind> kinds_;
+};
+
+using SharedGenerator = std::shared_ptr<const Generator>;
+
+// The contents of assets/types/dungeon.luau.
+[[nodiscard]] std::string_view get_script_types();
 
 } // namespace dungeon

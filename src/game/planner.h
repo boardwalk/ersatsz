@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dungeon/generator.h"
 #include "places/places.h"
 #include "places/site.h"
 #include "places/spots.h"
@@ -54,7 +55,8 @@ public:
     };
 
     // If the script cannot run, this logs an error and never places anything.
-    Planner(WorldAccess& access, script::SharedScripts scripts, timing::TickRate tick_rate = {});
+    Planner(WorldAccess& access, const script::SharedScripts& scripts,
+            dungeon::SharedGenerator dungeons, timing::TickRate tick_rate = {});
     ~Planner();
     Planner(const Planner&) = delete;
     Planner& operator=(const Planner&) = delete;
@@ -91,7 +93,7 @@ private:
     };
     struct ScriptApi;
 
-    void load_script();
+    void load_script(const script::SharedScripts& scripts);
     void start_turn(std::uint64_t player);
     [[nodiscard]] bool is_ready() const;
     void continue_turn();
@@ -101,7 +103,7 @@ private:
     std::optional<std::uint32_t> fill_spot(SpotState& held);
 
     WorldAccess& access_;
-    script::SharedScripts scripts_;
+    dungeon::SharedGenerator dungeons_;
     lua_State* state_;
     int step_ref_ = 0;
     int world_ref_ = 0;

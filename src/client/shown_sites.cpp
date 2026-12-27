@@ -17,12 +17,12 @@ const logging::Tag kLog("client.sites");
 const work::Kind kSiteWork("client.site");
 
 // Works on any thread. Returns nothing if this build cannot make the dungeon.
-std::optional<MadeSite> make_site(const script::SharedScripts& scripts,
+std::optional<MadeSite> make_site(const dungeon::Generator& dungeons,
                                   const game::SiteShown& shown) {
     try {
         MadeSite made{
             .site = shown.is_complete
-                        ? places::make_placed_site(scripts, shown.number, shown.placement)
+                        ? places::make_placed_site(dungeons, shown.number, shown.placement)
                         : places::make_placed_exterior(shown.number, shown.placement),
             .meshes = {},
         };
@@ -45,13 +45,13 @@ void ShownSites::add_site(const game::SiteShown& site, std::vector<world::Box>& 
     // Replace a pending site with the same number.
     forget_pending_site(site.number);
     if (!aside) {
-        insert_site(make_site(state_.scripts, site), holes);
+        insert_site(make_site(*state_.dungeons, site), holes);
         return;
     }
     pending_sites_.push_back({
         .number = site.number,
         .made = work::start_task(
-            [scripts = state_.scripts, site = site] { return make_site(scripts, site); }),
+            [dungeons = state_.dungeons, site = site] { return make_site(*dungeons, site); }),
     });
 }
 

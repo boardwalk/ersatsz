@@ -1,14 +1,13 @@
 #pragma once
 
+#include "dungeon/generator.h"
 #include "places/rooms.h"
 #include "places/trail.h"
-#include "script/scripts.h"
 #include "world/level.h"
 #include "world/position.h"
 
 #include <cstdint>
 #include <optional>
-#include <string>
 #include <string_view>
 #include <vector>
 
@@ -18,14 +17,14 @@ namespace places {
 
 // Sizes are in cells, and `max_unevenness` is in steps.
 struct SiteKind {
-    std::string name;
+    dungeon::Kind dungeon;
     world::Cell room_size;
     std::int32_t max_unevenness = 0;
     std::int32_t height = 0;
     bool has_west_entrance = false;
 };
 
-[[nodiscard]] std::optional<SiteKind> find_kind(const script::SharedScripts& scripts,
+[[nodiscard]] std::optional<SiteKind> find_kind(const dungeon::Generator& dungeons,
                                                 std::string_view name);
 
 struct Spot {

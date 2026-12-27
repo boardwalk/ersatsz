@@ -8,19 +8,19 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
-#include <string>
 #include <string_view>
 #include <vector>
 
 namespace places {
 
-std::optional<SiteKind> find_kind(const script::SharedScripts& scripts, std::string_view name) {
-    if (!dungeon::has_kind(scripts, name)) {
+std::optional<SiteKind> find_kind(const dungeon::Generator& dungeons, std::string_view name) {
+    const dungeon::Kind* dungeon = dungeons.find_kind(name);
+    if (dungeon == nullptr) {
         return std::nullopt;
     }
     return SiteKind{
-        .name = std::string(name),
-        .room_size = get_site_room_size(scripts, name),
+        .dungeon = *dungeon,
+        .room_size = get_site_room_size(*dungeon),
         .max_unevenness = 40 * world::kStepsPerMetre,
         .height = kTowerHeight,
         .has_west_entrance = true,

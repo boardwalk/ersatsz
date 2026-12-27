@@ -1553,7 +1553,7 @@ struct SiteAndWay {
 std::optional<SiteAndWay> find_site_from(const world::Land& land, world::Cell from,
                                          places::Viewpoints remembered,
                                          std::vector<world::Box> taken = {}) {
-    const std::optional<places::SiteKind> hall = places::find_kind(check::get_scripts(), "hall");
+    const std::optional<places::SiteKind> hall = places::find_kind(*check::get_dungeons(), "hall");
     if (!hall) {
         return std::nullopt;
     }
@@ -1571,7 +1571,7 @@ std::optional<SiteAndWay> find_site_from(const world::Land& land, world::Cell fr
         spots, {}, [](const places::Spot& spot) { return std::max(spot.noticed_seconds, 10.0F); });
     for (const places::Spot& spot : spots) {
         const std::optional<places::Site> site =
-            places::make_site(check::get_scripts(), land, spot.room, spot.kind.name);
+            places::make_site(land, spot.room, spot.kind.dungeon);
         if (!site) {
             continue;
         }
@@ -1653,9 +1653,9 @@ void check_sites() {
     // The land must not change the dungeon inside the envelope.
     const std::uint64_t seed = places::make_site_seed(site);
     const dungeon::GeneratedDungeon made =
-        dungeon::generate_dungeon(check::get_scripts(), "hall", seed, site.envelope, site.cutting);
+        check::get_dungeons()->generate("hall", seed, site.envelope, site.cutting);
     const dungeon::GeneratedDungeon in_field =
-        dungeon::generate_dungeon(check::get_scripts(), "hall", seed, site.envelope);
+        check::get_dungeons()->generate("hall", seed, site.envelope);
     expect(made.room_names == in_field.room_names,
            "a dungeon under the land is the same as in a field, for the same seed and envelope");
     const world::Box cut = dungeon::get_cutting_air(site.envelope, site.cutting);
@@ -1677,8 +1677,8 @@ void check_sites() {
 
     const auto refused = [&](const dungeon::Cutting& cutting) {
         try {
-            static_cast<void>(dungeon::generate_dungeon(check::get_scripts(), "hall", seed,
-                                                        site.envelope, cutting));
+            static_cast<void>(
+                check::get_dungeons()->generate("hall", seed, site.envelope, cutting));
         } catch (const std::invalid_argument&) {
             return true;
         }
@@ -1870,7 +1870,7 @@ void check_places() {
             };
             const std::uint32_t number = places.add(placement);
             places.put(std::make_shared<places::PlacedSite>(
-                places::make_placed_site(check::get_scripts(), number, placement)));
+                places::make_placed_site(*check::get_dungeons(), number, placement)));
         }
     }
     expect(places.get_sites().size() == 2 && places.find(1) != nullptr && places.find(2) != nullptr,
@@ -1887,13 +1887,13 @@ void check_places() {
            "sites are placed apart");
 
     const places::Site& site = first.placement.site;
-    const dungeon::GeneratedDungeon made = dungeon::generate_dungeon(
-        check::get_scripts(), "hall", first.placement.seed, site.envelope, site.cutting);
+    const dungeon::GeneratedDungeon made =
+        check::get_dungeons()->generate("hall", first.placement.seed, site.envelope, site.cutting);
     dungeon::GeneratedDungeon once;
     for (std::uint64_t seed = 1; once.attempt == 0; ++seed) {
-        once = places::make_site_dungeon(check::get_scripts(), site, seed);
+        once = places::make_site_dungeon(*check::get_dungeons(), site, seed);
         const auto again =
-            places::make_site_dungeon(check::get_scripts(), site, seed, once.attempt);
+            places::make_site_dungeon(*check::get_dungeons(), site, seed, once.attempt);
         expect(has_same_pieces(once.level.pieces, again.level.pieces), "a dungeon is made again");
     }
     const world::Box cut = dungeon::get_cutting_air(site.envelope, site.cutting);
@@ -1979,17 +1979,17 @@ void check_saving(const places::PlacedSites& places, places::Player player) {
             break;
         }
         const places::KnownSite& is = *back.find(back.add(*kept));
-        same =
-            was.placement.seed == is.placement.seed && was.number == is.number &&
-            was.placement.site.envelope.low == is.placement.site.envelope.low &&
-            was.placement.site.cutting.wall_tops == is.placement.site.cutting.wall_tops &&
-            was.placement.site.cutting.approach.offset ==
-                is.placement.site.cutting.approach.offset &&
-            was.placement.site.tower.size() == is.placement.site.tower.size() &&
-            has_same_pieces(was.made->dungeon.pieces,
-                            places::make_placed_site(check::get_scripts(), is.number, is.placement)
-                                .dungeon.pieces) &&
-            record::make_value(is.placement) == record::make_value(was.placement);
+        same = was.placement.seed == is.placement.seed && was.number == is.number &&
+               was.placement.site.envelope.low == is.placement.site.envelope.low &&
+               was.placement.site.cutting.wall_tops == is.placement.site.cutting.wall_tops &&
+               was.placement.site.cutting.approach.offset ==
+                   is.placement.site.cutting.approach.offset &&
+               was.placement.site.tower.size() == is.placement.site.tower.size() &&
+               has_same_pieces(
+                   was.made->dungeon.pieces,
+                   places::make_placed_site(*check::get_dungeons(), is.number, is.placement)
+                       .dungeon.pieces) &&
+               record::make_value(is.placement) == record::make_value(was.placement);
     }
     expect(same && !places.get_sites().empty(),
            "a saved site is read back, and makes the same dungeon");

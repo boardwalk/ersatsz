@@ -4,7 +4,7 @@
 // dungeons, and the one in
 // assets/interface for the interface.
 
-#include "dungeon/interior.h"
+#include "dungeon/generator.h"
 #include "files/files.h"
 #include "game/planner.h"
 #include "interface/host.h"

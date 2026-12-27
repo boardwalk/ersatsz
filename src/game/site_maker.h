@@ -1,7 +1,7 @@
 #pragma once
 
+#include "dungeon/generator.h"
 #include "places/places.h"
-#include "script/scripts.h"
 #include "work/work.h"
 
 #include <cstdint>
@@ -14,7 +14,7 @@ namespace game {
 // Makes sites with their dungeons in the background, before they are needed.
 class SiteMaker {
 public:
-    explicit SiteMaker(script::SharedScripts scripts) : scripts_(std::move(scripts)) {}
+    explicit SiteMaker(dungeon::SharedGenerator dungeons) : dungeons_(std::move(dungeons)) {}
 
     // Does nothing if that dungeon has been started already.
     void start(std::uint32_t number, const places::Placement& placement);
@@ -27,7 +27,7 @@ public:
     void cancel(std::uint32_t number);
 
 private:
-    script::SharedScripts scripts_;
+    dungeon::SharedGenerator dungeons_;
     struct Job {
         places::Placement placement;
         work::Task<std::shared_ptr<const places::PlacedSite>> task;

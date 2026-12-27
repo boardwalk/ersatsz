@@ -199,7 +199,7 @@ struct Planner::ScriptApi {
             get_value<std::shared_ptr<SpotState>>(L, 1, kSpotTag, "a spot")->spot;
         const std::string_view name = luaL_checkstring(L, 2);
         if (name == "kind") {
-            lua_pushlstring(L, spot.kind.name.data(), spot.kind.name.size());
+            lua_pushlstring(L, spot.kind.dungeon.name.data(), spot.kind.dungeon.name.size());
         } else if (name == "at") {
             push_position(L, get_middle(spot.room.area, world::divide_down(spot.room.highest,
                                                                            world::kStepsPerCell)));
@@ -246,7 +246,7 @@ struct Planner::ScriptApi {
         for (int i = 1; i <= lua_objlen(L, 2); ++i) {
             lua_rawgeti(L, 2, i);
             const char* name = luaL_checkstring(L, -1);
-            std::optional<places::SiteKind> kind = places::find_kind(planner.scripts_, name);
+            std::optional<places::SiteKind> kind = places::find_kind(*planner.dungeons_, name);
             if (!kind) {
                 luaL_error(L, "unknown kind of place: %s", name);
             }
@@ -285,11 +285,11 @@ struct Planner::ScriptApi {
             make_square(from, 2 * std::min(distance, convert_to_cells(kMaxSearchDistance)));
         planner.turn_->way_target = spot;
         planner.turn_->pending =
-            work::start_task([scripts = planner.scripts_, land = planner.access_.get_land(), from,
-                              room = spot->spot.room, kind = spot->spot.kind.name,
+            work::start_task([land = planner.access_.get_land(), from, room = spot->spot.room,
+                              kind = spot->spot.kind.dungeon,
                               obstacles = planner.access_.get_placed_sites().get_obstacles(
                                   area.low, area.high)] -> std::optional<places::Site> {
-                std::optional<places::Site> site = places::make_site(scripts, land, room, kind);
+                std::optional<places::Site> site = places::make_site(land, room, kind);
                 return site && places::find_way_to_site(land, from, *site, obstacles)
                            ? site
                            : std::nullopt;
@@ -426,10 +426,11 @@ return nil
     return types;
 }
 
-Planner::Planner(WorldAccess& access, script::SharedScripts scripts, timing::TickRate tick_rate)
-    : access_(access), scripts_(std::move(scripts)), state_(luaL_newstate()),
+Planner::Planner(WorldAccess& access, const script::SharedScripts& scripts,
+                 dungeon::SharedGenerator dungeons, timing::TickRate tick_rate)
+    : access_(access), dungeons_(std::move(dungeons)), state_(luaL_newstate()),
       tick_rate_(tick_rate) {
-    load_script();
+    load_script(scripts);
 }
 
 Planner::~Planner() {
@@ -452,8 +453,7 @@ std::optional<std::uint32_t> Planner::fill_spot(SpotState& held) {
         return std::nullopt;
     }
     if (!held.site) {
-        held.site =
-            places::make_site(scripts_, access_.get_land(), held.spot.room, held.spot.kind.name);
+        held.site = places::make_site(access_.get_land(), held.spot.room, held.spot.kind.dungeon);
     }
     if (!held.site) {
         return std::nullopt;
@@ -461,14 +461,14 @@ std::optional<std::uint32_t> Planner::fill_spot(SpotState& held) {
     const std::uint32_t number =
         access_.add_site({.site = *held.site, .seed = places::make_site_seed(*held.site)});
     logging::log_info(kLog, "placed {} {}, on ground that was in view for {:.0f} s",
-                      held.spot.kind.name, number, held.spot.noticed_seconds);
+                      held.spot.kind.dungeon.name, number, held.spot.noticed_seconds);
     if (turn_) {
         turn_->placed_count += 1;
     }
     return number;
 }
 
-void Planner::load_script() {
+void Planner::load_script(const script::SharedScripts& scripts) {
     lua_State* L = state_;
     lua_callbacks(L)->userdata = this;
     luaL_openlibs(L);
@@ -508,8 +508,8 @@ void Planner::load_script() {
     lua_pop(L, 1);
     luaL_sandbox(L);
 
-    const auto script = scripts_->find("planner");
-    if (script == scripts_->end()) {
+    const auto script = scripts->find("planner");
+    if (script == scripts->end()) {
         report_once("there is no planner.luau, so nothing will be placed");
         return;
     }

@@ -27,14 +27,15 @@ bool is_between(std::int64_t given, std::int64_t least, std::int64_t most) {
 
 std::optional<Level> make_generated_dungeon(const Recipe& recipe,
                                             const script::SharedScripts& scripts) {
-    if (recipe.parameters.size() != 1 || !dungeon::has_kind(scripts, recipe.dungeon)) {
+    const dungeon::Generator dungeons(scripts);
+    const dungeon::Kind* kind = dungeons.find_kind(recipe.dungeon);
+    if (recipe.parameters.size() != 1 || kind == nullptr) {
         return std::nullopt;
     }
     const auto seed = std::bit_cast<std::uint64_t>(recipe.parameters[0]);
-    const world::Box envelope =
-        dungeon::make_envelope(scripts, recipe.dungeon, dungeon::kFirstDungeonBase);
+    const world::Box envelope = dungeon::make_envelope(*kind, dungeon::kFirstDungeonBase);
     return Level{
-        .level = dungeon::generate_dungeon(scripts, recipe.dungeon, seed, envelope).level,
+        .level = dungeons.generate(kind->name, seed, envelope).level,
         .map = nullptr,
     };
 }

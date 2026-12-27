@@ -6,7 +6,6 @@
 #include "client/looks.h"
 #include "client/lying_objects.h"
 #include "render/renderer.h"
-#include "script/scripts.h"
 #include "sim/sim.h"
 #include "view/level_view.h"
 #include "world/level.h"
@@ -36,7 +35,7 @@ struct StageState {
     std::unique_ptr<HostConnection> connection;
     // These two are the host's.
     world::Level level;
-    script::SharedScripts scripts;
+    dungeon::SharedGenerator dungeons;
     std::vector<world::Portal> portals;
     view::LevelMeshes level_meshes;
     std::shared_ptr<view::LandPool> land_pool;

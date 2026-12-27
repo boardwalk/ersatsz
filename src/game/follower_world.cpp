@@ -31,7 +31,7 @@ sim::GroundSource make_land_ground(const world::Land& land) {
 
 FollowerWorld::FollowerWorld(world::Level level, const script::SharedScripts& scripts,
                              timing::TickRate tick_rate)
-    : level_(std::move(level)), site_maker_(scripts) {
+    : level_(std::move(level)), site_maker_(std::make_shared<const dungeon::Generator>(scripts)) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? make_land_ground(*level_.land)
                                          : sim::GroundSource();

@@ -87,7 +87,7 @@ public:
               .replayed = replayed,
               .connection = std::move(connection),
               .level = {},
-              .scripts = {},
+              .dungeons = {},
               .portals = {},
               .level_meshes = {},
               .land_pool = std::make_shared<view::LandPool>(),
@@ -109,8 +109,8 @@ public:
         }
         auto world = std::get<game::WorldInfo>(std::move(messages_.front()));
         state_.level = std::move(world.level);
-        state_.scripts = std::move(world.scripts);
-        state_.looks.use_scripts(state_.scripts);
+        state_.dungeons = std::make_shared<const dungeon::Generator>(world.scripts);
+        state_.looks.use_scripts(world.scripts);
         messages_.erase(messages_.begin());
         state_.level_meshes = view::add_piece_meshes(renderer, state_.level);
         sites_.set_base_level();
