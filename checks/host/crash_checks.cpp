@@ -41,7 +41,7 @@ std::optional<std::string> read_saved_player(const std::filesystem::path& keep) 
     const std::filesystem::path copy = keep / "copy";
     std::filesystem::remove_all(copy);
     std::filesystem::copy(keep / "world", copy, std::filesystem::copy_options::recursive);
-    const auto store = store::Store::open(copy);
+    const auto store = store::Store::open_to_write(copy);
     return store ? (*store)->get("player/0000000001") : std::nullopt;
 }
 

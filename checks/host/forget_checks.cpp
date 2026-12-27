@@ -64,7 +64,7 @@ void save(store::Store& store, game::ColumnStore& columns) {
     store.write(std::move(batch));
 }
 
-bool has_record(store::Store& store) {
+bool has_record(const store::Store& store) {
     return store.get("column/3/-4").has_value();
 }
 
@@ -93,7 +93,7 @@ void put_to_sleep(game::ColumnStore& columns) {
 }
 
 void check_what_is_kept(const std::filesystem::path& folder) {
-    const auto store = store::Store::open(folder / "kept");
+    const auto store = store::Store::open_to_write(folder / "kept");
     if (!store) {
         expect(false, "a store is made to forget in");
         return;
@@ -126,7 +126,7 @@ void check_what_is_kept(const std::filesystem::path& folder) {
 }
 
 void check_nothing_left(const std::filesystem::path& folder) {
-    const auto store = store::Store::open(folder / "gone");
+    const auto store = store::Store::open_to_write(folder / "gone");
     if (!store) {
         expect(false, "a store is made to forget everything in");
         return;

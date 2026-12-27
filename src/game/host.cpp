@@ -39,7 +39,6 @@ const logging::Tag kLog("game");
 constexpr std::uint64_t kFormat = 31;
 constexpr const char* kWorldFolder = "world";
 // Held while the world is open.
-constexpr const char* kClaimFile = "open.lock";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kObjectsKey = "world/objects";
 constexpr std::string_view kTimeKey = "world/time";
@@ -91,15 +90,8 @@ template <typename T> bool read_record(std::string_view bytes, T& thing) {
 // world. A world in another format is moved aside.
 bool open_store(const std::filesystem::path& save_folder, WorldState& state, bool& already_open) {
     const std::filesystem::path folder = save_folder / kWorldFolder;
-    const std::filesystem::path claim_file = folder / kClaimFile;
-    state.claim = files::FileLock::acquire(claim_file, already_open);
-    if (!state.claim) {
-        logging::log_error(kLog, "the world in {} {}", folder.string(),
-                           already_open ? "is already open"
-                                        : "cannot be opened, because its folder is not writable");
-        return false;
-    }
-    std::expected<std::unique_ptr<store::Store>, std::string> store = store::Store::open(folder);
+    std::expected<std::unique_ptr<store::Store>, store::OpenError> store =
+        store::Store::open_to_write(folder);
     std::uint64_t format = kFormat;
     if (store) {
         bool empty = true;
@@ -115,7 +107,6 @@ bool open_store(const std::filesystem::path& save_folder, WorldState& state, boo
     if (store && format != kFormat) {
         store->reset();
         // Some systems cannot move a folder with an open file in it.
-        state.claim.reset();
         const std::filesystem::path old_folder =
             save_folder / std::format("world-format-{}", format);
         std::error_code code;
@@ -124,18 +115,14 @@ bool open_store(const std::filesystem::path& save_folder, WorldState& state, boo
         logging::log_warning(
             kLog, "the world in {} has another format, and was moved to {}; making a new world",
             folder.string(), old_folder.string());
-        state.claim = files::FileLock::acquire(claim_file, already_open);
-        if (code) {
-            store = std::unexpected(code.message());
-        } else if (!state.claim) {
-            store = std::unexpected("its folder is not writable");
-        } else {
-            store = store::Store::open(folder);
-        }
+        store =
+            code ? std::unexpected(store::OpenError{.is_in_use = false, .reason = code.message()})
+                 : store::Store::open_to_write(folder);
     }
     if (!store) {
         logging::log_error(kLog, "could not open the world in {}: {}", folder.string(),
-                           store.error());
+                           store.error().reason);
+        already_open = store.error().is_in_use;
         return false;
     }
     state.store = std::move(*store);
@@ -247,7 +234,7 @@ bool read_player(const WorldState& state, std::uint64_t number,
     return true;
 }
 
-std::map<std::uint64_t, places::Trail> load_trails(store::Store& store) {
+std::map<std::uint64_t, places::Trail> load_trails(const store::Store& store) {
     std::map<std::uint64_t, places::Trail> trails;
     store.scan(kPlayerPrefix, [&](std::string_view, std::string_view bytes) {
         SavedPlayer saved;

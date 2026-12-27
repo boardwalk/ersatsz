@@ -75,7 +75,6 @@ Decisions and explanations belong in the code and the commits, and things that m
 - **A false host can collect proofs on the first visit.** See the transport's first connection below.
 - **Someone who guesses passwords also locks out the owner.** After two wrong attempts for an account, all attempts are refused for a second, then two, up to a minute. After five wrong attempts, a client is refused until it connects again. The client in the host's own program is never limited.
 - **Anyone can make any number of accounts** on a host that accepts clients.
-- **A running host can overwrite changes from the store tool** when the account next gets a character.
 - **Cancelling after naming a character still creates it,** if the host had not answered yet. It leaves at once, but its name is taken.
 - **An account that may not fly may not return to the start either** (R, or the gamepad's back button), because both move a character freely.
 - **A client without players receives the level but nothing else:** no simulation, cameras or sites.

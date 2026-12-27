@@ -43,19 +43,35 @@ int print_usage() {
     return 2;
 }
 
-// `make` creates the store if there is none.
-std::unique_ptr<store::Store> open_store(const std::filesystem::path& folder, bool make) {
-    if (!make && !std::filesystem::exists(folder / "data.mdb")) {
-        std::println(stderr, "ersatsz-store: no store in {}", folder.string());
-        return nullptr;
-    }
-    std::expected<std::unique_ptr<store::Store>, std::string> store = store::Store::open(folder);
+// Prints the reason and returns null on failure. That is also if a host has the world open,
+// as it would overwrite the changes.
+std::unique_ptr<store::Store> open_store_to_write(const std::filesystem::path& folder) {
+    auto store = store::Store::open_to_write(folder);
     if (!store) {
         std::println(stderr, "ersatsz-store: could not open the store in {}: {}", folder.string(),
-                     store.error());
+                     store.error().reason);
         return nullptr;
     }
     return std::move(*store);
+}
+
+std::unique_ptr<const store::Store> open_store(const std::filesystem::path& folder) {
+    auto store = store::Store::open(folder);
+    if (!store) {
+        std::println(stderr, "ersatsz-store: could not open the store in {}: {}", folder.string(),
+                     store.error().reason);
+        return nullptr;
+    }
+    return std::move(*store);
+}
+
+// Prints an error if there is no store, which open_store_to_write would create.
+bool has_store(const std::filesystem::path& folder) {
+    if (std::filesystem::exists(folder / "data.mdb")) {
+        return true;
+    }
+    std::println(stderr, "ersatsz-store: no store in {}", folder.string());
+    return false;
 }
 
 int flush_store(store::Store& store) {
@@ -63,7 +79,7 @@ int flush_store(store::Store& store) {
 }
 
 int print_dump(const std::filesystem::path& folder, std::string_view prefix) {
-    const std::unique_ptr<store::Store> store = open_store(folder, false);
+    const std::unique_ptr<const store::Store> store = open_store(folder);
     if (!store) {
         return 1;
     }
@@ -85,7 +101,7 @@ int load(const std::filesystem::path& folder, std::optional<std::string_view> fr
     } else {
         text.assign(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>());
     }
-    const std::unique_ptr<store::Store> store = open_store(folder, true);
+    const std::unique_ptr<store::Store> store = open_store_to_write(folder);
     if (!store) {
         return 1;
     }
@@ -97,7 +113,7 @@ int load(const std::filesystem::path& folder, std::optional<std::string_view> fr
 }
 
 int get(const std::filesystem::path& folder, std::string_view key) {
-    const std::unique_ptr<store::Store> store = open_store(folder, false);
+    const std::unique_ptr<const store::Store> store = open_store(folder);
     if (!store) {
         return 1;
     }
@@ -116,7 +132,7 @@ int put(const std::filesystem::path& folder, std::string_view key, std::string_v
         std::println(stderr, "ersatsz-store: invalid key or value");
         return 1;
     }
-    const std::unique_ptr<store::Store> store = open_store(folder, true);
+    const std::unique_ptr<store::Store> store = open_store_to_write(folder);
     if (!store) {
         return 1;
     }
@@ -127,7 +143,8 @@ int put(const std::filesystem::path& folder, std::string_view key, std::string_v
 }
 
 int erase(const std::filesystem::path& folder, std::string_view key) {
-    const std::unique_ptr<store::Store> store = open_store(folder, false);
+    const std::unique_ptr<store::Store> store =
+        has_store(folder) ? open_store_to_write(folder) : nullptr;
     if (!store) {
         return 1;
     }
@@ -137,14 +154,14 @@ int erase(const std::filesystem::path& folder, std::string_view key) {
     return flush_store(*store);
 }
 
-template <typename T> bool read_stored(store::Store& store, std::string_view key, T& thing) {
+template <typename T> bool read_stored(const store::Store& store, std::string_view key, T& thing) {
     const std::optional<std::string> bytes = store.get(key);
     const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
     return value && record::read_value(*value, thing);
 }
 
 // The character's name and number.
-std::string get_character_label(store::Store& store, std::uint64_t number) {
+std::string get_character_label(const store::Store& store, std::uint64_t number) {
     const std::optional<std::string> bytes = store.get(std::format("player/{:010}", number));
     const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
     const record::Map* kept = value ? value->get_if<record::Map>() : nullptr;
@@ -154,7 +171,7 @@ std::string get_character_label(store::Store& store, std::uint64_t number) {
     return text != nullptr && !text->empty() ? *text + " " + numbered : numbered;
 }
 
-void print_account(store::Store& store, const account::Account& account) {
+void print_account(const store::Store& store, const account::Account& account) {
     std::string flags;
     for (const std::string& flag : account.flags) {
         flags += " " + flag;
@@ -169,7 +186,7 @@ void print_account(store::Store& store, const account::Account& account) {
                  account.proof_hash.bytes.empty() ? "; no password" : "");
 }
 
-void print_accounts(store::Store& store) {
+void print_accounts(const store::Store& store) {
     std::vector<account::Account> all;
     store.scan(account::kAccountPrefix, [&](std::string_view, std::string_view bytes) {
         account::Account each;
@@ -199,26 +216,48 @@ std::optional<account::HostKey> read_host_key(const std::filesystem::path& folde
     return secret ? std::optional(net::make_key_pair(*secret).public_key) : std::nullopt;
 }
 
-int run_account_command(const std::filesystem::path& folder,
-                        std::span<const std::string_view> rest) {
-    const std::unique_ptr<store::Store> store = open_store(folder, false);
+// Prints an error if there is none.
+std::optional<account::Account> find_account(const store::Store& store, std::string_view name) {
+    const std::optional<std::string> normalized = account::normalize_name(name);
+    account::Account account;
+    if (!normalized || !read_stored(store, account::make_key(*normalized), account)) {
+        std::println(stderr, "ersatsz-store: no such account");
+        return std::nullopt;
+    }
+    return account;
+}
+
+// Prints one account, or all if there is no name.
+int print_chosen_accounts(const std::filesystem::path& folder,
+                          std::optional<std::string_view> name) {
+    const std::unique_ptr<const store::Store> store = open_store(folder);
     if (!store) {
         return 1;
     }
-    if (rest.empty()) {
+    if (!name) {
         print_accounts(*store);
         return 0;
     }
-    const std::optional<std::string> name = account::normalize_name(rest[0]);
-    account::Account account;
-    if (!name || !read_stored(*store, account::make_key(*name), account)) {
-        std::println(stderr, "ersatsz-store: no such account");
+    const std::optional<account::Account> account = find_account(*store, *name);
+    if (!account) {
         return 1;
     }
-    if (rest.size() == 1) {
-        print_account(*store, account);
-        return 0;
+    print_account(*store, *account);
+    return 0;
+}
+
+// `rest` is the name of the account and the change.
+int update_account(const std::filesystem::path& folder, std::span<const std::string_view> rest) {
+    const std::unique_ptr<store::Store> store =
+        has_store(folder) ? open_store_to_write(folder) : nullptr;
+    if (!store) {
+        return 1;
     }
+    std::optional<account::Account> found = find_account(*store, rest[0]);
+    if (!found) {
+        return 1;
+    }
+    account::Account& account = *found;
     const std::string_view what = rest[1];
     if ((what == "flag" || what == "unflag") && rest.size() == 3) {
         std::erase(account.flags, std::string(rest[2]));
@@ -279,7 +318,9 @@ int run(std::span<const std::string_view> arguments) {
         return erase(folder, rest[0]);
     }
     if (command == "account" && rest.size() <= 3) {
-        return run_account_command(folder, rest);
+        return rest.size() > 1 ? update_account(folder, rest)
+                               : print_chosen_accounts(
+                                     folder, rest.empty() ? std::nullopt : std::optional(rest[0]));
     }
     return print_usage();
 }

@@ -1,6 +1,7 @@
 
 #include "store/store.h"
 
+#include "files/files.h"
 #include "logging/logging.h"
 
 #include <lmdb.h>
@@ -10,6 +11,7 @@
 #include <cstdio>
 #include <expected>
 #include <mutex>
+#include <optional>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -19,6 +21,9 @@ namespace store {
 namespace {
 
 const logging::Tag kLog("store");
+
+// Whoever can write to the store holds a lock on this file.
+constexpr const char* kLockFile = "open.lock";
 
 // This only reserves addresses. The file grows as needed.
 constexpr mdb_size_t kMaxBytes = mdb_size_t{64} << 30U;
@@ -68,7 +73,9 @@ void Batch::erase(std::string key) {
 
 class Store::State {
 public:
-    State(MDB_env* env, MDB_dbi dbi) : env_(env), dbi_(dbi), writer_([this] { run_writer(); }) {}
+    // `lock` is empty for a store that is only read.
+    State(std::optional<files::FileLock> lock, MDB_env* env, MDB_dbi dbi)
+        : lock_(std::move(lock)), env_(env), dbi_(dbi), writer_([this] { run_writer(); }) {}
 
     ~State() {
         {
@@ -171,6 +178,8 @@ private:
         return result == MDB_SUCCESS;
     }
 
+    // Released after the destructor has closed the store.
+    std::optional<files::FileLock> lock_;
     MDB_env* env_;
     MDB_dbi dbi_;
     std::mutex mutex_;
@@ -188,33 +197,34 @@ private:
 Store::Store(std::unique_ptr<State> state) : state_(std::move(state)) {}
 Store::~Store() = default;
 
-std::expected<std::unique_ptr<Store>, std::string>
-Store::open(const std::filesystem::path& folder) {
-    std::error_code file_error;
-    std::filesystem::create_directories(folder, file_error);
-    if (file_error) {
-        return std::unexpected(file_error.message());
-    }
+namespace {
+
+struct Database {
     MDB_env* env = nullptr;
-    int result = mdb_env_create(&env);
+    MDB_dbi dbi = 0;
+};
+
+// `flags` are those of mdb_env_open.
+std::expected<Database, OpenError> open_database(const std::filesystem::path& folder,
+                                                 unsigned flags) {
+    Database opened;
+    int result = mdb_env_create(&opened.env);
     if (result != MDB_SUCCESS) {
-        return std::unexpected(mdb_strerror(result));
+        return std::unexpected(OpenError{.is_in_use = false, .reason = mdb_strerror(result)});
     }
-    // With MDB_NOMETASYNC, the last write can be undone if the machine stops.
-    // MDB_NOTLS lets any thread read.
-    result = mdb_env_set_mapsize(env, kMaxBytes);
+    result = mdb_env_set_mapsize(opened.env, kMaxBytes);
     if (result == MDB_SUCCESS) {
         constexpr mdb_mode_t kOwnersToReadAndWrite = 0600;
-        result = mdb_env_open(env, folder.string().c_str(), MDB_NOMETASYNC | MDB_NOTLS,
+        // MDB_NOTLS lets any thread read.
+        result = mdb_env_open(opened.env, folder.string().c_str(), flags | MDB_NOTLS,
                               kOwnersToReadAndWrite);
     }
     MDB_txn* txn = nullptr;
-    MDB_dbi dbi = 0;
     if (result == MDB_SUCCESS) {
-        result = mdb_txn_begin(env, nullptr, 0, &txn);
+        result = mdb_txn_begin(opened.env, nullptr, flags & MDB_RDONLY, &txn);
     }
     if (result == MDB_SUCCESS) {
-        result = mdb_dbi_open(txn, nullptr, 0, &dbi);
+        result = mdb_dbi_open(txn, nullptr, 0, &opened.dbi);
         if (result == MDB_SUCCESS) {
             result = mdb_txn_commit(txn);
         } else {
@@ -222,10 +232,46 @@ Store::open(const std::filesystem::path& folder) {
         }
     }
     if (result != MDB_SUCCESS) {
-        mdb_env_close(env);
-        return std::unexpected(mdb_strerror(result));
+        mdb_env_close(opened.env);
+        return std::unexpected(OpenError{.is_in_use = false, .reason = mdb_strerror(result)});
     }
-    return std::unique_ptr<Store>(new Store(std::make_unique<State>(env, dbi)));
+    return opened;
+}
+
+} // namespace
+
+std::expected<std::unique_ptr<Store>, OpenError>
+Store::open_to_write(const std::filesystem::path& folder) {
+    std::error_code file_error;
+    std::filesystem::create_directories(folder, file_error);
+    if (file_error) {
+        return std::unexpected(OpenError{.is_in_use = false, .reason = file_error.message()});
+    }
+    bool is_in_use = false;
+    std::optional<files::FileLock> lock = files::FileLock::acquire(folder / kLockFile, is_in_use);
+    if (!lock) {
+        return std::unexpected(OpenError{
+            .is_in_use = is_in_use,
+            .reason = is_in_use ? "another program has it open" : "its folder is not writable",
+        });
+    }
+    // With MDB_NOMETASYNC, the last write can be undone if the machine stops.
+    const std::expected<Database, OpenError> database = open_database(folder, MDB_NOMETASYNC);
+    if (!database) {
+        return std::unexpected(database.error());
+    }
+    return std::unique_ptr<Store>(
+        new Store(std::make_unique<State>(std::move(lock), database->env, database->dbi)));
+}
+
+std::expected<std::unique_ptr<const Store>, OpenError>
+Store::open(const std::filesystem::path& folder) {
+    const std::expected<Database, OpenError> database = open_database(folder, MDB_RDONLY);
+    if (!database) {
+        return std::unexpected(database.error());
+    }
+    return std::unique_ptr<const Store>(
+        new Store(std::make_unique<State>(std::nullopt, database->env, database->dbi)));
 }
 
 void Store::write(Batch batch) {
@@ -240,7 +286,7 @@ bool Store::take_write_error() {
     return state_->take_write_error();
 }
 
-std::optional<std::string> Store::get(std::string_view key) {
+std::optional<std::string> Store::get(std::string_view key) const {
     static_cast<void>(state_->flush());
     const ReadTransaction transaction(state_->get_env());
     MDB_val key_val = make_val(key);
@@ -252,8 +298,9 @@ std::optional<std::string> Store::get(std::string_view key) {
     return std::string(get_bytes(value));
 }
 
-void Store::scan(std::string_view prefix,
-                 const std::function<bool(std::string_view key, std::string_view value)>& each) {
+void Store::scan(
+    std::string_view prefix,
+    const std::function<bool(std::string_view key, std::string_view value)>& each) const {
     static_cast<void>(state_->flush());
     const ReadTransaction transaction(state_->get_env());
     MDB_cursor* cursor = nullptr;

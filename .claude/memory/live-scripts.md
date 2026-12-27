@@ -9,6 +9,7 @@ The user, 2026-12-27, wants scripts reloaded while a server runs, "a pretty powe
 
 **Decided by the user:**
 - **A trigger file, not watching the folder:** "It could just be a trigger file you drop in a directory to say, all the scripts are in place, please reload and delete this file", so `touch` reloads. Their reason: a server that checks out another branch must never run half old and half new scripts. They also dislike looking at files over and over ("pull versus push") for settings and bindings, "a nit for later".
+- **Later that day the user chose to remove the trigger file**, once a command to a running server can do the same ([[server-commands]]).
 - **The program ends when a script fails**, as before: "I would rather just fail fast." They tried recovering from script errors before and it was a mess, and it risks bad values in the database. No recovery code. Since 2026-12-27 this holds for the planner too, which logged an error once and placed nothing before; it runs on `script::Machine` like the others, so it may use only the approved functions.
 - **Scripts stay in the packages** and everything is sent for now, like the map. But do not build anything that stops the host from later sending only the scripts that a client may run, to hide things like boss fights.
 - They did not object to: the map stays on HTTP (41 MB, and our transport does at most about 1.1 MB/s), scripts of the interface are not sent (the menu needs them first, and they see passwords), no cache for scripts (about 36 KB compressed).

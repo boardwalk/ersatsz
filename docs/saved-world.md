@@ -1,6 +1,6 @@
 # The saved world
 
-A host saves its world in the folder `world`, inside the folder given with `--keep` or the user's folder. It is an LMDB store that only one process can have open at a time. `src/game/host.cpp` reads and writes it, and `ersatsz-store dump FOLDER` prints what is in it.
+A host saves its world in the folder `world`, inside the folder given with `--keep` or the user's folder. It is an LMDB store that only one program at a time can have open to change it. `store::Store::open_to_write` takes a lock (`open.lock` in the folder) and holds it until the store is closed. `open` needs no lock, and its store cannot be written to. `src/game/host.cpp` reads and writes it, and `ersatsz-store dump FOLDER` prints what is in it.
 
 Numbers in keys have ten digits, so that keys sort by number. Values are encoded as described below.
 
@@ -72,7 +72,7 @@ A `std::variant` is saved as a list of two: the `kName` of the type that it hold
 
 ## Looking into it
 
-`ersatsz-store` shows and changes a store as text. `FOLDER` is the folder `world`. It can read a store that a game has open, but the game does not see changes and may overwrite them.
+`ersatsz-store` shows and changes a store as text. `FOLDER` is the folder `world`. It can read a store that a game or a server has open, but not change it, because the host works in memory and would overwrite the changes.
 
 | Command | |
 |---|---|

@@ -31,7 +31,7 @@ An account can have flags, which are words that allow it to do more. `admin` all
 
 ## Changing accounts
 
-`ersatsz-store account` works on the folder `world` of a host. If the host is running, it may overwrite the changes.
+`ersatsz-store account` works on the folder `world` of a host. While the host is running, it can show accounts but not change them.
 
 | Command | |
 |---|---|

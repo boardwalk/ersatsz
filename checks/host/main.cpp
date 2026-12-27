@@ -1237,7 +1237,7 @@ std::vector<std::string> describe_objects(const sim::Simulation& simulation) {
 }
 
 // In the same form as describe_objects.
-std::vector<std::string> describe_saved_objects(store::Store& store) {
+std::vector<std::string> describe_saved_objects(const store::Store& store) {
     std::vector<std::string> objects;
     store.scan("column/", [&](std::string_view, std::string_view bytes) {
         sim::ColumnContents column;

@@ -13,7 +13,7 @@ namespace store {
 // Shows bytes after the word "raw" if the value is not CBOR.
 [[nodiscard]] std::string format_value(std::string_view value);
 
-[[nodiscard]] std::string make_dump(Store& store, std::string_view prefix = "");
+[[nodiscard]] std::string make_dump(const Store& store, std::string_view prefix = "");
 
 // Replaces the values of the keys in the dump, and leaves other keys alone. On
 // failure, changes nothing and returns the reason.

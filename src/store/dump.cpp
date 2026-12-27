@@ -34,7 +34,7 @@ std::string format_value(std::string_view value) {
            record::write_text(record::Value(record::Bytes{std::string(value)}));
 }
 
-std::string make_dump(Store& store, std::string_view prefix) {
+std::string make_dump(const Store& store, std::string_view prefix) {
     std::string out;
     store.scan(prefix, [&](std::string_view key, std::string_view value) {
         out += record::write_text(record::Value(std::string(key)));

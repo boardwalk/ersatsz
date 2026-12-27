@@ -355,7 +355,7 @@ void check_records() {
     check_fields();
 }
 
-std::vector<std::pair<std::string, std::string>> scan_all(store::Store& store,
+std::vector<std::pair<std::string, std::string>> scan_all(const store::Store& store,
                                                           std::string_view prefix) {
     std::vector<std::pair<std::string, std::string>> found;
     store.scan(prefix, [&](std::string_view key, std::string_view value) {
@@ -368,10 +368,10 @@ std::vector<std::pair<std::string, std::string>> scan_all(store::Store& store,
 void check_store(const std::filesystem::path& folder) {
     using Pairs = std::vector<std::pair<std::string, std::string>>;
     {
-        const auto opened = store::Store::open(folder);
+        const auto opened = store::Store::open_to_write(folder);
         expect(opened.has_value(), "a missing store is created");
         if (!opened) {
-            std::println("  {}", opened.error());
+            std::println("  {}", opened.error().reason);
             return;
         }
         const std::unique_ptr<store::Store>& store = *opened;
@@ -418,7 +418,8 @@ void check_store(const std::filesystem::path& folder) {
                "a caller that does not wait is told about the failure once");
         expect(store->get("site/5") == "five", "a good batch is written even if another one fails");
     }
-    const std::unique_ptr<store::Store> again = store::Store::open(folder).value_or(nullptr);
+    const std::unique_ptr<store::Store> again =
+        store::Store::open_to_write(folder).value_or(nullptr);
     expect(again && again->get("site/3") == "three" && scan_all(*again, "").size() == 6,
            "the store has its values when it is opened again");
     store::Batch kept;
@@ -431,7 +432,7 @@ void check_store(const std::filesystem::path& folder) {
                store::make_dump(*again, "player/0") == "\"player/0000000001\": {\"keys\": []}\n",
            "a store is shown as text, a key and its value on each line, in order");
     const std::unique_ptr<store::Store> copy =
-        store::Store::open(folder.parent_path() / "copy").value_or(nullptr);
+        store::Store::open_to_write(folder.parent_path() / "copy").value_or(nullptr);
     expect(copy && store::load_dump(*copy, dumped) && store::make_dump(*copy) == dumped &&
                copy->get("odd \"key\"") == "\xff not CBOR",
            "a store loaded from that text has the same contents");
@@ -445,16 +446,32 @@ void check_store(const std::filesystem::path& folder) {
            "text that is not a store's is refused as a whole, and the error says where");
     const std::filesystem::path file = folder / "not-a-folder";
     expect(files::write(file, "in the way"), "a file is written");
-    const auto blocked = store::Store::open(file);
-    expect(!blocked && !blocked.error().empty(),
+    const auto blocked = store::Store::open_to_write(file);
+    expect(!blocked && !blocked.error().is_in_use && !blocked.error().reason.empty(),
            "a store that cannot be opened is refused, and the error says why");
+}
+
+// Two programs that change a store would overwrite each other's work.
+void check_lock(const std::filesystem::path& folder) {
+    expect(!store::Store::open(folder), "a store that does not exist cannot be read");
+    std::unique_ptr<store::Store> store = store::Store::open_to_write(folder).value_or(nullptr);
+    expect(store != nullptr, "a store is made");
+    if (!store) {
+        return;
+    }
+    const auto second = store::Store::open_to_write(folder);
+    expect(!second && second.error().is_in_use, "a store can be open for changes only once");
+    store.reset();
+    expect(store::Store::open_to_write(folder).has_value(),
+           "a store that was closed can be opened again");
 }
 
 // Every batch puts one number under all of these keys.
 constexpr std::array<const char*, 4> kCrashKeys = {"crash/a", "crash/b", "crash/c", "crash/d"};
 
 int write_until_stopped(const std::filesystem::path& folder) {
-    const std::unique_ptr<store::Store> store = store::Store::open(folder).value_or(nullptr);
+    const std::unique_ptr<store::Store> store =
+        store::Store::open_to_write(folder).value_or(nullptr);
     if (!store) {
         return 1;
     }
@@ -487,7 +504,8 @@ void check_stopping(const std::filesystem::path& folder) {
         kill(child, SIGKILL);
         int status = 0;
         waitpid(child, &status, 0);
-        const std::unique_ptr<store::Store> store = store::Store::open(folder).value_or(nullptr);
+        const std::unique_ptr<store::Store> store =
+            store::Store::open_to_write(folder).value_or(nullptr);
         if (!store) {
             whole = false;
             break;
@@ -513,6 +531,7 @@ int main() {
         const check::Folder folder("storecheck");
         check_records();
         check_store(folder / "store");
+        check_lock(folder / "lock");
 #ifndef _WIN32
         check_stopping(folder / "stopped");
 #endif

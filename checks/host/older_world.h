@@ -18,7 +18,7 @@ namespace hostcheck {
 // its time when it was closed, in seconds, or nothing if it has none.
 inline std::optional<double> make_world_older(const std::filesystem::path& keep,
                                               std::int64_t seconds) {
-    const auto store = store::Store::open(keep / "world");
+    const auto store = store::Store::open_to_write(keep / "world");
     const std::optional<std::string> bytes = store ? (*store)->get("world/time") : std::nullopt;
     const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
     game::SavedTime time;

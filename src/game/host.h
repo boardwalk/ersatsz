@@ -52,9 +52,6 @@ struct WorldState {
     // As loaded, until the simulation takes them.
     std::optional<sim::ObjectsState> objects;
     double time = 0.0; // world time, in seconds
-    // Keeps other processes out. Declared before the store, so that it is
-    // released after the store closes.
-    std::optional<files::FileLock> claim;
     std::unique_ptr<store::Store> store;
     std::unique_ptr<places::SiteStorage> stored_sites;
     // The sites that were placed since the last save, and since the world was opened.
