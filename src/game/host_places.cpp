@@ -149,7 +149,7 @@ void Host::load_places_near(const world::Position& at) {
     bool changed = false;
     for (const places::KnownPlace* place : places.find_in_area(near.low, near.high)) {
         if (is_waiting(place)) {
-            changed = make_fit(place->id, place->placement) || changed;
+            changed = make_place(place->id, place->placement) || changed;
         }
     }
     for (const places::KnownPlace* place : places.find_in_area(soon.low, soon.high)) {
@@ -183,7 +183,7 @@ void Host::update_ground() {
         level_.land->holes.clear();
         for (const auto& [id, place] : get_places()) {
             if (place.made) {
-                level_.land->holes.push_back(place.made->hole);
+                level_.land->holes.append_range(place.made->outside.holes);
             }
         }
     }
@@ -194,7 +194,7 @@ void Host::update_ground() {
 
 // Waits for the dungeon if it is not ready. If it cannot be made, removes the place
 // and returns false.
-bool Host::make_fit(places::PlaceId id, const places::Placement& placement) {
+bool Host::make_place(places::PlaceId id, const places::Placement& placement) {
     if (!world_) {
         return false;
     }
@@ -209,14 +209,15 @@ bool Host::make_fit(places::PlaceId id, const places::Placement& placement) {
 
 // The ground of the new object appears after a second of ticks, so that everyone has made
 // its dungeon by then and nobody has to wait.
-places::PlaceId Host::add_place(std::string kind, const places::Placement& placement,
-                                const places::Fit& fit) {
-    if (!world_) {
+places::PlaceId Host::add_place(const places::Placement& placement,
+                                const dungeon::Outside& outside) {
+    if (!world_ || !level_.land || !simulation_->get_kinds()->by_name.contains(placement.kind)) {
         return 0;
     }
     WorldState& world = *world_;
     const places::PlaceId id = simulation_->take_object_id();
-    const sim::Object object = make_place_object(id, std::move(kind), placement, fit);
+    const sim::Object object =
+        make_place_object(id, placement, places::get_origin(*level_.land, placement.area), outside);
     const PartId column = get_column(object.position);
     report_change(ContentsAdded{.column = column, .values = {}, .objects = {object}},
                   std::vector{column});
@@ -253,19 +254,6 @@ void Host::finish_coming_places() {
     }
 }
 
-namespace {
-
-std::vector<PartitionMessage> collect_messages(const world::Level& level,
-                                               const places::Place& place) {
-    std::vector<PartitionMessage> messages = make_place_messages(place);
-    if (level.land) {
-        messages.push_back(make_entrance_message(*level.land, place));
-    }
-    return messages;
-}
-
-} // namespace
-
 // Returns false if a place there is still coming or not made yet.
 bool Host::fill_column(world::Sector column) {
     if (!world_) {
@@ -279,7 +267,7 @@ bool Host::fill_column(world::Sector column) {
         if (!is_placed(*place) || !place->made) {
             return false;
         }
-        for (PartitionMessage& each : collect_messages(level_, *place->made)) {
+        for (PartitionMessage& each : make_place_messages(*place->made)) {
             if (get_column(each.at) == column) {
                 messages.push_back(std::move(each));
             }
@@ -316,7 +304,7 @@ void Host::finish_place(places::PlaceId id) {
         return;
     }
     coming_places_.erase(id);
-    if (make_fit(id, world_->places->find(id)->placement)) {
+    if (make_place(id, world_->places->find(id)->placement)) {
         update_ground();
     }
 }

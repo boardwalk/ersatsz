@@ -1,11 +1,19 @@
 #include "places/places.h"
 
+#include "chance/chance.h"
 #include "dungeon/generator.h"
+#include "land/cut.h"
+#include "land/land.h"
+#include "land/map.h"
+#include "places/rooms.h"
 #include "world/pieces.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -44,19 +52,116 @@ world::Box join(const world::Box& a, const world::Box& b) {
     return {.low = low, .size = high - low};
 }
 
-} // namespace
+// The land around a place, for its script. Holes do not count, since one may be its own.
+class LandGround : public dungeon::Ground {
+public:
+    LandGround(world::Land land, world::Cell origin) : land_(std::move(land)), origin_(origin) {
+        land_.holes.clear();
+    }
 
-namespace {
+    [[nodiscard]] double get_height(std::int32_t east, std::int32_t south) const override {
+        const world::Cell at = {origin_.x + east, 0, origin_.z + south};
+        return convert_to_cells(land::get_ground_height(land_, world::make_position(at)));
+    }
 
-Place build_place(PlaceId id, const Placement& placement, Fit fit, world::Level dungeon,
-                  bool is_complete) {
+    // Goes by the exact triangles that are stood on, hollows included.
+    [[nodiscard]] std::array<double, 2> measure(world::Cell low, world::Cell high) const override {
+        const Blocks blocks = get_blocks(low, high);
+        const land::LandFaces faces =
+            land::make_ground_faces(land_, blocks.x, blocks.z, blocks.columns * land_.block_size,
+                                    blocks.rows * land_.block_size);
+        double lowest = std::numeric_limits<double>::max();
+        double highest = std::numeric_limits<double>::lowest();
+        const auto steps_per_metre = static_cast<float>(world::kStepsPerMetre);
+        for (const std::array<world::Vec3, 3>& triangle : faces.triangles) {
+            for (const world::Vec3 corner : triangle) {
+                const float height = (corner.y * steps_per_metre) +
+                                     static_cast<float>(faces.from.y * world::kStepsPerCell);
+                lowest = std::min(lowest, static_cast<double>(std::floor(height)));
+                highest = std::max(highest, static_cast<double>(std::ceil(height)));
+            }
+        }
+        return {convert_to_cells(lowest), convert_to_cells(highest)};
+    }
+
+    [[nodiscard]] bool has_wall(world::Cell low, world::Cell high) const override {
+        const Blocks blocks = get_blocks(low, high);
+        const land::LandSquares squares(*land_.map, blocks.x, blocks.z, blocks.columns, blocks.rows,
+                                        land_.block_size);
+        for (std::int32_t i = 0; i < blocks.columns; ++i) {
+            for (std::int32_t j = 0; j < blocks.rows; ++j) {
+                if (should_cut(squares.make_square(i, j, true), true)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] std::int32_t get_block_size() const override {
+        return land_.block_size;
+    }
+
+private:
+    struct Blocks {
+        std::int32_t x = 0;
+        std::int32_t z = 0;
+        std::int32_t columns = 0;
+        std::int32_t rows = 0;
+    };
+
+    // The whole blocks that the area touches, in cells of the world.
+    [[nodiscard]] Blocks get_blocks(world::Cell low, world::Cell high) const {
+        const std::int32_t size = land_.block_size;
+        const std::int32_t x = world::divide_down(origin_.x + low.x, size) * size;
+        const std::int32_t z = world::divide_down(origin_.z + low.z, size) * size;
+        return {
+            .x = x,
+            .z = z,
+            .columns = world::divide_down(origin_.x + high.x - x + size - 1, size),
+            .rows = world::divide_down(origin_.z + high.z - z + size - 1, size),
+        };
+    }
+
+    // From steps of the world to cells above the origin.
+    [[nodiscard]] double convert_to_cells(double steps) const {
+        return (steps / world::kStepsPerCell) - origin_.y;
+    }
+
+    world::Land land_;
+    world::Cell origin_;
+};
+
+std::optional<dungeon::GeneratedDungeon> make_dungeon(const dungeon::Generator& dungeons,
+                                                      const world::Land& land,
+                                                      const Placement& placement, bool whole) {
+    if (land.map == nullptr || !is_valid(placement)) {
+        return std::nullopt;
+    }
+    const world::Cell origin = get_origin(land, placement.area);
+    const LandGround ground(land, origin);
+    return dungeons.make(
+        {
+            .kind = placement.kind,
+            .plan = placement.plan,
+            .seed = placement.seed,
+            .origin = origin,
+            .size = placement.area.size,
+        },
+        ground, whole);
+}
+
+Place build_place(PlaceId id, const Placement& placement,
+                  std::optional<dungeon::GeneratedDungeon> made, bool is_complete) {
+    if (!made) {
+        throw std::invalid_argument("the ground does not suit this place");
+    }
     Place placed;
     placed.id = id;
     placed.placement = placement;
     placed.is_complete = is_complete;
-    placed.dungeon = std::move(dungeon);
-    placed.hole = get_cutting_air(fit.envelope, fit.cutting);
-    placed.fit = std::move(fit);
+    placed.dungeon = std::move(made->level);
+    placed.outside = std::move(made->outside);
     for (auto& [chunk, pieces] : split_by_chunk(placed.dungeon.pieces)) {
         world::Box area = get_area(pieces.front());
         for (const world::Piece& piece : pieces) {
@@ -79,42 +184,53 @@ bool is_valid(const Placement& placement) {
     const world::Cell low = placement.area.low;
     const world::Cell size = placement.area.size;
     return std::abs(low.x) <= kHalfWorld && std::abs(low.z) <= kHalfWorld && low.y == 0 &&
-           size.x > 0 && size.x <= kWidest && size.y == 0 && size.z > 0 && size.z <= kWidest;
+           low.x % kAlign == 0 && low.z % kAlign == 0 && size.x > 0 && size.x <= kWidest &&
+           size.y == 0 && size.z > 0 && size.z <= kWidest;
 }
 
-std::optional<Fit> make_fit(const dungeon::Generator& dungeons, const world::Land& land,
-                            const Placement& placement) {
-    const dungeon::Kind* plan = dungeons.find_kind(placement.plan);
-    return plan != nullptr && is_valid(placement) ? make_fit(land, placement.area, *plan)
-                                                  : std::nullopt;
+world::Cell get_origin(const world::Land& land, const world::Box& area) {
+    world::Land whole = land;
+    whole.holes.clear();
+    const std::int32_t ground =
+        land::get_ground_height(whole, world::make_position({area.low.x, 0, area.low.z}));
+    return {area.low.x, world::divide_down(ground + world::kStepsPerCell - 1, world::kStepsPerCell),
+            area.low.z};
 }
 
-namespace {
-
-Fit make_fit_or_throw(const dungeon::Generator& dungeons, const world::Land& land,
-                      const Placement& placement) {
-    std::optional<Fit> fit = make_fit(dungeons, land, placement);
-    if (!fit) {
-        throw std::invalid_argument("a place with this plan does not fit there");
-    }
-    return *std::move(fit);
+std::optional<dungeon::Outside> make_outside(const dungeon::Generator& dungeons,
+                                             const world::Land& land, const Placement& placement) {
+    std::optional<dungeon::GeneratedDungeon> made = make_dungeon(dungeons, land, placement, false);
+    return made ? std::optional(std::move(made->outside)) : std::nullopt;
 }
-
-} // namespace
 
 Place make_place(const dungeon::Generator& dungeons, const world::Land& land, PlaceId id,
                  const Placement& placement) {
-    Fit fit = make_fit_or_throw(dungeons, land, placement);
-    dungeon::GeneratedDungeon made =
-        make_place_dungeon(dungeons, placement.plan, fit, placement.seed);
-    return build_place(id, placement, std::move(fit), std::move(made.level), true);
+    return build_place(id, placement, make_dungeon(dungeons, land, placement, true), true);
 }
 
 Place make_placed_exterior(const dungeon::Generator& dungeons, const world::Land& land, PlaceId id,
                            const Placement& placement) {
-    Fit fit = make_fit_or_throw(dungeons, land, placement);
-    world::Level exterior = make_place_exterior(fit);
-    return build_place(id, placement, std::move(fit), std::move(exterior), false);
+    return build_place(id, placement, make_dungeon(dungeons, land, placement, false), false);
+}
+
+std::uint64_t make_place_seed(const world::Box& area) {
+    const auto x = static_cast<std::uint32_t>(area.low.x);
+    const auto z = static_cast<std::uint32_t>(area.low.z);
+    // The bits that a double has room for.
+    return chance::scramble((std::uint64_t{x} << 32U) | z) >> 11U;
+}
+
+void add_spaces(world::Level& level, const world::Level& dungeon) {
+    const auto get_first_open = [](const world::Level& source) {
+        return source.spaces.cbegin() +
+               static_cast<std::ptrdiff_t>(source.spaces.size() - source.open_space_count);
+    };
+    std::vector<world::Space> spaces(level.spaces.cbegin(), get_first_open(level));
+    spaces.insert(spaces.end(), dungeon.spaces.cbegin(), get_first_open(dungeon));
+    spaces.insert(spaces.end(), get_first_open(level), level.spaces.cend());
+    spaces.insert(spaces.end(), get_first_open(dungeon), dungeon.spaces.cend());
+    level.spaces = std::move(spaces);
+    level.open_space_count += dungeon.open_space_count;
 }
 
 std::vector<world::Sector> get_columns(const world::Box& area) {

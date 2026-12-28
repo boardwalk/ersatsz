@@ -135,11 +135,6 @@ struct MadeChecks {
     bool way_out = true;
 };
 
-bool is_good(const MadeChecks& found) {
-    return found.pieces && found.spaces && found.apart && found.placed && found.hollow &&
-           found.circuit && found.way_out;
-}
-
 // The portal must stand in open air at the end of the walk inside, a metre before its
 // last place, and lead to clear ground outside.
 bool has_valid_way_out(const world::Level& dungeon) {
@@ -220,8 +215,10 @@ void check_made(const dungeon::GeneratedDungeon& made, MadeChecks& found) {
         found.hollow = found.hollow && count_solid_at(dungeon, top) == 0;
     }
 
-    found.circuit = found.circuit && dungeon.circuit.size() >= 4 &&
-                    is_same(dungeon.circuit.back(), dungeon.start);
+    const std::vector<world::Portal> portals = find_portals(dungeon);
+    found.circuit = found.circuit && dungeon.circuit.size() >= 4 && portals.size() == 1 &&
+                    is_same(dungeon.circuit.front(), dungeon.start) &&
+                    is_same(dungeon.circuit.back(), portals.front().to);
 
     found.way_out = found.way_out && has_valid_way_out(dungeon);
 }
@@ -244,16 +241,15 @@ std::vector<world::Piece> find_pieces_outside(const world::Level& dungeon,
     return outside;
 }
 
-// A dungeon must stay in its envelope, and look the same outside it for every
+// The rooms must stay in their box, and everything outside it must be the same for every
 // seed.
 void check_made_envelopes() {
-    const world::Box envelope = check::make_envelope("hall", dungeon::kFirstDungeonBase);
-    const dungeon::GeneratedDungeon first = check::get_dungeons()->generate("hall", 1, envelope);
+    const dungeon::GeneratedDungeon first = check::make_hall(1, dungeon::kFirstDungeonBase);
+    const world::Box envelope = first.outside.inside;
     bool within = true;
     bool same_outside = true;
     for (std::uint64_t seed = 1; seed <= 32; ++seed) {
-        const dungeon::GeneratedDungeon made =
-            check::get_dungeons()->generate("hall", seed, envelope);
+        const dungeon::GeneratedDungeon made = check::make_hall(seed, dungeon::kFirstDungeonBase);
         const world::Level& dungeon = made.level;
         for (std::size_t space = 0; space + dungeon.open_space_count < dungeon.spaces.size();
              ++space) {
@@ -273,13 +269,12 @@ void check_made_envelopes() {
             trench.low == first_trench.low && trench.size == first_trench.size &&
             is_same(dungeon.circuit.front(), first.level.circuit.front());
     }
-    expect(within, "a dungeon's roofed air is all inside its envelope");
-    expect(same_outside, "everything outside the envelope is the same for every seed");
+    expect(within, "a dungeon's roofed air is all inside the box for its rooms");
+    expect(same_outside, "everything outside that box is the same for every seed");
     bool same_shell = true;
     const std::vector<world::Piece> shell = find_pieces_outside(first.level, envelope);
     for (std::uint64_t seed = 2; seed <= 16; ++seed) {
-        const dungeon::GeneratedDungeon made =
-            check::get_dungeons()->generate("hall", seed, envelope);
+        const dungeon::GeneratedDungeon made = check::make_hall(seed, dungeon::kFirstDungeonBase);
         const std::vector<world::Piece> other = find_pieces_outside(made.level, envelope);
         same_shell = same_shell && other.size() == shell.size();
         for (std::size_t i = 0; same_shell && i < shell.size(); ++i) {
@@ -289,54 +284,21 @@ void check_made_envelopes() {
         }
     }
     expect(same_shell && shell.size() > 4,
-           "the rock outside the envelope has the same pieces for every seed");
-    const world::Box& trench = first.level.spaces.back().boxes.front();
-    const Vec3 to_mouth = world::get_offset(
-        world::make_position(trench.low + Cell(trench.size.x, 0, trench.size.z / 2)),
-        dungeon::get_entrance(envelope));
-    expect(to_mouth == Vec3(), "the entrance is in the west face, at the place the envelope gives");
-
-    // A shaft, a gallery and the smallest envelope.
-    MadeChecks found;
-    for (const Cell shape : {Cell(2, 16, 2), Cell(8, 5, 1), Cell(2, 5, 1)}) {
-        const Cell size(shape.x * dungeon::kColumnCells, shape.y * dungeon::kFloorCells,
-                        shape.z * dungeon::kColumnCells);
-        for (std::uint64_t seed = 1; seed <= 4; ++seed) {
-            check_made(check::get_dungeons()->generate(
-                           "hall", seed, {.low = dungeon::kFirstDungeonBase, .size = size}),
-                       found);
-        }
-    }
-    expect(is_good(found), "envelopes of other shapes give valid dungeons");
-    const auto refused = [](Cell size) {
-        try {
-            static_cast<void>(check::get_dungeons()->generate(
-                "hall", 1, {.low = dungeon::kFirstDungeonBase, .size = size}));
-        } catch (const std::invalid_argument&) {
-            return true;
-        }
-        return false;
-    };
-    expect(refused({40, 64, 160}), "an envelope that is too small is refused");
-    expect(refused({160, 32 * dungeon::kFloorCells, 160}) &&
-               !refused({160, dungeon::kMaxEnvelopeFloors * dungeon::kFloorCells, 160}),
-           "an envelope with more than the maximum number of floors is refused, and one with "
-           "exactly that many is not");
+           "the rock outside that box has the same pieces for every seed");
 }
 
 void check_made_dungeons() {
     MadeChecks found;
     for (std::uint64_t seed = 1; seed <= 16; ++seed) {
-        check_made(check::get_dungeons()->generate(
-                       "hall", seed, check::make_envelope("hall", dungeon::kFirstDungeonBase)),
-                   found);
+        check_made(check::make_hall(seed, dungeon::kFirstDungeonBase), found);
     }
     expect(found.pieces, "every piece of a dungeon has a size, and no two overlap");
     expect(found.spaces, "a dungeon has a space for each room, passage and entrance");
     expect(found.apart, "the boxes of a dungeon's spaces do not overlap");
     expect(found.placed, "each stop on a dungeon's circuit is in one space or on the field");
     expect(found.hollow, "the top of every box of a space is empty");
-    expect(found.circuit, "a dungeon's circuit reaches the way out and ends at the start");
+    expect(found.circuit,
+           "a dungeon's circuit begins at the start and ends where the way out leads");
     expect(found.way_out, "the way out leads to a place to stand on the field");
     check_made_envelopes();
 
@@ -344,12 +306,10 @@ void check_made_dungeons() {
     bool repeats = true;
     bool moves = true;
     for (std::uint64_t seed = 1; seed <= 8; ++seed) {
-        const dungeon::GeneratedDungeon here = check::get_dungeons()->generate(
-            "hall", seed, check::make_envelope("hall", dungeon::kFirstDungeonBase));
-        const dungeon::GeneratedDungeon again = check::get_dungeons()->generate(
-            "hall", seed, check::make_envelope("hall", dungeon::kFirstDungeonBase));
-        const dungeon::GeneratedDungeon there = check::get_dungeons()->generate(
-            "hall", seed, check::make_envelope("hall", dungeon::kFirstDungeonBase + shift));
+        const dungeon::GeneratedDungeon here = check::make_hall(seed, dungeon::kFirstDungeonBase);
+        const dungeon::GeneratedDungeon again = check::make_hall(seed, dungeon::kFirstDungeonBase);
+        const dungeon::GeneratedDungeon there =
+            check::make_hall(seed, dungeon::kFirstDungeonBase + shift);
         repeats = repeats && here.room_names == again.room_names &&
                   here.level.pieces.size() == again.level.pieces.size() &&
                   here.level.circuit.size() == again.level.circuit.size();
@@ -367,10 +327,8 @@ void check_made_dungeons() {
     }
     expect(repeats, "a seed always gives the same dungeon");
     expect(moves, "a dungeon is the same at every place");
-    const dungeon::GeneratedDungeon one = check::get_dungeons()->generate(
-        "hall", 1, check::make_envelope("hall", dungeon::kFirstDungeonBase));
-    const dungeon::GeneratedDungeon two = check::get_dungeons()->generate(
-        "hall", 2, check::make_envelope("hall", dungeon::kFirstDungeonBase));
+    const dungeon::GeneratedDungeon one = check::make_hall(1, dungeon::kFirstDungeonBase);
+    const dungeon::GeneratedDungeon two = check::make_hall(2, dungeon::kFirstDungeonBase);
     expect(!is_same(find_portals(one.level).front().position,
                     find_portals(two.level).front().position),
            "another seed gives another dungeon");
@@ -379,12 +337,11 @@ void check_made_dungeons() {
 // The game makes dungeons in the background, and each thread has its own state of the
 // scripts.
 void check_threads() {
-    const world::Box envelope = check::make_envelope("hall", dungeon::kFirstDungeonBase);
-    const auto make_some = [envelope](std::uint64_t first) {
+    const auto make_some = [](std::uint64_t first) {
         std::vector<std::size_t> sizes;
         for (std::uint64_t seed = first; seed < first + 100; ++seed) {
             const dungeon::GeneratedDungeon made =
-                check::get_dungeons()->generate("hall", seed, envelope);
+                check::make_hall(seed, dungeon::kFirstDungeonBase);
             sizes.push_back(made.level.pieces.size() +
                             (std::size_t{1000} * made.room_names.size()));
         }

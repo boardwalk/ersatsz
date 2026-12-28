@@ -1,5 +1,5 @@
 --!strict
--- The types that the scripts of dungeons use, from require("@dungeon").
+-- The types that scripts which make ground use, from require("@dungeon").
 -- `ersatsz-luaucheck --write` generates this file from
 -- src/dungeon/interior.cpp, so make changes there. docs/dungeons.md explains
 -- how dungeons are made.
@@ -10,17 +10,37 @@ export type Chance = {
     read choose_below: (self: Chance, count: number) -> number,
 }
 
-export type Request = {
-    -- The name of one of the generator's kinds.
-    read kind: string,
-    -- The size of the envelope. All sizes and positions are in cells of half a
-    -- metre: east, up and south. Positions are from its lowest corner.
+-- What a script is asked to make ground for. All sizes and positions are in cells of
+-- half a metre: east, up and south. Positions are from the object that brings the ground,
+-- which lies on the ground at the lowest corner of what it claims.
+export type Place = {
+    read plan: string,
+    -- The ground that the object claims, east and south of it.
     read size: vector,
-    -- The middle of the bottom edge of the entrance, on the west side.
-    read entrance: vector,
-    -- Makes random numbers that depend only on the dungeon's seed and on
-    -- `stream`, a whole number.
-    read make_chance: (self: Request, stream: number) -> Chance,
+    -- Makes random numbers that depend only on the object's seed and on `stream`, a
+    -- whole number.
+    read make_chance: (self: Place, stream: number) -> Chance,
+}
+
+-- The land around the object, which only the function that is given it can measure.
+-- Heights are in cells above the object, and may be between cells.
+export type Land = {
+    -- The size of the blocks that the land is drawn in. A hole must be made of whole ones.
+    read block: number,
+    read get_height: (self: Land, east: number, south: number) -> number,
+    -- Returns the lowest and highest of the surface, over the whole blocks that the
+    -- area touches. Only east and south count in the two corners.
+    read measure: (self: Land, low: vector, high: vector) -> (number, number),
+    -- Returns true if there is a wall of rock in the area.
+    read has_wall: (self: Land, low: vector, high: vector) -> boolean,
+}
+
+-- The ground that a plan needs: its size east and south, how much the ground under it
+-- may rise, and how high it stands above the ground.
+export type Claim = {
+    size: vector,
+    uneven: number,
+    height: number,
 }
 
 export type Side = "east" | "south" | "west" | "north"
@@ -35,21 +55,39 @@ export type Part = {
     high_side: Side?,
 }
 
--- An object that is there at the start, with its first values.
+-- An object that is there at the start, with its first values. It may be between cells.
 export type Object = {
     kind: string,
     at: vector,
     values: { [string]: boolean | number | string | vector },
 }
 
--- What is inside the envelope. Everything that is not air is rock.
+-- What stands outside, on the ground that the object claims. Making it must be quick.
+export type Outside = {
+    -- The box that the rooms are cut out of.
+    inside: Box,
+    parts: { Part },
+    -- Air that is cut out of the land, open to the sky.
+    holes: { Box },
+    -- What a walker has to go round. Only east and south count.
+    blocked: { Box },
+    -- Where a walk to it ends.
+    entrance: vector,
+    objects: { Object },
+    -- Values for the object that brings it.
+    values: { [string]: boolean | number | string | vector },
+}
+
+-- The rooms. Positions are from the lowest corner of the box that they are cut out of.
+-- Everything in it that is not air is rock.
 export type Level = {
     -- The air of each room and passage.
     spaces: { { Box } },
     parts: { Part },
     objects: { Object },
-    -- The middle of the exit's foot, and one of the two sides that it faces.
-    exit: { at: vector, side: Side }?,
+    -- The middle of the exit's foot, one of the two sides that it faces, and where it
+    -- leads.
+    exit: { at: vector, side: Side, to: vector? }?,
 
     -- The rest is for tests.
 
@@ -61,19 +99,18 @@ export type Level = {
     doors: { { from: vector, to: vector } },
 }
 
-export type Kind = {
-    read name: string,
-    -- The usual size of its envelope: columns east, floors, and columns south.
-    read shape: vector,
-}
-
--- assets/dungeon/main.luau returns this.
-export type Generator = {
-    read kinds: { read [number]: Kind },
-    -- Returns nil if no attempt works out.
-    generate: (request: Request) -> Level?,
+-- A kind of object brings ground if its script also has these. The same place and land
+-- must always give the same ground, because only they are saved and sent.
+export type Ground = {
+    -- The names of the plans that it knows.
+    read plans: { string },
+    get_claim: (plan: string) -> Claim,
+    -- Returns nil if the ground is unsuitable.
+    get_outside: (place: Place, land: Land) -> Outside?,
+    -- Returns nil if no attempt works out. `outside` is what get_outside returned.
+    get_inside: (place: Place, outside: Outside) -> Level?,
     -- Returns each room design by itself, for tests.
-    make_samples: () -> { Level },
+    make_samples: (() -> { Level })?,
 }
 
 return nil

@@ -13,7 +13,6 @@
 #include "land/land.h"
 #include "land/map_land.h"
 #include "physics/runtime.h"
-#include "places/fit.h"
 #include "places/places.h"
 #include "places/trail.h"
 #include "record/value.h"
@@ -202,10 +201,9 @@ private:
     void save();
     [[nodiscard]] const std::map<places::PlaceId, places::KnownPlace>& get_places() const;
     struct ClientPlaces;
-    [[nodiscard]] bool make_fit(places::PlaceId id, const places::Placement& placement);
-    // Adds an object of this kind at once, and its place a second later.
-    places::PlaceId add_place(std::string kind, const places::Placement& placement,
-                              const places::Fit& fit);
+    [[nodiscard]] bool make_place(places::PlaceId id, const places::Placement& placement);
+    // Adds the object that brings the place at once, and its ground a second later.
+    places::PlaceId add_place(const places::Placement& placement, const dungeon::Outside& outside);
     [[nodiscard]] bool is_placed(const places::KnownPlace& place) const;
     void finish_coming_places();
     void finish_place(places::PlaceId id);

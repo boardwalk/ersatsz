@@ -23,7 +23,6 @@
 #include "net/datagrams.h"
 #include "physics/runtime.h"
 #include "place_checks.h"
-#include "places/fit.h"
 #include "record/cbor.h"
 #include "record/fields.h"
 #include "script_checks.h"

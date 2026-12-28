@@ -5,7 +5,6 @@
 #include "land/land.h"
 #include "land/map.h"
 #include "physics/runtime.h"
-#include "places/fit.h"
 #include "places/places.h"
 #include "render/scene.h"
 #include "sim/sim.h"
@@ -438,10 +437,10 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     host.receive_messages();
     for (const session::HostMessage& told : host.get_link()->to_client) {
         if (const game::PlaceShown* placed = std::get_if<game::PlaceShown>(&told)) {
-            level.land->holes.push_back(places::make_placed_exterior(*check::get_dungeons(),
-                                                                     *level.land, placed->id,
-                                                                     placed->placement)
-                                            .hole);
+            level.land->holes.append_range(places::make_placed_exterior(*check::get_dungeons(),
+                                                                        *level.land, placed->id,
+                                                                        placed->placement)
+                                               .outside.holes);
         } else if (const game::Welcome* welcome = std::get_if<game::Welcome>(&told)) {
             level.start = welcome->start;
         }

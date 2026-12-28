@@ -36,7 +36,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 34;
+constexpr std::uint64_t kFormat = 35;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kObjectsKey = "world/objects";
@@ -339,12 +339,9 @@ public:
     [[nodiscard]] double get_world_time() const override {
         return host_.simulation_->get_world_time();
     }
-    [[nodiscard]] bool has_kind(std::string_view kind) const override {
-        return host_.simulation_->get_kinds()->by_name.contains(kind);
-    }
-    places::PlaceId add_place(std::string_view kind, const places::Placement& placement,
-                              const places::Fit& fit) override {
-        return host_.add_place(std::string(kind), placement, fit);
+    places::PlaceId add_place(const places::Placement& placement,
+                              const dungeon::Outside& outside) override {
+        return host_.add_place(placement, outside);
     }
 
 private:

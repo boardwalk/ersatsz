@@ -4,7 +4,6 @@
 #include "game/level.h"
 #include "game/messages.h"
 #include "game/seam.h"
-#include "places/fit.h"
 #include "places/places.h"
 #include "session/link.h"
 #include "session/replica.h"
@@ -25,9 +24,31 @@ namespace hostcheck {
 
 using Placements = std::map<places::PlaceId, places::Placement>;
 
-[[nodiscard]] inline places::Fit make_fit(const world::Land& land,
-                                          const places::Placement& placement) {
-    return places::make_fit(*check::get_dungeons(), land, placement).value_or(places::Fit());
+[[nodiscard]] inline dungeon::Outside make_outside(const world::Land& land,
+                                                   const places::Placement& placement) {
+    return places::make_outside(*check::get_dungeons(), land, placement)
+        .value_or(dungeon::Outside());
+}
+
+// Returns the end of the way out of the small game's place, which its script gives.
+[[nodiscard]] inline world::Position get_way_out(const world::Land& land,
+                                                 const places::Placement& placement) {
+    world::Vec3 exit;
+    for (const auto& [name, value] : make_outside(land, placement).values) {
+        if (const auto* offset = std::get_if<world::Vec3>(&value);
+            name == "exit" && offset != nullptr) {
+            exit = *offset;
+        }
+    }
+    return world::normalize(
+        world::add_offset(world::make_position(places::get_origin(land, placement.area)), exit));
+}
+
+// Two metres inside its hall, by the entrance that tower.luau of the small game gives.
+[[nodiscard]] inline world::Position get_place_inside(const world::Land& land,
+                                                      const places::Placement& placement) {
+    const world::Cell entrance = make_outside(land, placement).inside.low + world::Cell(0, 40, 100);
+    return world::add_offset(world::make_position(entrance), {2.0F, 0.5F, 0.0F});
 }
 
 // The messages on the host's own link. `following` has those that a simulation
@@ -158,8 +179,8 @@ struct Follower {
                 }
             }
             if (held) {
-                const places::Fit fit = make_fit(*replica->get_world().get_level().land, placement);
-                over.push_back(dungeon::get_cutting_air(fit.envelope, fit.cutting));
+                over.append_range(
+                    make_outside(*replica->get_world().get_level().land, placement).holes);
             }
         }
         return replica->get_world().get_level().land->holes == over;

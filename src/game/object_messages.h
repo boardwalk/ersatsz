@@ -55,26 +55,26 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
     return messages;
 }
 
-// Everything here follows from the placement and the land. The object lies at the corner of
-// the area, as low as the dungeon, and the offsets are from there. It stays for good.
-[[nodiscard]] inline sim::Object make_place_object(places::PlaceId id, std::string kind,
+// The object lies on the ground at the corner of its area, and stays for good. Its
+// script gave `outside` values for it, which follow from the placement and the land.
+[[nodiscard]] inline sim::Object make_place_object(places::PlaceId id,
                                                    const places::Placement& placement,
-                                                   const places::Fit& fit) {
-    const world::Box& area = placement.area;
-    const world::Cell corner(area.low.x, fit.envelope.low.y, area.low.z);
+                                                   world::Cell origin,
+                                                   const dungeon::Outside& outside) {
     sim::Values values;
-    sim::set_value(values, "claim", world::convert_to_metres(area.size));
-    sim::set_value(values, "exit", world::convert_to_metres(fit.cutting.exit - corner));
-    sim::set_value(values, "inside_from", world::convert_to_metres(fit.envelope.low - corner));
-    sim::set_value(values, "inside_size", world::convert_to_metres(fit.envelope.size));
+    for (const auto& [name, value] : outside.values) {
+        std::visit([&, &name = name](const auto& held) { sim::set_value(values, name, held); },
+                   value);
+    }
+    sim::set_value(values, "claim", world::convert_to_metres(placement.area.size));
     sim::set_value(values, "plan", placement.plan);
     sim::set_value(values, "seed", static_cast<double>(placement.seed));
     sim::set_value(values, sim::kDecaysAt, std::numeric_limits<double>::infinity());
     return {
         .id = id,
-        .kind = std::move(kind),
+        .kind = placement.kind,
         .owner = 0,
-        .position = world::make_position(corner),
+        .position = world::make_position(origin),
         .values = std::move(values),
         .velocity = {},
     };
@@ -87,25 +87,6 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
         sim::set_value(each.values, "dungeon", sim::ObjectRef{.id = place.id});
     }
     return messages;
-}
-
-// Names a free spot on the ground beside the place's entrance.
-[[nodiscard]] inline PartitionMessage make_entrance_message(const world::Land& land,
-                                                            const places::Place& place) {
-    const world::Position corner = world::make_position(places::get_free_corner(place.fit));
-    const float ground = static_cast<float>(land::get_ground_height(land, corner)) /
-                         static_cast<float>(world::kStepsPerMetre);
-    const world::Position at = world::normalize(world::add_offset(corner, {0.0F, ground, 0.0F}));
-    return {
-        .at = at,
-        .name = "entrance_placed",
-        .values =
-            {
-                {"at", at},
-                {"dungeon", sim::ObjectRef{.id = place.id}},
-                {"plan", place.placement.plan},
-            },
-    };
 }
 
 } // namespace game

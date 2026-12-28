@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -15,32 +16,31 @@
 // assets/planner.luau chooses between them.
 namespace places {
 
-// Sizes are in cells, and `max_unevenness` is in steps.
-struct PlaceKind {
-    dungeon::Kind dungeon;
-    world::Cell room_size;
-    std::int32_t max_unevenness = 0;
-    std::int32_t height = 0;
-    bool has_west_entrance = false;
+// A kind of object and a plan for it, with the ground that it needs.
+struct Want {
+    std::string kind;
+    std::string plan;
+    dungeon::Claim claim;
 };
 
-[[nodiscard]] std::optional<PlaceKind> find_kind(const dungeon::Generator& dungeons,
-                                                 std::string_view name);
+// Returns nothing if the kind brings no ground, or has no such plan.
+[[nodiscard]] std::optional<Want> find_want(const dungeon::Generator& dungeons,
+                                            std::string_view kind, std::string_view plan);
 
 struct Spot {
-    PlaceKind kind;
+    Want want;
     Room room;
     float noticed_seconds = 0.0F;
     // The top can be seen from the start of the search.
     bool is_in_sight = false;
-    // The entrance is on that side.
-    bool is_facing = false;
+    // The distance east from the start of the search to its middle, in cells.
+    std::int32_t east = 0;
 };
 
 // Has a copy of all it needs, so that it can run on another thread.
 struct SpotSearch {
     world::Land land;
-    std::vector<PlaceKind> kinds;
+    std::vector<Want> wants;
     world::Cell from;
     std::int32_t min_distance = 0;
     std::int32_t max_distance = 0;
@@ -49,5 +49,11 @@ struct SpotSearch {
 
     [[nodiscard]] std::vector<Spot> find_spots() const;
 };
+
+// Finds a walk to the entrance, round what is blocked there and `obstacles`, if there is
+// one without a long detour.
+[[nodiscard]] std::optional<std::vector<world::Position>>
+find_way(const world::Land& land, world::Cell from, const dungeon::Outside& outside,
+         const std::vector<world::Box>& obstacles);
 
 } // namespace places

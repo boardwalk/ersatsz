@@ -74,7 +74,8 @@ class MapMaker {
 public:
     MapMaker(const dungeon::GeneratedDungeon& made, const world::Box& envelope,
              const Abilities& abilities)
-        : level_(made.level), envelope_(envelope), abilities_(abilities) {
+        : level_(made.level), envelope_(envelope), entrance_(find_entrance(made.outside)),
+          abilities_(abilities) {
         map_.base = envelope.low;
         map_.size = envelope.size;
         map_.solids = Solids(envelope);
@@ -240,7 +241,7 @@ private:
     }
 
     void describe_spots() {
-        const world::Vec3 entrance = get_place(dungeon::get_entrance(envelope_));
+        const world::Vec3 entrance = get_place(entrance_);
         float nearest = std::numeric_limits<float>::max();
         for (SpotIndex index = 0; index < map_.spots.size(); ++index) {
             Spot& spot = map_.spots.at(index);
@@ -534,7 +535,15 @@ private:
     }
 
     const world::Level& level_;
+    // The way down is the first hole, and it meets the rooms at the middle of its east end.
+    [[nodiscard]] static world::Position find_entrance(const dungeon::Outside& outside) {
+        const world::Box& hole = outside.holes.front();
+        return world::make_position(
+            {outside.inside.low.x, hole.low.y, hole.low.z + (hole.size.z / 2)});
+    }
+
     world::Box envelope_;
+    world::Position entrance_;
     const Abilities& abilities_;
     Map map_;
     std::vector<std::vector<Move>> moves_;

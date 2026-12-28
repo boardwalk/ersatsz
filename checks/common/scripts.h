@@ -25,13 +25,9 @@ namespace check {
     return dungeons;
 }
 
-// An envelope of the usual size, for a kind that the scripts must have.
-[[nodiscard]] inline world::Box make_envelope(std::string_view kind, world::Cell low) {
-    const dungeon::Kind* found = get_dungeons()->find_kind(kind);
-    if (found == nullptr) {
-        throw std::invalid_argument("there is no such kind of dungeon");
-    }
-    return dungeon::make_envelope(*found, low);
+// The small game's only place, by itself on a level field.
+[[nodiscard]] inline dungeon::GeneratedDungeon make_hall(std::uint64_t seed, world::Cell low) {
+    return get_dungeons()->make_alone("tower", "hall", seed, low);
 }
 
 } // namespace check

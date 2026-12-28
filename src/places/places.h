@@ -1,6 +1,6 @@
 #pragma once
 
-#include "places/fit.h"
+#include "dungeon/generator.h"
 #include "places/trail.h"
 #include "world/level.h"
 #include "world/position.h"
@@ -14,19 +14,18 @@
 #include <string_view>
 #include <vector>
 
-// The places in the world, and the players. docs/world.md
-// explains how places are saved and loaded.
+// The places in the world, and the players. docs/world.md explains them.
 namespace places {
 
 // The id of the object that brings the place, which is never reused.
 using PlaceId = std::uint64_t;
 
-// A copy of the object's values that the ground depends on, for while it is asleep. They
-// never change.
+// A copy of the object's values that the ground depends on, which never change.
 struct Placement {
-    // The kind of dungeon, which the scripts may not know.
+    // The kind of the object and the plan, which the scripts may not know.
+    std::string kind;
     std::string plan;
-    // Nothing else is placed here. Seen from above, without any height.
+    // Nothing else is placed here. Flat, with its corner on a multiple of kAlign cells.
     world::Box area;
     std::uint64_t seed = 0;
 
@@ -38,12 +37,10 @@ struct Placement {
 struct Place {
     PlaceId id = 0;
     Placement placement;
-    Fit fit;
+    dungeon::Outside outside;
     // If false, the dungeon has only what can be seen from outside.
     bool is_complete = true;
     world::Level dungeon;
-    // The surface of the land is left out here, for the cutting.
-    world::Box hole;
     struct Group {
         // Unique among the groups of all places.
         std::uint64_t id = 0;
@@ -53,14 +50,25 @@ struct Place {
     std::vector<Group> groups;
 };
 
-// These work on any thread. The last two throw if it cannot be made.
-[[nodiscard]] std::optional<Fit> make_fit(const dungeon::Generator& dungeons,
-                                          const world::Land& land, const Placement& placement);
+// The cell of the object that brings a place: on the ground, at the corner of its area.
+[[nodiscard]] world::Cell get_origin(const world::Land& land, const world::Box& area);
+
+// These work on any thread. The first returns nothing if the ground is unsuitable, and
+// the last two throw if it cannot be made.
+[[nodiscard]] std::optional<dungeon::Outside> make_outside(const dungeon::Generator& dungeons,
+                                                           const world::Land& land,
+                                                           const Placement& placement);
 [[nodiscard]] Place make_place(const dungeon::Generator& dungeons, const world::Land& land,
                                PlaceId id, const Placement& placement);
 [[nodiscard]] Place make_placed_exterior(const dungeon::Generator& dungeons,
                                          const world::Land& land, PlaceId id,
                                          const Placement& placement);
+
+// Keeps the roofed spaces of both before those open to the sky.
+void add_spaces(world::Level& level, const world::Level& dungeon);
+
+// Small enough to be a number in a script.
+[[nodiscard]] std::uint64_t make_place_seed(const world::Box& area);
 
 // Returns the columns of sectors that the area touches, sorted.
 [[nodiscard]] std::vector<world::Sector> get_columns(const world::Box& area);
@@ -119,7 +127,6 @@ public:
     // Only the loaded ones, sorted by id.
     [[nodiscard]] std::vector<const KnownPlace*> find_in_area(world::Cell low,
                                                               world::Cell high) const;
-    // Returns the pieces of the places that are made.
     [[nodiscard]] std::vector<const Place::Group*> find_groups_in_area(world::Cell low,
                                                                        world::Cell high) const;
 

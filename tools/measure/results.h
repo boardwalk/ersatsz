@@ -32,11 +32,17 @@ struct Results {
     std::vector<double> new_in_row;
 };
 
-[[nodiscard]] Measured measure_dungeon(const dungeon::Kind& kind, std::uint64_t seed,
+// A plan for a dungeon, and the kind of object that knows it.
+struct Plan {
+    std::string kind;
+    std::string name;
+};
+
+[[nodiscard]] Measured measure_dungeon(const Plan& plan, std::uint64_t seed,
                                        const Abilities& abilities, bool walks);
 
 // Measures the seeds from 1 to `seeds`.
-[[nodiscard]] Results measure_kind(const dungeon::Kind& kind, std::uint64_t seeds,
+[[nodiscard]] Results measure_kind(const Plan& plan, std::uint64_t seeds,
                                    const Abilities& abilities, bool walks);
 
 } // namespace measure

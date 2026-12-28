@@ -1,7 +1,6 @@
 #pragma once
 
 #include "dungeon/generator.h"
-#include "places/fit.h"
 #include "places/places.h"
 #include "places/spots.h"
 #include "places/trail.h"
@@ -57,10 +56,9 @@ public:
         [[nodiscard]] virtual places::Viewpoints find_remembered(world::Cell near,
                                                                  std::int32_t reach) const = 0;
         [[nodiscard]] virtual double get_world_time() const = 0;
-        [[nodiscard]] virtual bool has_kind(std::string_view kind) const = 0;
-        // Adds an object of this kind, which brings the place.
-        virtual places::PlaceId add_place(std::string_view kind, const places::Placement& placement,
-                                          const places::Fit& fit) = 0;
+        // Adds the object that brings the place. `outside` has values for it.
+        virtual places::PlaceId add_place(const places::Placement& placement,
+                                          const dungeon::Outside& outside) = 0;
     };
 
     Planner(WorldAccess& access, script::SharedScripts scripts, dungeon::SharedGenerator dungeons);
@@ -81,13 +79,13 @@ public:
     void remove_player(std::uint64_t player);
 
 private:
-    // `fit` is set once it has been worked out.
+    // `outside` is set once it has been worked out.
     struct SpotState {
         places::Spot spot;
-        std::optional<places::Fit> fit;
+        std::optional<dungeon::Outside> outside;
     };
     using Spots = work::Task<std::vector<places::Spot>>;
-    using Way = work::Task<std::optional<places::Fit>>;
+    using Way = work::Task<std::optional<dungeon::Outside>>;
     // A turn in progress. `pending` is what it waits for, and `way_target` the
     // spot that a pending way leads to.
     struct Turn {
@@ -106,7 +104,7 @@ private:
     void continue_turn();
     void resume(int values);
     void end_turn(double wait);
-    std::optional<places::PlaceId> fill_spot(std::string_view kind, SpotState& held);
+    std::optional<places::PlaceId> fill_spot(SpotState& held);
     [[nodiscard]] world::Position get_middle(const places::KnownPlace& place) const;
 
     WorldAccess& access_;

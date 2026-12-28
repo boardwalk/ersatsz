@@ -65,7 +65,7 @@ std::optional<Options> parse_options(const std::vector<std::string_view>& argume
             return std::nullopt;
         }
         const std::string value(arguments.at(index));
-        if (name == "--kind" && measure::get_dungeons().find_kind(value) != nullptr) {
+        if (name == "--kind" && measure::get_dungeons().find_kind_with(value) != nullptr) {
             options.kind = value;
         } else if (name == "--seeds") {
             options.seeds = std::max(std::strtoull(value.c_str(), nullptr, 10), 1ULL);
@@ -205,14 +205,14 @@ void print_results(const measure::Results& results) {
     }
 }
 
-void describe_one(const dungeon::Kind& kind, std::uint64_t seed,
+void describe_one(const measure::Plan& plan, std::uint64_t seed,
                   const measure::Abilities& abilities, bool walks) {
-    const Measured measured = measure::measure_dungeon(kind, seed, abilities, walks);
+    const Measured measured = measure::measure_dungeon(plan, seed, abilities, walks);
     if (measured.played.players.empty()) {
-        std::println("{} {} cannot be finished", kind.name, measured.seed);
+        std::println("{} {} cannot be finished", plan.name, measured.seed);
         return;
     }
-    print_dungeon(kind.name, measured);
+    print_dungeon(plan.name, measured);
     print_walks(measured);
 }
 
@@ -235,15 +235,21 @@ int run(const Options& options) {
     const physics::Runtime physics;
     const measure::Abilities abilities = measure::measure_abilities();
     std::vector<measure::Results> all;
+    std::vector<measure::Plan> plans;
     for (const dungeon::Kind& kind : measure::get_dungeons().get_kinds()) {
-        if (!options.kind.empty() && kind.name != options.kind) {
+        for (const std::string& name : kind.plans) {
+            plans.push_back({.kind = kind.name, .name = name});
+        }
+    }
+    for (const measure::Plan& plan : plans) {
+        if (!options.kind.empty() && plan.name != options.kind) {
             continue;
         }
         if (options.seed) {
-            describe_one(kind, *options.seed, abilities, options.walks);
+            describe_one(plan, *options.seed, abilities, options.walks);
             continue;
         }
-        all.push_back(measure::measure_kind(kind, options.seeds, abilities, options.walks));
+        all.push_back(measure::measure_kind(plan, options.seeds, abilities, options.walks));
         print_results(all.back());
     }
     if (!options.page.empty()) {

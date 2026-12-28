@@ -17,7 +17,9 @@ Decisions and explanations belong in the code and the commits, and things that m
 - **Places are searched for one at a time for all players,** so that two do not get the same ground. With a dozen players, they would wait for each other.
 - **A place can be placed on top of a player.** The search prefers spots that no present player would notice, but uses others if there are none. Nothing keeps a place away from players.
 - **A new character waits for its first places.** It starts where something can be placed nearby, and that has to be there when the player first looks. So the host's tick waits for the planner: a few ms on flat land, and well under a second on the map's land.
-- **Every place is a dungeon.** Places cannot be changed or removed, and a script that destroys the object of one leaves its ground behind. The host could do both when a script asked, but nothing in the game did, so that was taken out on 2026-12-25 (`33ab073` still has it).
+- **Places cannot be changed or removed,** and a script that destroys the object of one leaves its ground behind.
+- **The values that a place's script gives its object are only set when the object is made,** such as where a dungeon's exit is. If the script changes later, they are out of date. Switching dungeon scripts while a world runs has to set them again.
+- **The simulation loads the scripts that make dungeons,** though it never calls them, because the script of the kind `dungeon` has both its turns and its ground. The host could do both when a script asked, but nothing in the game did, so that was taken out on 2026-12-25 (`33ab073` still has it).
 - **A character looks for a usable object in every tick,** so that the client can show which one `use` would use. Like the dungeon script below, it checks everything nearby each time.
 - **A baddie's turn takes longer with more baddies near it,** because each one looks at everything within reach. Measured in release on 2026-12-24 with 100 idle ones close together: 1.1 ms a tick, about 45% in looking for a target (each goes through the list from `find_near`, and every value it reads is a separate call that looks the object up again) and 45% in moving, mostly Jolt, though they stand still. Repeating ticks after a wrong prediction multiplies this. The user wants `find_near` left alone until more scripts show what they need from it; looking less often or cheaper reads would help any script.
 - **The dungeon script checks everything near it in every tick,** to find the characters. That matters on a remote client, which simulates about nine ticks for each one that it receives. Every script that only needs characters has this cost.
@@ -80,7 +82,7 @@ Decisions and explanations belong in the code and the commits, and things that m
 
 ## What a client sees
 
-- **Places pop into view at 2 km.** A client gets a whole place within 256 m of its players (and keeps it to 384 m), and only the outside up to 2 km (and keeps it to 2.2 km). From high ground a tower could be seen from further away. The outside is about a twentieth of the memory of the whole, but still 5 MB, mostly for the tower.
+- **Places pop into view at 2 km.** A client gets a whole place within 256 m of its players (and keeps it to 384 m), and only the outside up to 2 km (and keeps it to 2.2 km). From high ground a tower could be seen from further away. Both distances are fixed numbers in the engine. They were meant to follow the height of what stands outside, about 50 times. The outside is about a twentieth of the memory of the whole, but still 5 MB, mostly for the tower.
 - **A client makes a place again each time it needs one,** because it forgets one that nothing uses.
 
 ## The transport

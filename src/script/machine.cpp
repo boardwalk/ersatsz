@@ -28,7 +28,7 @@ const Machine& get_machine(lua_State* L) {
 
 } // namespace
 
-Machine::Machine(const logging::Tag& tag, SharedScripts scripts, std::string types)
+Machine::Machine(const logging::Tag& tag, SharedScripts scripts, std::vector<std::string> types)
     : tag_(tag), scripts_(std::move(scripts)), types_(std::move(types)), state_(make_lua_state()),
       math_(state_) {
     lua_State* L = state_;
@@ -116,7 +116,7 @@ bool Machine::load(lua_State* L, const std::string& path) const {
 int Machine::require(lua_State* L) {
     const Machine& machine = get_machine(L);
     const std::string_view path = luaL_checkstring(L, 1);
-    if (path == machine.types_) {
+    if (std::ranges::find(machine.types_, path) != machine.types_.end()) {
         lua_pushnil(L);
         return 1;
     }
@@ -127,7 +127,7 @@ int Machine::require(lua_State* L) {
     });
     if (!path.starts_with(kGame) || !is_plain) {
         luaL_error(L, "require: \"%s\" must be %s, or @game/PATH for another script",
-                   std::string(path).c_str(), machine.types_.c_str());
+                   std::string(path).c_str(), machine.types_.front().c_str());
     }
     lua_getref(L, machine.modules_ref_);
     lua_getfield(L, -1, script.c_str());

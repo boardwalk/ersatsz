@@ -1,20 +1,22 @@
 # Dungeons
 
-A dungeon is made from a seed, inside a box of the world called its envelope. The same seed and envelope always give the same dungeon. The scripts in `assets/dungeon` decide everything inside the envelope, in three steps:
+A dungeon is made from a seed, inside a box of the world called its envelope. The same seed and envelope always give the same dungeon. The scripts in `assets/dungeon` decide where the envelope is, what stands outside it (`outside.luau`), and everything inside it, in three steps:
 
 1. A plan is grown: which rooms there are, and which passages join them (`plan.luau`).
 2. The plan is fitted into a lattice. Each room gets a design, a place and a rotation, and each passage gets a route (`layout.luau`).
 3. The air, the parts and the objects of each room and passage are listed (`level.luau`).
 
-`src/dungeon` runs the scripts, cuts what they return out of the rock, and adds what is outside the envelope. `src/dungeon/first.h` is separate: a small dungeon placed by hand, which tests use a lot.
+`src/dungeon` runs the scripts and cuts what they return out of the rock. `src/dungeon/first.h` is separate: a small dungeon placed by hand, which tests use a lot.
 
-Every dungeon in the world is an object of the kind `dungeon`, and its value `plan` says how it is made. There are two, listed in `kinds.luau` with the size of the envelope and the function that makes the dungeon. A new one needs an entry there and a rule in `assets/planner.luau` for where it goes, but no C++. The plan `random` is for small dungeons, whose rooms and connections grow from the seed, as described below. The plan `crypt` is made by hand (`crypt.luau`), with 25 rooms and a larger envelope. Its rooms, connections and locks are always the same, but where they are and who guards them depends on the seed. [dungeon-reasons.md](dungeon-reasons.md) says what a crypt is. A third kind, with rooms around a chasm, was taken out again ([stacked-dungeons.md](stacked-dungeons.md)).
+Every dungeon in the world is an object of the kind `dungeon`, and its value `plan` says how it is made. Its script, `assets/kinds/dungeon.luau`, has the functions that make its ground ([world.md](world.md) says what the engine asks of them). There are two plans, listed in `kinds.luau` with the size of the envelope and the function that makes the rooms. A new one needs an entry there and a rule in `assets/planner.luau` for where it goes, but no C++. The plan `random` is for small dungeons, whose rooms and connections grow from the seed, as described below. The plan `crypt` is made by hand (`crypt.luau`), with 25 rooms and a larger envelope. Its rooms, connections and locks are always the same, but where they are and who guards them depends on the seed. [dungeon-reasons.md](dungeon-reasons.md) says what a crypt is. A third kind, with rooms around a chasm, was taken out again ([stacked-dungeons.md](stacked-dungeons.md)).
 
 ## The scripts
 
-- `main.luau` returns a function that takes a request and returns a dungeon. `assets/types/dungeon.luau` has the types of both. All positions are in cells from the envelope's lowest corner, so a script does not know where in the world the dungeon is.
+- The function of a plan takes a request (`lattice.Request`) and returns the rooms (`Level` in `assets/types/dungeon.luau`). All positions are in cells from the envelope's lowest corner, so a script does not know where in the world the dungeon is.
+- The envelope's entrance is in its west face, three floors below the top. The way out is a portal, which leads to the ground beside the cutting.
 - Every machine has to make the same dungeon. So the scripts get their random numbers from the request, and can only use the same approved functions as the simulation's scripts (see [simulation.md](simulation.md)).
 - `dungeon::Generator` runs them. It is made from one set of scripts, and any thread can use it: it has a Lua state for each thread that uses it at the same time, and a dungeon may be made in any of them. So a script must not remember anything from one dungeon to the next.
+- `--scene made:PLAN:SEED` shows one by itself, on a level field (`Generator::make_alone`).
 - An error in a script ends the program, because a dungeon that is missing on one machine cannot be played.
 - The host reads them once, when it makes its world, so a change to them needs a restart, even if other scripts are replaced while it runs.
 

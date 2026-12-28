@@ -8,6 +8,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 // Runs the game's Luau scripts: the kinds of the simulation, the generator of dungeons
 // and the planner. They do the same on every machine. An error in one stops the game,
@@ -17,8 +18,8 @@ namespace script {
 class Machine {
 public:
     // The scripts can require any other of `scripts` as "@game/PATH", and `types`,
-    // such as "@sim". That has only types, so it is nil.
-    Machine(const logging::Tag& tag, SharedScripts scripts, std::string types);
+    // such as "@sim". Those have only types, so they are nil.
+    Machine(const logging::Tag& tag, SharedScripts scripts, std::vector<std::string> types);
     ~Machine();
     Machine(const Machine&) = delete;
     Machine& operator=(const Machine&) = delete;
@@ -55,7 +56,7 @@ private:
 
     const logging::Tag& tag_;
     SharedScripts scripts_;
-    std::string types_;
+    std::vector<std::string> types_;
     lua_State* state_;
     ApprovedMath math_;
     // The results of the required scripts, by path.

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "places/fit.h"
 #include "places/places.h"
 #include "places/trail.h"
 #include "world/encoding.h"
@@ -9,6 +8,7 @@
 namespace places {
 
 template <typename Fields> void describe(Fields& fields, Placement& placement) {
+    fields("kind", placement.kind);
     fields("plan", placement.plan);
     fields("area", placement.area);
     fields("seed", placement.seed);

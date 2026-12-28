@@ -229,7 +229,7 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
         if (const auto* shown = std::get_if<game::PlaceShown>(&each)) {
             host.get_link()->to_host.emplace_back(game::MoveCharacter{
                 .seat = 1,
-                .feet = world::make_position(make_fit(land, shown->placement).cutting.exit),
+                .feet = get_way_out(land, shown->placement),
             });
             break;
         }

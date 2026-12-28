@@ -405,12 +405,14 @@ void push_level_object(lua_State* L, const world::LevelObject& object) {
     lua_setfield(L, -2, "values");
 }
 
-void push_dungeon(lua_State* L, dungeon::GeneratedDungeon made, world::Cell size) {
+void push_dungeon(lua_State* L, dungeon::GeneratedDungeon made) {
     Made& all = get_made(L);
     world::Level& level =
         *all.levels.emplace_back(std::make_unique<world::Level>(std::move(made.level)));
     lua_newtable(L);
-    push_vector(L, world::convert_to_metres(size));
+    push_vector(L, get_offset(world::make_position(made.outside.inside.low)));
+    lua_setfield(L, -2, "low");
+    push_vector(L, world::convert_to_metres(made.outside.inside.size));
     lua_setfield(L, -2, "size");
     push_vector(L, get_offset(level.start));
     lua_setfield(L, -2, "start");
@@ -444,18 +446,13 @@ void push_dungeon(lua_State* L, dungeon::GeneratedDungeon made, world::Cell size
 }
 
 int make_dungeon(lua_State* L) {
-    const std::string kind = luaL_checkstring(L, 1);
+    const std::string plan = luaL_checkstring(L, 1);
     const auto seed = static_cast<std::uint64_t>(luaL_checknumber(L, 2));
-    world::Box envelope = check::make_envelope(kind, kMiddle);
-    if (!lua_isnoneornil(L, 3)) {
-        const world::Vec3 shape = get_vector(L, 3);
-        envelope.size = {
-            static_cast<std::int32_t>(shape.x) * dungeon::kColumnCells,
-            static_cast<std::int32_t>(shape.y) * dungeon::kFloorCells,
-            static_cast<std::int32_t>(shape.z) * dungeon::kColumnCells,
-        };
+    const dungeon::Kind* kind = check::get_dungeons()->find_kind_with(plan);
+    if (kind == nullptr) {
+        luaL_error(L, "no kind brings ground with the plan %s", plan.c_str());
     }
-    push_dungeon(L, check::get_dungeons()->generate(kind, seed, envelope), envelope.size);
+    push_dungeon(L, check::get_dungeons()->make_alone(kind->name, plan, seed, kMiddle));
     return 1;
 }
 
@@ -465,7 +462,7 @@ int make_room_samples(lua_State* L) {
     for (dungeon::RoomSample& sample : check::get_dungeons()->make_room_samples(kMiddle)) {
         dungeon::GeneratedDungeon made;
         made.level = std::move(sample.level);
-        push_dungeon(L, std::move(made), {});
+        push_dungeon(L, std::move(made));
         count += 1;
         lua_rawseti(L, -2, count);
     }
@@ -511,7 +508,7 @@ std::size_t run_scripts(const std::filesystem::path& checks, const char* types,
     script::Scripts scripts = *check::get_scripts();
     script::add_scripts(scripts, checks);
     const script::Machine machine(kLog, std::make_shared<const script::Scripts>(std::move(scripts)),
-                                  types);
+                                  std::vector<std::string>{types});
     lua_State* L = machine.get_state();
     for (std::filesystem::path& file : files) {
         machine.run(file.replace_extension().generic_string());

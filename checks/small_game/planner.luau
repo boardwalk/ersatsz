@@ -12,9 +12,9 @@ local planner: types.Planner = {
         if untried >= 2 then
             return nil
         end
-        local from = if player.inside then player.inside.out else player.at
-        for _, spot in world:find({ "hall" }, from, 400, 550) do
-            if world:can_walk(from, spot) and world:place("tower", spot) then
+        local from = if player.inside then player.inside.entrance else player.at
+        for _, spot in world:find("tower", { "hall" }, from, 400, 550) do
+            if world:can_walk(from, spot) and world:place(spot) then
                 return nil
             end
         end

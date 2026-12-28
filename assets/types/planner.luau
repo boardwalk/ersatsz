@@ -13,8 +13,8 @@ export type Place = {
     read plan: string,
     -- The middle of the place.
     read at: At,
-    -- The position that its exit leads to.
-    read out: At,
+    -- Where a walk to it ends.
+    read entrance: At,
 }
 
 -- Ground where a place could go.
@@ -28,8 +28,8 @@ export type Spot = {
     read noticed: number,
     -- True if its top can be seen from the position searched from.
     read seen: boolean,
-    -- True if its entrance faces that position.
-    read faces: boolean,
+    -- How many metres east of that position its middle is.
+    read east: number,
     -- The difference in metres between its highest and lowest ground.
     read uneven: number,
 }
@@ -49,14 +49,15 @@ export type Player = {
 export type World = {
     -- Returns the places within a distance, nearest first.
     read find_near: (self: World, at: At, metres: number) -> { Place },
-    -- Returns the spots where a dungeon with one of the plans could go, between
-    -- two distances in metres. This is slow: the turn waits for it, but the game goes on.
-    read find: (self: World, plans: { string }, from: At, nearest: number, furthest: number) -> { Spot },
+    -- Returns the spots where an object of this kind could go with one of its plans, between
+    -- two distances in metres. The script of the kind says how much ground each plan needs.
+    -- This is slow: the turn waits for it, but the game goes on.
+    read find: (self: World, kind: string, plans: { string }, from: At, nearest: number, furthest: number) -> { Spot },
     -- Returns true if the player could walk to the spot. Slow, like find.
     read can_walk: (self: World, from: At, spot: Spot) -> boolean,
-    -- Makes an object of this kind, which brings the dungeon. Returns nil if the ground is unsuitable or
-    -- something else has been placed there since.
-    read place: (self: World, kind: string, spot: Spot) -> Place?,
+    -- Makes the object that the spot was found for, which brings its ground. Returns nil if the
+    -- ground is unsuitable or something else has been placed there since.
+    read place: (self: World, spot: Spot) -> Place?,
 }
 
 -- The script returns one of these.

@@ -8,66 +8,80 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
-// Cuts a dungeon that the scripts in assets/dungeon design out of the rock in a box of
-// the world, its envelope (docs/dungeons.md).
+// Makes the ground that an object brings with it, as the script of its kind says: what
+// stands outside, and rooms cut out of the rock in a box (docs/dungeons.md).
 namespace dungeon {
 
-constexpr std::int32_t kColumnCells = 40;
-constexpr std::int32_t kFloorCells = 8;
-
-// Each kind in assets/dungeon/kinds.luau has one. `shape` is the usual size of the
-// envelope: columns east, floors, and columns south.
+// A kind of object that brings ground. `plans` are the names that its script knows.
 struct Kind {
     std::string name;
-    world::Cell shape;
+    std::vector<std::string> plans;
 };
 
-// An envelope of the usual size.
-[[nodiscard]] world::Box make_envelope(const Kind& kind, world::Cell low);
+// The ground that a plan needs, in cells: its size east and south, how much the ground
+// may rise, and how high it stands.
+struct Claim {
+    world::Cell size;
+    std::int32_t max_unevenness = 0;
+    std::int32_t height = 0;
+};
+
+// `origin` is the cell of the object, and `size` the ground that it claims from there.
+struct Request {
+    std::string_view kind;
+    std::string_view plan;
+    std::uint64_t seed = 0;
+    world::Cell origin;
+    world::Cell size;
+};
+
+// The land around a request, for the scripts. Positions are in cells east and south of
+// the origin, and heights in cells above it.
+class Ground {
+public:
+    Ground() = default;
+    virtual ~Ground() = default;
+    Ground(const Ground&) = delete;
+    Ground& operator=(const Ground&) = delete;
+    Ground(Ground&&) = delete;
+    Ground& operator=(Ground&&) = delete;
+
+    [[nodiscard]] virtual double get_height(std::int32_t east, std::int32_t south) const = 0;
+    // The lowest and highest of the surface, over the whole blocks that the area touches.
+    [[nodiscard]] virtual std::array<double, 2> measure(world::Cell low,
+                                                        world::Cell high) const = 0;
+    [[nodiscard]] virtual bool has_wall(world::Cell low, world::Cell high) const = 0;
+    [[nodiscard]] virtual std::int32_t get_block_size() const = 0;
+};
+
+// The outside as the engine knows it, in cells of the world: the box for the rooms, the
+// holes in the land's surface, the ground a walker goes round, and the end of a walk to it.
+struct Outside {
+    world::Box inside;
+    std::vector<world::Box> holes;
+    std::vector<world::Box> blocked;
+    world::Position entrance;
+    // For the object, from its script.
+    decltype(world::LevelObject::values) values;
+
+    bool operator==(const Outside&) const = default;
+};
 
 struct GeneratedDungeon {
     world::Level level;
+    Outside outside;
     std::vector<std::string> room_names;
     // For tests: places to stand below and above each drop, and beside each door.
     std::vector<std::array<world::Position, 2>> drops;
     std::vector<std::array<world::Position, 2>> doors;
 };
 
-constexpr std::int32_t kMaxEnvelopeFloors = 31;
-constexpr std::int32_t kMaxEnvelopeColumns = 8;
-
-constexpr std::int32_t kCuttingStep = 8;
-
-// A way down to a dungeon under the land. Heights are in cells of the world.
-struct Cutting {
-    // A multiple of kCuttingStep, and at least twice the height of the ramp.
-    std::int32_t length = 0;
-    std::int32_t ramp_top = 0;
-    // One for each kCuttingStep, from west to east.
-    std::vector<std::int32_t> wall_tops;
-    std::int32_t back_top = 0;
-    world::Cell exit;         // on the ground
-    world::Position approach; // for tests, so not compared
-
-    bool operator==(const Cutting& other) const {
-        return length == other.length && ramp_top == other.ramp_top &&
-               wall_tops == other.wall_tops && back_top == other.back_top && exit == other.exit;
-    }
-};
-
-[[nodiscard]] world::Box get_cutting_air(const world::Box& envelope, const Cutting& cutting);
-
-// Makes only what a generator puts outside the envelope.
-[[nodiscard]] world::Level make_exterior(const world::Box& envelope, const Cutting& cutting);
-
-// The middle of the bottom edge of the entrance.
-[[nodiscard]] world::Position get_entrance(const world::Box& envelope);
-
-// A room design in a block of rock, with a circuit along all its paths, for tests.
+// A room design in a block of rock, for tests.
 struct RoomSample {
     std::string name;
     world::Level level;
@@ -75,7 +89,7 @@ struct RoomSample {
 
 class Designer;
 
-// Makes dungeons with one set of scripts. Every thread can use it.
+// Makes ground with one set of scripts. Every thread can use it.
 class Generator {
 public:
     explicit Generator(script::SharedScripts scripts);
@@ -89,28 +103,28 @@ public:
         return kinds_;
     }
 
-    // Null if there is no such kind.
-    [[nodiscard]] const Kind* find_kind(std::string_view name) const;
+    [[nodiscard]] const Kind* find_kind_with(std::string_view plan) const;
 
-    // Puts a field over the dungeon. Throws if there is no such kind, or the size is
-    // unsuitable.
-    [[nodiscard]] GeneratedDungeon generate(std::string_view kind, std::uint64_t seed,
-                                            const world::Box& envelope) const;
+    [[nodiscard]] std::optional<Claim> get_claim(std::string_view kind,
+                                                 std::string_view plan) const;
 
-    // Puts a cutting beside it instead. Also throws if that is too steep or too low.
-    [[nodiscard]] GeneratedDungeon generate(std::string_view kind, std::uint64_t seed,
-                                            const world::Box& envelope,
-                                            const Cutting& cutting) const;
+    // Returns nothing if the ground or the plan is unsuitable. Without `whole`, makes only
+    // the outside, which is quick. Throws if no attempt at the rooms works out.
+    [[nodiscard]] std::optional<GeneratedDungeon> make(const Request& request, const Ground& ground,
+                                                       bool whole) const;
+
+    // Makes one by itself, with its corner at `low` and a level field around it. Throws
+    // if it cannot be made.
+    [[nodiscard]] GeneratedDungeon make_alone(std::string_view kind, std::string_view plan,
+                                              std::uint64_t seed, world::Cell low) const;
 
     [[nodiscard]] std::vector<RoomSample> make_room_samples(world::Cell low) const;
 
 private:
+    [[nodiscard]] bool has_plan(std::string_view kind, std::string_view plan) const;
+
     // Calls `work` with a designer that no other thread is using.
     template <typename Work> auto use_designer(const Work& work) const;
-
-    [[nodiscard]] GeneratedDungeon generate_with(std::string_view kind, std::uint64_t seed,
-                                                 const world::Box& envelope,
-                                                 const Cutting* cutting) const;
 
     script::SharedScripts scripts_;
     mutable std::mutex mutex_;

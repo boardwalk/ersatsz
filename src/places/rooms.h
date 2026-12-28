@@ -12,6 +12,8 @@ namespace places {
 
 // The least distance between places, in cells.
 constexpr std::int32_t kMinGap = 16;
+// Rooms start on the corners of blocks of this many cells.
+constexpr std::int32_t kAlign = 8;
 
 // Distances and sizes are in cells, and `max_unevenness` is in steps.
 struct RoomQuery {

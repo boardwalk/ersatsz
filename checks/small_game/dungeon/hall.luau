@@ -1,13 +1,19 @@
--- One kind of dungeon, with one room. A ball lies in front of a gate across the
+-- One plan for a dungeon, with one room. A ball lies in front of a gate across the
 -- room, and the way out is behind it.
 
 local types = require("@dungeon")
+
+export type Request = {
+    -- The middle of the bottom edge of the entrance, on the west side of the rooms.
+    entrance: vector,
+    make_chance: (self: Request, stream: number) -> types.Chance,
+}
 
 local WIDTH, HEIGHT = 16, 10 -- cells
 local PASSAGE = 8
 local GATE = 24 -- from the entrance
 
-local function make_level(request: types.Request, attempt: number): types.Level?
+local function make_level(request: Request, attempt: number): types.Level?
     local chance = request:make_chance(attempt)
     -- Some attempts fail, as in the real game.
     if chance:choose_below(4) == 0 then
@@ -59,20 +65,17 @@ local function make_level(request: types.Request, attempt: number): types.Level?
     }
 end
 
-local generator: types.Generator = {
-    kinds = { { name = "hall", shape = vector.create(4, 8, 4) } },
-    generate = function(request)
-        for attempt = 0, 100 do
-            local level = make_level(request, attempt)
-            if level then
-                return level
-            end
-        end
-        return nil
-    end,
-    make_samples = function()
-        return {}
-    end,
-}
+local hall = {}
 
-return generator
+-- Returns nil if no attempt works out.
+function hall.generate(request: Request): types.Level?
+    for attempt = 0, 100 do
+        local level = make_level(request, attempt)
+        if level then
+            return level
+        end
+    end
+    return nil
+end
+
+return hall

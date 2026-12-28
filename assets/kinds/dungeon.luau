@@ -1,8 +1,13 @@
--- A dungeon under the land, with its tower and the way down. The host makes its ground from
--- the object's place, plan, seed and claim, and only for as long as the object exists. The
--- object lies at the corner of the ground that it claims, as low as the lowest room. It
+-- A dungeon under the land, with its tower and the way down. Its ground depends only on
+-- where the object is, its plan, its seed and the ground that it claims, so every machine
+-- makes the same from them. The object lies on the ground, at the corner of its claim. It
 -- tells the host when a character goes in, and when one leaves by the exit.
 
+local grounds = require("@dungeon")
+local kinds = require("@game/dungeon/kinds")
+local levels = require("@game/dungeon/level")
+local outsides = require("@game/dungeon/outside")
+local rooms = require("@game/dungeon/rooms")
 local types = require("@sim")
 
 type Dungeon = {
@@ -11,7 +16,8 @@ type Dungeon = {
     seed: number,
     -- The size of the ground that nothing else may use, in metres.
     claim: vector,
-    -- The lowest corner of its rooms and the exit, both from here, and the size of the rooms.
+    -- From `get_outside`: the lowest corner of its rooms and the exit, both from here,
+    -- and the size of the rooms.
     inside_from: vector,
     inside_size: vector,
     exit: vector,
@@ -34,7 +40,54 @@ local function is_listed(list: string?, id: string): boolean
     return list ~= nil and string.find("," .. list .. ",", "," .. id .. ",", 1, true) ~= nil
 end
 
-local dungeon: types.Kind<Dungeon> = {
+local function find_plan(name: string): kinds.Kind
+    for _, kind in kinds do
+        if kind.name == name then
+            return kind
+        end
+    end
+    error(`a dungeon has no plan named {name}`)
+end
+
+local plans = {}
+for index, kind in kinds do
+    plans[index] = kind.name
+end
+
+local dungeon: types.Kind<Dungeon> & grounds.Ground = {
+    plans = plans,
+
+    get_claim = function(plan)
+        return outsides.get_claim(find_plan(plan).shape)
+    end,
+
+    get_outside = function(place, land)
+        local plan = find_plan(place.plan)
+        return outsides.make(place, land, plan.shape, plan.has_bind_point == true)
+    end,
+
+    get_inside = function(place, outside)
+        local made = (outside :: any) :: outsides.Outside
+        local level = find_plan(place.plan).generate({
+            kind = place.plan,
+            size = made.inside.size,
+            entrance = made.entrance_cell,
+            make_chance = place.make_chance :: any,
+        })
+        if level and level.exit then
+            level.exit.to = made.exit - made.inside.low
+        end
+        return level
+    end,
+
+    make_samples = function()
+        local samples = {}
+        for index, rotations in rooms.DESIGNS do
+            samples[index] = levels.make_sample(rotations[1])
+        end
+        return samples
+    end,
+
     step = function(self, sim)
         local from, size, exit = self.inside_from, self.inside_size, self.exit
         local before = self.characters_inside

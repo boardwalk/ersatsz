@@ -54,7 +54,7 @@ void FollowerWorld::update_places() {
     if (level_.land) {
         level_.land->holes.clear();
         for (const auto& [id, placed] : places_.get_places()) {
-            level_.land->holes.push_back(placed.made->hole);
+            level_.land->holes.append_range(placed.made->outside.holes);
         }
     }
     simulation_->reload_ground();

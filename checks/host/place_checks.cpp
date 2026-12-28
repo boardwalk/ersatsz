@@ -9,7 +9,6 @@
 #include "game/messages.h"
 #include "game/planner.h"
 #include "heard.h"
-#include "places/fit.h"
 #include "places/places.h"
 #include "script/scripts.h"
 #include "session/server.h"
@@ -68,11 +67,8 @@ public:
     [[nodiscard]] double get_world_time() const override {
         return 0.0;
     }
-    [[nodiscard]] bool has_kind(std::string_view kind) const override {
-        return kind == "tower";
-    }
-    places::PlaceId add_place(std::string_view /*kind*/, const places::Placement& placement,
-                              const places::Fit& /*place*/) override {
+    places::PlaceId add_place(const places::Placement& placement,
+                              const dungeon::Outside& /*outside*/) override {
         next_id_ += 1;
         places_.add(next_id_, placement);
         return next_id_;
@@ -106,8 +102,8 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map) {
     Stood greedy(land, opened->level.start);
     game::Planner all(greedy, script(R"(
         local before = #world:find_near(player.at, 800)
-        for _, spot in world:find({ "hall" }, player.at, 400, 550) do
-            assert(not (world:place("tower", spot) and world:place("tower", spot)))
+        for _, spot in world:find("tower", { "hall" }, player.at, 400, 550) do
+            assert(not (world:place(spot) and world:place(spot)))
         end
         assert(#world:find_near(player.at, 800) >= before)
     )"),
@@ -126,7 +122,7 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map) {
     // The player leaves during the search.
     Stood leaving(land, opened->level.start);
     game::Planner left(leaving, script(R"(
-        world:place("tower", world:find({ "hall" }, player.at, 400, 550)[1])
+        world:place(world:find("tower", { "hall" }, player.at, 400, 550)[1])
     )"),
                        check::get_dungeons());
     left.run_tick();
@@ -192,10 +188,10 @@ Placements check_player_progress(const std::shared_ptr<const land::MapLand>& map
         return places;
     }
     const Placements at_first = places;
-    const places::Fit first = make_fit(land, places.begin()->second);
-    const places::Fit second = make_fit(land, places.rbegin()->second);
-    const auto way_out = [](const places::Fit& fit) {
-        return world::add_offset(world::make_position(fit.cutting.exit), {0.5F, 0.5F, 0.0F});
+    const places::Placement first = places.begin()->second;
+    const places::Placement second = places.rbegin()->second;
+    const auto way_out = [&](const places::Placement& placement) {
+        return world::add_offset(get_way_out(land, placement), {0.5F, 0.5F, 0.0F});
     };
     put(way_out(first));
     put(way_out(second));
@@ -203,7 +199,7 @@ Placements check_player_progress(const std::shared_ptr<const land::MapLand>& map
     expect(places.size() == 2 && done() == 0,
            "a player who reaches a way out from outside has not finished the place, and two "
            "unfinished places are enough");
-    put(world::add_offset(dungeon::get_entrance(second.envelope), {2.0F, 0.5F, 0.0F}));
+    put(get_place_inside(land, second));
     // Just inside the second dungeon. The search for another place runs on other
     // threads, so wait for it.
     const timing::Deadline deadline(std::chrono::seconds(5));
@@ -287,7 +283,7 @@ void check_place_range(const std::shared_ptr<const land::MapLand>& map) {
     const sim::CharacterId who = joined.welcomes.front().character;
     const places::PlaceId first_id = shown.begin()->first;
     const world::Box first_area = shown.begin()->second.area;
-    const places::Fit first = make_fit(land, shown.begin()->second);
+    const places::Placement first = shown.begin()->second;
     // The distance to a place, seen from above, in metres.
     const auto off = [&](const world::Box& extent) {
         const world::Cell at = world::get_cell(host.get_simulation().get_character(who).feet);
@@ -314,12 +310,12 @@ void check_place_range(const std::shared_ptr<const land::MapLand>& map) {
     put(world::add_offset(start, {-3000.0F, 0.0F, 0.0F}));
     expect(shown.empty() && follower.is_in_step(host) && follower.count_holes() == 0,
            "a client far from every place sees none and has none");
-    const world::Position out = world::make_position(first.cutting.exit);
+    const world::Position out = get_way_out(land, first);
     put(world::add_offset(out, {-1000.0F, 0.5F, 0.0F}));
     expect(shown.contains(first_id) && !whole.at(first_id) && as_near() &&
                follower.has_places(shown),
            "a place that comes back into view is shown from outside again");
-    put(world::add_offset(dungeon::get_entrance(first.envelope), {2.0F, 0.5F, 0.0F}));
+    put(get_place_inside(land, first));
     expect(shown.contains(first_id) && whole.at(first_id) && follower.is_in_step(host) &&
                follower.has_places(shown) && follower.count_holes() >= 1,
            "a place is shown whole when the player reaches it, and is simulated too");

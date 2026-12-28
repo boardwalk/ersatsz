@@ -201,7 +201,7 @@ PlayerSetup make_player_setup(const Options& options) {
 
 std::string get_dungeon_kind(const Options& options) {
     return options.dungeon.value_or(
-        dungeon::Generator(script::read_scripts()).get_kinds().front().name);
+        dungeon::Generator(script::read_scripts()).get_kinds().front().plans.front());
 }
 
 std::unique_ptr<Stage> create_stage(const Options& options, render::Renderer& renderer,

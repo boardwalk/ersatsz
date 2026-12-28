@@ -14,8 +14,6 @@ namespace places {
 
 namespace {
 
-// Rooms start on the corners of blocks of this many cells.
-constexpr std::int32_t kAlign = 8;
 constexpr std::int32_t kRings = 4;
 constexpr std::int32_t kRoomsPerRing = 16;
 // The ground is measured this far apart, in cells.

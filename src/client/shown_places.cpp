@@ -15,7 +15,7 @@ namespace {
 const work::Kind kPlaceWork("client.place");
 
 // Works on any thread. Returns nothing if this build cannot make the dungeon.
-std::optional<MadePlace> make_fit(game::SharedPlaces& places, const game::PlaceShown& shown) {
+std::optional<MadePlace> make_shown(game::SharedPlaces& places, const game::PlaceShown& shown) {
     std::shared_ptr<const places::Place> place =
         shown.is_complete ? places.make(shown.id, shown.placement)
                           : places.make_exterior(shown.id, shown.placement);
@@ -38,13 +38,13 @@ void ShownPlaces::add_place(const game::PlaceShown& place, std::vector<world::Bo
     // Replace a pending place with the same id.
     forget_pending_place(place.id);
     if (!aside) {
-        insert_place(make_fit(*state_.made_places, place), holes);
+        insert_place(make_shown(*state_.made_places, place), holes);
         return;
     }
     pending_places_.push_back({
         .id = place.id,
         .made = work::start_task(
-            [places = state_.made_places, place = place] { return make_fit(*places, place); }),
+            [places = state_.made_places, place = place] { return make_shown(*places, place); }),
     });
 }
 
@@ -94,7 +94,7 @@ void ShownPlaces::insert_place(std::optional<MadePlace> made, std::vector<world:
     auto& [place, meshes] = *made;
     const places::PlaceId id = place->id;
     erase_place(id, holes);
-    holes.push_back(place->hole);
+    holes.append_range(place->outside.holes);
     ShownPlace shown{
         .place = std::move(place),
         .origin = meshes.origin,
@@ -122,7 +122,7 @@ void ShownPlaces::erase_place(places::PlaceId id, std::vector<world::Box>& holes
     };
     std::ranges::for_each(found->second.pieces, spare);
     std::ranges::for_each(found->second.places, spare);
-    holes.push_back(found->second.place->hole);
+    holes.append_range(found->second.place->outside.holes);
     places_.erase(found);
     rebuild_level();
 }
@@ -133,7 +133,7 @@ void ShownPlaces::rebuild_level() {
     state_.level_meshes.pieces.resize(base_piece_count_);
     for (const auto& [id, shown] : places_) {
         if (level.land) {
-            level.land->holes.push_back(shown.place->hole);
+            level.land->holes.append_range(shown.place->outside.holes);
         }
         places::add_spaces(level, shown.place->dungeon);
         state_.level_meshes.pieces.push_back({

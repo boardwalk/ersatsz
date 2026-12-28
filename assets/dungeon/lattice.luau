@@ -6,6 +6,20 @@ local types = require("@dungeon")
 
 type Side = types.Side
 
+-- The request that the scripts for the rooms get.
+export type Request = {
+    -- The name of the plan.
+    read kind: string,
+    -- The size of the box that the rooms are cut out of. Positions are from its
+    -- lowest corner.
+    read size: vector,
+    -- The middle of the bottom edge of the entrance, on the west side.
+    read entrance: vector,
+    -- Makes random numbers that depend only on the dungeon's seed and on `stream`, a
+    -- whole number.
+    read make_chance: (self: Request, stream: number) -> types.Chance,
+}
+
 local lattice = {
     COLUMN_CELLS = 40,
     FLOOR_CELLS = 8,

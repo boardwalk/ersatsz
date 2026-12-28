@@ -2,6 +2,7 @@
     "languageMode": "strict",
     "lintErrors": true,
     "aliases": {
+        "game": "./",
         "sim": "../../assets/types/sim",
         "planner": "../../assets/types/planner",
         "dungeon": "../../assets/types/dungeon"

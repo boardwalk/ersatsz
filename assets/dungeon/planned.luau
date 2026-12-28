@@ -16,9 +16,9 @@ local MAX_ATTEMPTS = 72 * LAYOUTS
 local LAYOUT_STREAMS = 0x100000000
 
 -- Returns the plan to try after `failed` others had no layout.
-export type MakePlan = (request: types.Request, failed: number) -> plans.Plan
+export type MakePlan = (request: lattice.Request, failed: number) -> plans.Plan
 
-function planned.generate(request: types.Request, make_plan: MakePlan): types.Level?
+function planned.generate(request: lattice.Request, make_plan: MakePlan): types.Level?
     local size = lattice.get_spot(request.size)
     local plan = make_plan(request, 0)
     for attempt = 0, MAX_ATTEMPTS - 1 do

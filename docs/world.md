@@ -35,12 +35,14 @@ A portal is an upright doorway in the air, 2 m wide and 3 m high. Whatever goes 
 
 ## Places
 
-- A place is a dungeon underground, with a cutting that leads down to it and a tower that can be seen from far away.
-- An object brings each place: one of the kind `dungeon`, which the planner makes (`Host::add_place`). The place is known by the object's id. The object never moves, stays for good, and has its plan, its seed and the size of the ground that it claims among its values.
-- `find_rooms` looks for level, unoccupied rectangles of land. `SpotSearch` does this for each plan, and adds what the planner needs to choose between them. `make_fit` then fits a place into the rectangle, if the ground there is suitable.
-- All of this uses integers and depends only on the land, so every machine finds the same rooms and makes the same places.
-- The object may be asleep while its ground is needed, for a tower that is seen from afar for example. So the host keeps and saves a copy of the values that the ground depends on, the place's `Placement`: the plan, the rectangle and the seed. The way down, the tower and the dungeon are worked out from those each time.
-- The rectangle is claimed: whatever comes first has it, and nothing else is placed there. A place has to stay inside its own, also after its rules change.
+- A place is the ground that an object brings with it. The game has one kind that does: a `dungeon`, with a cutting that leads down to its rooms and a tower that can be seen from far away. The planner makes such objects (`Host::add_place`).
+- A kind brings ground if its script has three more functions (the type `Ground` in `assets/types/dungeon.luau`). `get_claim` says how much ground a plan needs. `get_outside` gives what stands outside, and must be quick. `get_inside` gives the rooms, and may be slow. The engine knows nothing of towers or ways down: `assets/dungeon/outside.luau` makes those.
+- The place is known by the object's id. The object lies on the ground at the lowest corner of what it claims, never moves and stays for good. Its plan, its seed and the size of its claim are among its values, with whatever `get_outside` returns for it, such as where its exit is.
+- The script measures the land through the functions it is given (`dungeon::Ground`): the height at a point, the lowest and highest of the surface over an area, and whether rock walls cross it. All positions are in cells from the object, so a script does not know where in the world it is.
+- `find_rooms` looks for level, unoccupied rectangles of land. `SpotSearch` does this for each plan that the planner asks for, with the size from `get_claim`, and adds what the planner needs to choose between them. `get_outside` then fits the place into the rectangle, or returns nothing if the ground there is unsuitable.
+- All of this depends only on the land and on the placement, so every machine finds the same rooms and makes the same places.
+- The object may be asleep while its ground is needed, for a tower that is seen from afar for example. So the host keeps and saves a copy of the values that the ground depends on, the place's `Placement`: the kind, the plan, the rectangle and the seed. The way down, the tower and the dungeon are worked out from those each time.
+- The rectangle is claimed: whatever comes first has it, and nothing else is placed there. A script that puts anything outside its own claim stops the program. The corner of a claim is on a multiple of 8 cells, so that a script can line up its holes with the blocks of the land.
 - The object is there at once, and its ground a second later, when everyone has made it. Then the host tells the partitions of the objects inside.
 - Places are loaded when someone comes near or when they are asked for by id. Opening a world loads none. A loaded place has only its `Placement` until its dungeon is needed (see [dungeons.md](dungeons.md)).
 

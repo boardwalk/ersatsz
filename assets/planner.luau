@@ -15,7 +15,7 @@ local function get_cost(spot: types.Spot, wanted: string): number
     return (if spot.plan == wanted then 0 else 200)
         + math.max(spot.noticed - HARDLY, 0) * 100
         + (if spot.seen then 0 else 50)
-        + (if spot.faces then 0 else 4)
+        + (if spot.east >= 0 then 0 else 4) -- the entrance is on the west side
         + spot.uneven
 end
 
@@ -40,8 +40,8 @@ local planner: types.Planner = {
         end
 
         local inside = player.inside
-        local from = if inside then inside.out else player.at
-        local spots = world:find({ "crypt", "random" }, from, 400, 550)
+        local from = if inside then inside.entrance else player.at
+        local spots = world:find("dungeon", { "crypt", "random" }, from, 400, 550)
         table.sort(spots, function(a, b)
             return get_cost(a, wanted) < get_cost(b, wanted)
         end)
@@ -50,7 +50,7 @@ local planner: types.Planner = {
             if spot.noticed > HARDLY and not player.inside and untried > 0 then
                 return 10
             end
-            if world:can_walk(from, spot) and world:place("dungeon", spot) then
+            if world:can_walk(from, spot) and world:place(spot) then
                 return nil
             end
         end

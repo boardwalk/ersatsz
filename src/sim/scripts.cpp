@@ -33,7 +33,7 @@ struct ValueReader;
 // The scripts that all kinds share, and the turn being taken.
 struct ScriptState {
     explicit ScriptState(script::SharedScripts scripts)
-        : machine(kLog, std::move(scripts), "@sim"), state(machine.get_state()) {}
+        : machine(kLog, std::move(scripts), {"@sim", "@dungeon"}), state(machine.get_state()) {}
 
     script::Machine machine;
     lua_State* state;

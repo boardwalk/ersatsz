@@ -1,22 +1,12 @@
 -- The rule of each partition of the world. The host tells it which objects there are,
 -- and may tell it again. So an object that belongs to a dungeon is not made again while
--- it is here. The messages are:
--- * make_object: the object's kind, its place `at`, and its values.
--- * entrance_placed: a free spot `at` beside a dungeon's entrance, on the ground.
+-- it is here. The message is make_object, with the object's kind, its place `at`, and
+-- its values.
 
 local types = require("@sim")
 
 -- The parts of a make_object message that are not values.
 local NOT_VALUES = { what = true, from = true, kind = true, at = true }
-
--- The other objects of a dungeon are counted from zero.
-local BIND_POINT_INDEX = -1
-
--- In metres. Part of a bind point is below the ground, which may slope.
-local BIND_POINT_SIZE = vector.create(0.5, 1.75, 0.5)
-local BIND_POINT_DEPTH = 0.5
--- Only dungeons with this plan have one outside, because one at each would be too many.
-local PLAN_WITH_BIND_POINT = "crypt"
 
 local function is_here(self: types.Handle, sim: types.Sim, dungeon: types.Object?, index: number): boolean
     for _, object in sim:find_near(self, 0) do
@@ -60,9 +50,6 @@ local partition: types.Kind = {
             local dungeon = message.dungeon
             if message.what == "make_object" then
                 make(message.kind, message.at, dungeon, message.index, get_values(message))
-            elseif message.what == "entrance_placed" and message.plan == PLAN_WITH_BIND_POINT then
-                local at = sim:add_offset(message.at, vector.create(0, -BIND_POINT_DEPTH, 0))
-                make("bind_point", at, dungeon, BIND_POINT_INDEX, { box = BIND_POINT_SIZE })
             end
         end
     end,

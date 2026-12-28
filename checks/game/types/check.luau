@@ -49,7 +49,8 @@ export type Way = { read from: vector, read to: vector }
 
 -- A generated dungeon under a field. The scripts in assets/dungeon describe the parts.
 export type Dungeon = {
-    -- The size of its envelope. Its lowest corner is the middle.
+    -- The lowest corner and the size of the box that its rooms are cut out of.
+    read low: vector,
     read size: vector,
     -- Where a character starts, on the field.
     read start: vector,
@@ -69,7 +70,7 @@ export type Check = {
     read make_world: (ground: { Box }) -> World,
     -- `shape` is the size of the envelope: columns east, floors, and columns south.
     -- Without it, the envelope has the usual size of the kind.
-    read make_dungeon: (kind: string, seed: number, shape: vector?) -> Dungeon,
+    read make_dungeon: (plan: string, seed: number) -> Dungeon,
     -- Returns every room design by itself. There is no exit, and no envelope.
     read make_room_samples: () -> { Dungeon },
     -- The names of all controls that a player has.

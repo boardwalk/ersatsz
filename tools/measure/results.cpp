@@ -49,13 +49,13 @@ std::vector<double> count_new_rooms(const std::vector<Measured>& dungeons) {
 
 } // namespace
 
-Measured measure_dungeon(const dungeon::Kind& kind, std::uint64_t seed, const Abilities& abilities,
+Measured measure_dungeon(const Plan& plan, std::uint64_t seed, const Abilities& abilities,
                          bool walks) {
-    const world::Box envelope = dungeon::make_envelope(kind, dungeon::kFirstDungeonBase);
     Measured measured;
     measured.seed = seed;
-    measured.made = get_dungeons().generate(kind.name, seed, envelope);
-    measured.map = make_map(measured.made, envelope, abilities);
+    measured.made =
+        get_dungeons().make_alone(plan.kind, plan.name, seed, dungeon::kFirstDungeonBase);
+    measured.map = make_map(measured.made, measured.made.outside.inside, abilities);
     measured.played = play(measured.map);
     if (walks) {
         measured.walks.reserve(measured.played.players.size());
@@ -66,16 +66,16 @@ Measured measure_dungeon(const dungeon::Kind& kind, std::uint64_t seed, const Ab
     return measured;
 }
 
-Results measure_kind(const dungeon::Kind& kind, std::uint64_t seeds, const Abilities& abilities,
+Results measure_kind(const Plan& plan, std::uint64_t seeds, const Abilities& abilities,
                      bool walks) {
     std::vector<work::Task<Measured>> tasks;
     for (std::uint64_t seed = 1; seed <= seeds; ++seed) {
-        tasks.push_back(work::start_task([&kind, &abilities, seed, walks] {
-            return measure_dungeon(kind, seed, abilities, walks);
+        tasks.push_back(work::start_task([&plan, &abilities, seed, walks] {
+            return measure_dungeon(plan, seed, abilities, walks);
         }));
     }
     Results results;
-    results.kind = kind.name;
+    results.kind = plan.name;
     for (work::Task<Measured>& task : tasks) {
         Measured measured = task.take();
         if (measured.played.players.empty()) {

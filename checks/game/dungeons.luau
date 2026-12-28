@@ -3,12 +3,10 @@
 
 local types = require("@check")
 
-type Set = { kind: string, seeds: number, shape: vector? }
+type Set = { kind: string, seeds: number }
 
 local SETS: { Set } = {
     { kind = "random", seeds = 64 },
-    { kind = "random", seeds = 8, shape = vector.create(2, 5, 1) },
-    { kind = "random", seeds = 8, shape = vector.create(4, 16, 4) },
     { kind = "crypt", seeds = 24 },
 }
 
@@ -95,11 +93,12 @@ local function has_objects_in_place(dungeon: types.Dungeon, air: { types.Box }):
     return true
 end
 
--- The land has a hole only over the envelope.
+-- Only the box for the rooms is filled with rock.
 local function is_inside(dungeon: types.Dungeon, air: { types.Box }): boolean
     for _, box in air do
-        local high = box.low + box.size
-        if vector.max(box.low, vector.zero) ~= box.low or vector.min(high, dungeon.size) ~= high then
+        local low = box.low - dungeon.low
+        local high = low + box.size
+        if vector.max(low, vector.zero) ~= low or vector.min(high, dungeon.size) ~= high then
             return false
         end
     end
@@ -128,7 +127,7 @@ local function check_parts(check: types.Check, dungeon: types.Dungeon, name: str
     for _, space in dungeon.spaces do
         table.move(space, 1, #space, #air + 1, air)
     end
-    check.expect(is_inside(dungeon, air), `{name} is all inside its envelope`)
+    check.expect(is_inside(dungeon, air), `{name} has its rooms inside the box for them`)
     check.expect(not has_overlaps(air), `{name} has rooms that do not overlap`)
     check.expect(not has_overlaps(dungeon.pieces), `{name} has no two pieces in one place`)
     check.expect(has_matching_locks(dungeon), `{name} has a key for each lock, and a lock for each key`)
@@ -138,17 +137,17 @@ end
 return function(check: types.Check)
     local firsts: { types.Dungeon } = {}
     for index, set in SETS do
-        firsts[index] = check.make_dungeon(set.kind, 1, set.shape)
+        firsts[index] = check.make_dungeon(set.kind, 1)
         for seed = 1, set.seeds do
-            local name = `{set.kind}:{seed}` .. (if set.shape then ` of {set.shape}` else "")
-            check_parts(check, check.make_dungeon(set.kind, seed, set.shape), name)
+            local name = `{set.kind}:{seed}`
+            check_parts(check, check.make_dungeon(set.kind, seed), name)
         end
     end
     for seed = 1000, 999 + MADE do
         check.make_dungeon("random", seed)
     end
     for index, set in SETS do
-        local again = check.make_dungeon(set.kind, 1, set.shape)
+        local again = check.make_dungeon(set.kind, 1)
         check.expect(is_same(firsts[index], again), `{set.kind}:1 is the same when it is made again`)
     end
 end

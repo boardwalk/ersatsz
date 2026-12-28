@@ -5,11 +5,8 @@ local types = require("@check")
 
 local MINUTES = 10
 
--- The two shapes are a shaft and a gallery.
-local SETS: { { kind: string, seeds: number, shape: vector? } } = {
+local SETS: { { kind: string, seeds: number } } = {
     { kind = "random", seeds = 16 },
-    { kind = "random", seeds = 4, shape = vector.create(2, 16, 2) },
-    { kind = "random", seeds = 4, shape = vector.create(8, 5, 2) },
     { kind = "crypt", seeds = 2 },
 }
 
@@ -41,8 +38,8 @@ end
 return function(check: types.Check)
     for _, set in SETS do
         for seed = 1, set.seeds do
-            local name = `{set.kind}:{seed}` .. (if set.shape then ` of {set.shape}` else "")
-            check_walked(check, check.make_dungeon(set.kind, seed, set.shape), name)
+            local name = `{set.kind}:{seed}`
+            check_walked(check, check.make_dungeon(set.kind, seed), name)
         end
     end
     for index, sample in check.make_room_samples() do
