@@ -33,7 +33,7 @@ struct Input {
     static constexpr std::string_view kName = "input";
     Seat seat;
     game::Input input;
-    std::uint64_t tick = 0;
+    std::optional<timing::Tick> tick;
 };
 
 // Sent every tick. The host only passes it on to clients near the character.
@@ -54,9 +54,9 @@ struct Follow {
 // newest received at all.
 struct FollowProgress {
     static constexpr std::string_view kName = "follow_progress";
-    std::uint64_t received = 0;
-    std::uint64_t predicted = 0;
-    std::uint64_t newest = 0;
+    timing::Tick received;
+    timing::Tick predicted;
+    timing::Tick newest;
 };
 
 struct SeatAssigned {
@@ -79,7 +79,7 @@ struct CharacterLook {
 struct FollowStarted {
     static constexpr std::string_view kName = "follow_started";
     std::vector<game::Change> changes;
-    std::uint64_t tick = 0;
+    timing::Tick tick;
     std::vector<game::PartId> held_parts;
     std::vector<game::Part> parts;
     std::vector<CharacterLook> looks;
@@ -89,7 +89,7 @@ struct FollowStarted {
 // parts that the client holds.
 struct TickUpdate {
     static constexpr std::string_view kName = "tick_update";
-    std::uint64_t tick = 0;
+    timing::Tick tick;
     std::vector<game::PartId> dropped_parts;
     std::vector<game::Change> changes;
     std::vector<game::Part> full_parts;

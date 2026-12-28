@@ -115,7 +115,7 @@ public:
         }
         for (const auto& [seat, input] : asked) {
             host_->get_link()->to_host.emplace_back(
-                session::Input{.seat = seat, .input = input, .tick = 0});
+                session::Input{.seat = seat, .input = input, .tick = {}});
         }
         send_looks(*host_->get_link(), looks);
         if (pacer_) {

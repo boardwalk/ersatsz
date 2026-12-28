@@ -102,7 +102,7 @@ void Tape::add_prediction(const std::map<session::Seat, game::Input>& asked,
     put_count(bytes_, asked.size());
     for (const auto& [seat, input] : asked) {
         put_bytes(bytes_, session::encode_message(session::ClientMessage(
-                              session::Input{.seat = seat, .input = input, .tick = 0})));
+                              session::Input{.seat = seat, .input = input, .tick = {}})));
     }
     put_count(bytes_, looks.size());
     for (const auto& [seat, look] : looks) {

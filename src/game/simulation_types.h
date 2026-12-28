@@ -145,7 +145,7 @@ struct ScriptsSwitched {
 struct ClockSet {
     static constexpr std::string_view kName = "clock_set";
     std::uint32_t ticks_per_second = timing::TickRate::kDefault;
-    std::uint64_t tick = 0;
+    timing::Tick tick;
     double time = 0.0;
 };
 

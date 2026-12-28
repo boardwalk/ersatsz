@@ -1,13 +1,41 @@
 #pragma once
 
+#include "record/fields.h"
 #include "timing/timing.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <compare>
 #include <cstdint>
+#include <format>
 
 namespace timing {
+
+// The number of a tick of a simulation, counted from the start of its world. It names a
+// step, whatever the tick rate is.
+struct Tick {
+    std::uint64_t value = 0;
+
+    constexpr auto operator<=>(const Tick&) const = default;
+    // The tick that many after this one.
+    constexpr Tick operator+(std::uint64_t count) const {
+        return {value + count};
+    }
+    // The count of ticks since an earlier one.
+    constexpr std::uint64_t operator-(Tick earlier) const {
+        return value - earlier.value;
+    }
+};
+
+// Saved and sent as its number.
+[[nodiscard]] inline record::Value encode(Tick tick) {
+    return record::make_value(tick.value);
+}
+
+[[nodiscard]] inline bool decode(const record::Value& value, Tick& tick) {
+    return record::read_value(value, tick.value);
+}
 
 // The ticks of a simulation in a second. Each world has its own, which can
 // change while it runs. Keep times in seconds, and convert them here.
@@ -49,3 +77,10 @@ private:
 };
 
 } // namespace timing
+
+// Written as its number.
+template <> struct std::formatter<timing::Tick> : std::formatter<std::uint64_t> {
+    auto format(timing::Tick tick, std::format_context& context) const {
+        return std::formatter<std::uint64_t>::format(tick.value, context);
+    }
+};

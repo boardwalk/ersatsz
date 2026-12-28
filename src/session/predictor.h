@@ -14,8 +14,8 @@ namespace session {
 // `confirmed` and `predicted` are ticks. Mismatches are ticks that differed
 // from the host's, which is always a bug.
 struct PredictionStats {
-    std::uint64_t confirmed = 0;
-    std::uint64_t predicted = 0;
+    timing::Tick confirmed;
+    timing::Tick predicted;
     // About inputs, such as one that came late. News from the host is not a guess.
     std::uint64_t wrong_guesses = 0;
     std::uint64_t repeated_ticks = 0;
@@ -52,8 +52,8 @@ private:
 
     void apply_updates();
     void redo_predictions();
-    [[nodiscard]] TickInputs predict_inputs(std::uint64_t tick) const;
-    void step_predicted(std::uint64_t tick);
+    [[nodiscard]] TickInputs predict_inputs(timing::Tick tick) const;
+    void step_predicted(timing::Tick tick);
     [[nodiscard]] std::uint64_t convert_to_ticks(double seconds) const;
     [[nodiscard]] int choose_tick_count();
 
@@ -61,13 +61,13 @@ private:
     std::unique_ptr<Replica> confirmed_;
     std::unique_ptr<Replica> predicted_;
     // Updates that arrived before an earlier one.
-    std::map<std::uint64_t, TickUpdate> pending_updates_;
-    std::uint64_t newest_tick_ = 0;
+    std::map<timing::Tick, TickUpdate> pending_updates_;
+    timing::Tick newest_tick_;
     std::map<game::Entity, Seat> seats_;
     std::map<game::Entity, game::Look> looks_;
     // Inputs of this client's players, by tick.
-    std::map<std::uint64_t, std::map<Seat, game::Input>> own_inputs_;
-    std::map<std::uint64_t, std::uint64_t> predicted_hashes_;
+    std::map<timing::Tick, std::map<Seat, game::Input>> own_inputs_;
+    std::map<timing::Tick, std::uint64_t> predicted_hashes_;
     // Inputs from ticks when nothing was predicted.
     std::map<Seat, game::Input> unsent_inputs_;
     TickInputs last_confirmed_;

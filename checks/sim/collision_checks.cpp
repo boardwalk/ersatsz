@@ -206,7 +206,7 @@ bool check_longest_tick() {
         world::add_offset(world::make_position(kMiddle), {2.0F, world::kCellSize, 2.0F});
     const timing::TickRate slowest(timing::TickRate::kLowest);
     sim::Simulation simulation(floor, {}, {}, check::load_kinds());
-    simulation.set_clock({.tick_rate = slowest, .tick = 0, .time = 0.0});
+    simulation.set_clock({.tick_rate = slowest, .tick = {}, .time = 0.0});
     simulation.add_character(kWho, world::add_offset(top, {0.0F, 100.0F, 0.0F}));
     float fastest = 0.0F;
     for (std::uint64_t tick = 0; tick < slowest.convert_to_ticks(5.0); ++tick) {

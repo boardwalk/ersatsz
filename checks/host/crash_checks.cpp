@@ -107,7 +107,7 @@ void check_world_time(const std::shared_ptr<const land::MapLand>& map,
     again->state.tick_rate = kOtherRate;
     session::Server host(game::create_host(std::move(again->level), std::move(again->state), map,
                                            check::get_scripts(), false));
-    const std::uint64_t now = host.get_simulation().get_tick();
+    const timing::Tick now = host.get_simulation().get_tick();
     const double time = host.get_simulation().get_world_time();
     expect(*closed_at == 1.5 && time >= *closed_at + kHour && time < *closed_at + (2 * kHour),
            "the time of a world goes on while it is closed, also with another tick rate");

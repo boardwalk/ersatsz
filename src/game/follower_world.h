@@ -38,7 +38,7 @@ public:
     void step(const Inputs& inputs, const Rules& rules);
 
     // Empties the simulation.
-    void reset_to_tick(std::uint64_t tick);
+    void reset_to_tick(timing::Tick tick);
     void put_part(Part part);
     void drop_part(PartId part);
     void keep_only(const std::vector<PartId>& parts);

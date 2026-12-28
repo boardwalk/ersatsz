@@ -123,7 +123,7 @@ private:
     // A tick that the client has not reported yet.
     struct UnconfirmedTick {
         TickUpdate update;
-        std::uint64_t sent_at = 0;
+        timing::Tick sent_at;
         std::uint32_t times_sent = 0;
     };
 
@@ -141,9 +141,9 @@ private:
         // In ticks. It falls only after enough faster replies in a row.
         std::optional<std::uint64_t> round_trip;
         std::uint32_t faster_replies = 0;
-        std::uint64_t last_heard = 0;
+        timing::Tick last_heard;
         // The last tick that it has predicted.
-        std::optional<std::uint64_t> predicted;
+        std::optional<timing::Tick> predicted;
     };
 
     struct SeatedPlayer {
@@ -153,8 +153,8 @@ private:
         game::Input input;
         // Its inputs name their tick, so they wait in upcoming_inputs.
         bool names_ticks = false;
-        std::map<std::uint64_t, game::Input> upcoming_inputs;
-        std::uint64_t last_input_tick = 0;
+        std::map<timing::Tick, game::Input> upcoming_inputs;
+        timing::Tick last_input_tick;
         game::Input last_input;
         std::uint64_t ticks_repeated = 0;
         std::optional<game::Look> look;
@@ -166,7 +166,7 @@ private:
     void receive_input(SeatedPlayer& player, const Input& input) const;
     void handle_follower_message(Client& client, const ClientMessage& message);
     void start_following(Client& client);
-    [[nodiscard]] game::Input take_input(SeatedPlayer& player, std::uint64_t tick) const;
+    [[nodiscard]] game::Input take_input(SeatedPlayer& player, timing::Tick tick) const;
     void send_with_resends(Client& client, TickUpdate update) const;
     [[nodiscard]] std::uint64_t convert_to_ticks(double seconds) const;
     // For each client that follows, in order.

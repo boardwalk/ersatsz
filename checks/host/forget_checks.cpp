@@ -272,6 +272,7 @@ void run_steps(session::Server& host, const world::Land& land, const places::Pla
             host.get_link()->to_host.emplace_back(session::Input{
                 .seat = {1},
                 .input = is_pressing ? sim::make_input({step.pressed}) : sim::Input(),
+                .tick = {},
             });
             host.run_tick();
         }
@@ -297,7 +298,7 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
     for (int tick = 0; tick < ticks_alone; ++tick) {
         host.run_tick();
     }
-    const bool is_new = host.get_simulation().get_tick() == 0;
+    const bool is_new = host.get_simulation().get_tick() == timing::Tick{};
     host.get_link()->to_host.emplace_back(
         game::Login{.seat = {1}, .name = "ann", .proof = {1, 2, 3}});
     host.get_link()->to_host.emplace_back(game::Join{

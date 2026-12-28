@@ -940,7 +940,7 @@ public:
         update_walkers();
         update_partitions();
         update_surroundings();
-        tick_ += 1;
+        tick_ = tick_ + 1;
     }
 
     void set_clock(const WorldClock& clock) {
@@ -948,7 +948,7 @@ public:
         shared_.tick_seconds = static_cast<float>(clock.tick_rate.get_seconds());
     }
 
-    [[nodiscard]] std::uint64_t get_tick() const {
+    [[nodiscard]] timing::Tick get_tick() const {
         return tick_;
     }
 
@@ -1109,7 +1109,7 @@ public:
     // Positions are relative to the first column.
     [[nodiscard]] std::uint64_t hash(const std::vector<world::Sector>& columns) const {
         Hasher hasher;
-        hasher.add_number(tick_);
+        hasher.add_number(tick_.value);
         for (const world::Sector column : columns) {
             hasher.add_number(column.x - columns.front().x);
             hasher.add_number(column.z - columns.front().z);
@@ -1220,7 +1220,7 @@ private:
     // The body that the current turn asked for.
     std::optional<Partition::CharacterBody> turn_body_;
     std::map<ObjectId, world::Sector> column_of_character_;
-    std::uint64_t tick_ = 0;
+    timing::Tick tick_;
     std::vector<std::pair<world::Sector, world::Sector>> crossings_;
 };
 
@@ -1301,7 +1301,7 @@ double Simulation::get_world_time() const {
     return get_clock().get_time(get_tick());
 }
 
-std::uint64_t Simulation::get_tick() const {
+timing::Tick Simulation::get_tick() const {
     return state_->get_tick();
 }
 

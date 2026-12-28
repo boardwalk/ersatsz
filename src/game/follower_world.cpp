@@ -175,7 +175,7 @@ void FollowerWorld::step(const Inputs& inputs, const Rules& rules) {
     simulation_->step(inputs, rules);
 }
 
-void FollowerWorld::reset_to_tick(std::uint64_t tick) {
+void FollowerWorld::reset_to_tick(timing::Tick tick) {
     static_cast<void>(simulation_->restore({.tick = tick, .objects = {}, .characters = {}}));
 }
 

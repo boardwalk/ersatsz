@@ -68,7 +68,7 @@ using PlacedSource = std::function<PlacedPieces(world::Cell low, world::Cell hig
 
 // `characters` has the bodies of characters and walking objects, lowest first.
 struct Snapshot {
-    std::uint64_t tick = 0;
+    timing::Tick tick;
     ObjectsState objects;
     struct Character {
         ObjectId id;
@@ -149,7 +149,7 @@ public:
     void set_clock(const WorldClock& clock);
     [[nodiscard]] const WorldClock& get_clock() const;
     [[nodiscard]] timing::TickRate get_tick_rate() const;
-    [[nodiscard]] std::uint64_t get_tick() const;
+    [[nodiscard]] timing::Tick get_tick() const;
     [[nodiscard]] double get_world_time() const; // in seconds
     [[nodiscard]] std::vector<CharacterId> get_characters() const;
     // These take any object with a body: a character or a walking object.

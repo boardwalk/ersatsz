@@ -14,7 +14,9 @@ metadata:
 4. Scripts version: `script::Version`, done 2026-12-28, with `get_next()`.
 5. Flat rectangles: `world::Area` of two `world::FlatCell`s, done 2026-12-28, for claims, rooms found for places, blocked ground, obstacles of paths and holes in the land. `FlatCell` has `x` and `z` like a cell, so code that only read east and south did not change. This one changed what is saved (a claim has two numbers a corner), so the world's format went to 38. Scripts still give boxes as vectors. Functions that take two cells for an area (`find_in_area(low, high)`) were left.
 
-**Not in it** (the user did not pick them): tick numbers, a list of objects as a value (the dungeon keeps who is inside as a string of ids), ids as numbers in interface scripts. Lengths, seconds, seeds, hashes and counts stay plain.
+6. Tick numbers, added by the user on 2026-12-27 after asking for an evaluation: `timing::Tick` in `src/timing/tick_rate.h`. A tick number names a step, whatever the tick rate. `tick + count` gives a tick, and `tick - tick` gives a count. An input's tick is optional now, in place of zero meaning none. Counts of ticks stay plain numbers.
+
+**Not in it** (the user did not pick them): a list of objects as a value (the dungeon keeps who is inside as a string of ids), ids as numbers in interface scripts. Lengths, seconds, seeds, hashes and counts stay plain.
 
 **How to apply:** the style is a struct with `value`, defaulted comparison, and `encode`/`decode` so that it is saved and sent as its number: the ids changed nothing that is saved. Ids test as false when zero, and `id + count` gives an id. The interface keeps plain numbers, converted at its edge.
 

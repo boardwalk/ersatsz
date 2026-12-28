@@ -105,7 +105,7 @@ void check_scripts_switched() {
     far->lag.get_link()->to_host.emplace_back(
         game::Join{.seat = {1}, .character = std::nullopt, .name = {}});
     std::unique_ptr<Far> late;
-    std::uint64_t switched_at = 0;
+    timing::Tick switched_at;
     for (int tick = 0; tick < 260; ++tick) {
         if (tick == 60) {
             send_reload(*host->get_link());
@@ -117,14 +117,16 @@ void check_scripts_switched() {
             late->run_tick();
         }
         far->run_both(*host, {{{1}, walk_square(tick, 25)}});
-        if (switched_at == 0 && host->get_simulation().get_kinds()->version == script::Version{1}) {
+        if (switched_at == timing::Tick{} &&
+            host->get_simulation().get_kinds()->version == script::Version{1}) {
             switched_at = host->get_simulation().get_tick();
         }
     }
-    expect(switched_at == 120, "a host uses new scripts a second after it is told to");
+    expect(switched_at == timing::Tick{120},
+           "a host uses new scripts a second after it is told to");
     for (const Far* each : {far.get(), late.get()}) {
         const session::PredictionStats stats = each->ahead.get_stats();
-        expect(stats.mismatches == 0 && stats.confirmed > 200 &&
+        expect(stats.mismatches == 0 && stats.confirmed > timing::Tick{200} &&
                    each->ahead.get_simulation()->get_kinds()->version == script::Version{1},
                "clients change to the host's new scripts at the same tick as the host");
     }

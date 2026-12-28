@@ -198,7 +198,7 @@ public:
     void begin_tick();
     // Each partition goes first, and then its objects, lowest first.
     // `controls` is by character.
-    void take_turns(std::uint64_t tick, std::map<ObjectId, Controls> controls);
+    void take_turns(timing::Tick tick, std::map<ObjectId, Controls> controls);
     // Applies the changes of each turn in order.
     void end_tick();
 
@@ -311,7 +311,7 @@ private:
     std::vector<ColumnMessage> column_messages_;
     // The rest is for the current tick.
     WorldClock clock_;
-    std::uint64_t tick_ = 0;
+    timing::Tick tick_;
     std::set<world::Sector> awake_;
     std::map<ObjectId, std::vector<Message>> object_inboxes_;
     std::map<ObjectId, std::vector<Message>> request_inboxes_;

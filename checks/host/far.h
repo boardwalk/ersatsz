@@ -59,7 +59,7 @@ struct Far {
         int ticks = 0;
         bool all = true;
     };
-    [[nodiscard]] Alike compare_ticks(std::uint64_t from) const {
+    [[nodiscard]] Alike compare_ticks(timing::Tick from) const {
         Alike found;
         for (auto each = hosted.lower_bound(from); each != hosted.end(); ++each) {
             const auto ahead_of = looked.find(each->first);
@@ -79,8 +79,8 @@ struct Far {
     int denied = 0;
     // The hash of each tick, as last predicted by the client and as run by the
     // host.
-    std::map<std::uint64_t, std::uint64_t> looked;
-    std::map<std::uint64_t, std::uint64_t> hosted;
+    std::map<timing::Tick, std::uint64_t> looked;
+    std::map<timing::Tick, std::uint64_t> hosted;
     // The most ticks the client has been ahead of what the host confirmed.
     std::uint64_t furthest = 0;
 };

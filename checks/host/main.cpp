@@ -141,9 +141,9 @@ struct Followed {
 
     // The first message with the tick `lost` does not arrive. With `dark`,
     // nothing arrives.
-    void run_both(session::Server& host, std::uint64_t lost, bool dark) {
+    void run_both(session::Server& host, timing::Tick lost, bool dark) {
         host.run_tick();
-        const std::uint64_t now = host.get_simulation().get_tick();
+        const timing::Tick now = host.get_simulation().get_tick();
         for (const session::HostMessage& each : link->to_client) {
             if (const auto* ticked = std::get_if<session::TickUpdate>(&each)) {
                 tellings += 1;
@@ -154,12 +154,12 @@ struct Followed {
             }
         }
         link->to_client.clear();
-        for (const std::uint64_t tick : coming[now]) {
+        for (const timing::Tick tick : coming[now]) {
             has.insert(tick);
             seen = std::max(seen, tick);
         }
         while (has.contains(told + 1)) {
-            told += 1;
+            told = told + 1;
         }
         if (!dark) {
             saying[now + kAway] = {.received = told, .predicted = told, .newest = seen};
@@ -176,14 +176,14 @@ struct Followed {
     std::shared_ptr<session::Link> link;
     // The ticks on their way to the client, and its reports on their way to the
     // host, by when they arrive.
-    std::map<std::uint64_t, std::vector<std::uint64_t>> coming;
-    std::map<std::uint64_t, session::FollowProgress> saying;
-    std::set<std::uint64_t> has;
+    std::map<timing::Tick, std::vector<timing::Tick>> coming;
+    std::map<timing::Tick, session::FollowProgress> saying;
+    std::set<timing::Tick> has;
     // Has every tick up to `told`. `seen` is the newest it has.
-    std::uint64_t told;
-    std::uint64_t seen;
+    timing::Tick told;
+    timing::Tick seen;
     // The number of times each tick was sent.
-    std::map<std::uint64_t, int> times;
+    std::map<timing::Tick, int> times;
     std::uint64_t tellings = 0;
 };
 
@@ -198,11 +198,11 @@ void check_resent_ticks() {
     host.receive_messages();
     Followed client(host, link);
     for (int tick = 0; tick < 200; ++tick) {
-        client.run_both(host, 0, false);
+        client.run_both(host, {}, false);
     }
     expect(client.tellings == 200 && client.has_caught_up(host),
            "a distant client gets each tick once when nothing is lost");
-    const std::uint64_t lost = host.get_simulation().get_tick() + 20;
+    const timing::Tick lost = host.get_simulation().get_tick() + 20;
     for (int tick = 0; tick < 100; ++tick) {
         client.run_both(host, lost, false);
     }
@@ -211,11 +211,11 @@ void check_resent_ticks() {
            "lost ticks are sent again, with no more than a round trip's worth of others");
     const std::uint64_t before = client.tellings;
     for (int tick = 0; tick < 120; ++tick) {
-        client.run_both(host, 0, true);
+        client.run_both(host, {}, true);
     }
     const std::uint64_t dark = client.tellings - before;
     for (int tick = 0; tick < 60; ++tick) {
-        client.run_both(host, 0, false);
+        client.run_both(host, {}, false);
     }
     expect(dark < 300 && client.has_caught_up(host),
            "a silent client is sent little until it answers, and then everything it missed");
@@ -247,7 +247,7 @@ void check_shared_level() {
            "a player who joins after another left does not start inside the others");
     for (int tick = 0; tick < 40 && !is_ball_held_by(simulation, taker); ++tick) {
         host.get_link()->to_host.emplace_back(
-            session::Input{.seat = {1}, .input = walk_west_and_use(tick)});
+            session::Input{.seat = {1}, .input = walk_west_and_use(tick), .tick = {}});
         host.run_tick();
     }
     static_cast<void>(send_request(
@@ -395,7 +395,7 @@ void check_prediction_alone() {
                measure_distance(hosts, host.get_simulation().get_character(who).feet) < 0.001F,
            "a player's input takes effect on the client before the host receives it");
     const session::PredictionStats settled = far.ahead.get_stats();
-    const std::uint64_t from = host.get_simulation().get_tick() + 1;
+    const timing::Tick from = host.get_simulation().get_tick() + 1;
     for (int tick = 0; tick < 240; ++tick) {
         far.run_both(host, {{{1}, walk_square(tick, 40)}});
     }
@@ -430,7 +430,7 @@ void check_prediction_together() {
     float gone = 0.0F;
     for (int tick = 0; tick < 600; ++tick) {
         host.get_link()->to_host.emplace_back(
-            session::Input{.seat = {1}, .input = walk_square(tick, 25)});
+            session::Input{.seat = {1}, .input = walk_square(tick, 25), .tick = {}});
         far.run_both(host, {{{1}, walk_square(tick + 60, 30)}});
         gone =
             std::max(gone, measure_distance(from, host.get_simulation().get_character(who).feet));
@@ -442,14 +442,14 @@ void check_prediction_together() {
                busy.repeated_ticks > busy.wrong_guesses && gone > 1.5F && far.furthest < 90,
            "the client rolls back when it guessed another player wrongly, and matches the host");
     for (int tick = 0; tick < 100; ++tick) {
-        host.get_link()->to_host.emplace_back(session::Input{.seat = {1}, .input = {}});
+        host.get_link()->to_host.emplace_back(session::Input{.seat = {1}, .input = {}, .tick = {}});
         far.run_both(host, {{{1}, {}}});
     }
     // Everyone has stood still for a while, so predictions should be right
     // again.
-    const std::uint64_t quiet = host.get_simulation().get_tick() + 1;
+    const timing::Tick quiet = host.get_simulation().get_tick() + 1;
     for (int tick = 0; tick < 60; ++tick) {
-        host.get_link()->to_host.emplace_back(session::Input{.seat = {1}, .input = {}});
+        host.get_link()->to_host.emplace_back(session::Input{.seat = {1}, .input = {}, .tick = {}});
         far.run_both(host, {{{1}, {}}});
     }
     const Far::Alike alike = far.compare_ticks(quiet);
@@ -463,7 +463,7 @@ void check_prediction_together() {
     }
     for (int tick = 0; tick < 200; ++tick) {
         host.get_link()->to_host.emplace_back(
-            session::Input{.seat = {1}, .input = walk_square(tick, 25)});
+            session::Input{.seat = {1}, .input = walk_square(tick, 25), .tick = {}});
         far.run_both(host, {{{1}, {}}});
     }
     const session::PredictionStats again = far.ahead.get_stats();
@@ -497,7 +497,8 @@ void check_camera_guesses() {
             sim::set_control(input, "camera",
                              {0.1F + (turn_itself * static_cast<float>(now)) + by_hand,
                               0.1F + (0.001F * static_cast<float>(now % 90)), 0.1F + by_hand});
-            host.get_link()->to_host.emplace_back(session::Input{.seat = {1}, .input = input});
+            host.get_link()->to_host.emplace_back(
+                session::Input{.seat = {1}, .input = input, .tick = {}});
             far.run_both(host);
             if (tick == 60) {
                 settled = far.ahead.get_stats().repeated_ticks;
@@ -512,7 +513,7 @@ void check_camera_guesses() {
     expect(count_repeated_ticks(0.5F, 0.0F, 0.0005F) > 100,
            "a player who steers by turning the camera causes rollbacks");
     static_cast<void>(count_repeated_ticks(0.0F, 0.0F, 0.001F));
-    const std::uint64_t from = host.get_simulation().get_tick() + 1;
+    const timing::Tick from = host.get_simulation().get_tick() + 1;
     static_cast<void>(count_repeated_ticks(0.0F, 0.0F, 0.001F));
     const Far::Alike alike = far.compare_ticks(from);
     expect(far.ahead.get_stats().mismatches == 0 && alike.all && alike.ticks >= 170,
@@ -558,7 +559,8 @@ void check_messages_as_bytes() {
     }
     expect(far.welcomes.size() == 1 && far.refusals == 1 && far.listed == 1 && far.denied == 1,
            "requests and messages are written to bytes and read back");
-    expect(late->ahead.get_stats().mismatches == 0 && late->ahead.get_stats().confirmed > 240 &&
+    expect(late->ahead.get_stats().mismatches == 0 &&
+               late->ahead.get_stats().confirmed > timing::Tick{240} &&
                late->lag.get_traffic().unreadable == 0,
            "a client that joins while a character runs starts from the host's state");
     if (far.welcomes.empty()) {
@@ -579,7 +581,7 @@ void check_messages_as_bytes() {
     const session::PredictionStats stats = far.ahead.get_stats();
     const session::LaggedLink::Traffic& crossed = far.lag.get_traffic();
     expect(crossed.unreadable == 0 && crossed.messages > 1000 && stats.mismatches == 0 &&
-               stats.confirmed > 300 && far.ahead.get_simulation() != nullptr &&
+               stats.confirmed > timing::Tick{300} && far.ahead.get_simulation() != nullptr &&
                far.ahead.get_simulation()->get_characters().empty(),
            "a simulation that gets only bytes matches the host on every tick");
     session::MessageReader reading("");
@@ -661,8 +663,8 @@ void check_transport() {
     expect(one.welcomes.size() == 1 && two.welcomes.size() == 1 && host.count_players() == 2 &&
                hosting.count_clients() == 2,
            "two clients connect to a host, and a player of each joins");
-    expect(first.mismatches == 0 && second.mismatches == 0 && first.confirmed > 400 &&
-               second.confirmed > 400 && first.repeated_ticks > 0 &&
+    expect(first.mismatches == 0 && second.mismatches == 0 && first.confirmed > timing::Tick{400} &&
+               second.confirmed > timing::Tick{400} && first.repeated_ticks > 0 &&
                one.joining.count_unreadable() == 0 && two.joining.count_unreadable() == 0 &&
                one.ahead.get_simulation() != nullptr &&
                one.ahead.get_simulation()->get_characters().size() == 2,
@@ -714,7 +716,7 @@ void check_flying() {
         send_request(host, game::SetMode{.seat = {2}, .mode = sim::kFlying, .on = true}));
     for (int tick = 0; tick < 60; ++tick) {
         host.get_link()->to_host.emplace_back(
-            session::Input{.seat = {1}, .input = sim::make_push_input(1.0F, 0.0F)});
+            session::Input{.seat = {1}, .input = sim::make_push_input(1.0F, 0.0F), .tick = {}});
         host.run_tick();
     }
     expect(world::get_offset(from, simulation.get_character(walker).feet).x > 3.0F &&
@@ -722,7 +724,7 @@ void check_flying() {
            "a flying character collides with nobody and does not fall");
     for (int tick = 0; tick < 60; ++tick) {
         host.get_link()->to_host.emplace_back(
-            session::Input{.seat = {2}, .input = sim::make_input({sim::kJumpControl})});
+            session::Input{.seat = {2}, .input = sim::make_input({sim::kJumpControl}), .tick = {}});
         host.run_tick();
     }
     const float risen = world::get_offset(stood, simulation.get_character(flier).feet).y;
@@ -876,7 +878,7 @@ void check_level() {
     const world::Position stood = host.get_simulation().get_character(stander).feet;
     for (int tick = 0; tick < 90; ++tick) {
         host.get_link()->to_host.emplace_back(
-            session::Input{.seat = {1}, .input = sim::make_push_input(1.0F, 0.0F)});
+            session::Input{.seat = {1}, .input = sim::make_push_input(1.0F, 0.0F), .tick = {}});
         host.run_tick();
     }
     const float short_of =
@@ -888,7 +890,7 @@ void check_level() {
     const world::Position waited = host.get_simulation().get_character(walker).feet;
     for (int tick = 0; tick < 60; ++tick) {
         host.get_link()->to_host.emplace_back(
-            session::Input{.seat = {2}, .input = sim::make_push_input(1.0F, 0.0F)});
+            session::Input{.seat = {2}, .input = sim::make_push_input(1.0F, 0.0F), .tick = {}});
         host.run_tick();
     }
     // The first was still pushing, so it may slide a little.
@@ -1388,7 +1390,7 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
         expect(beside > 0.7F && beside < 2.0F, "the second player starts beside the first");
         for (int tick = 0; tick < 300; ++tick) {
             host.get_link()->to_host.emplace_back(
-                session::Input{.seat = {2}, .input = sim::make_push_input(0.0F, 1.0F)});
+                session::Input{.seat = {2}, .input = sim::make_push_input(0.0F, 1.0F), .tick = {}});
             far.run_tick();
             host.run_tick();
         }
@@ -1440,7 +1442,7 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
             host.run_tick();
         }
         const session::PredictionStats ahead = far.ahead.get_stats();
-        expect(ahead.mismatches == 0 && ahead.confirmed > 300 &&
+        expect(ahead.mismatches == 0 && ahead.confirmed > timing::Tick{300} &&
                    ahead.predicted > ahead.confirmed && far.lag.get_traffic().unreadable == 0,
                "a distant client without a player follows a world while places are placed");
         expect(early.is_in_step(host) && late.is_in_step(host) && early.ticks == 360 &&
@@ -1520,7 +1522,8 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
         game::Join{.seat = {1}, .character = {}, .name = "Cy"});
     const auto ticks = [&](int count, const sim::Input& input = {}) {
         for (int tick = 0; tick < count; ++tick) {
-            host.get_link()->to_host.emplace_back(session::Input{.seat = {1}, .input = input});
+            host.get_link()->to_host.emplace_back(
+                session::Input{.seat = {1}, .input = input, .tick = {}});
             far.run_tick();
             host.run_tick();
         }
@@ -1596,9 +1599,9 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
                theirs.has_character(one),
            "each client matches the host in its parts, before and after the portal");
     const session::PredictionStats ahead = far.ahead.get_stats();
-    expect(ahead.mismatches == 0 && before_portal.mismatches == 0 && ahead.confirmed > 200 &&
-               ahead.predicted > ahead.confirmed && ahead.repeated_ticks > 0 &&
-               far.ahead.get_simulation() != nullptr &&
+    expect(ahead.mismatches == 0 && before_portal.mismatches == 0 &&
+               ahead.confirmed > timing::Tick{200} && ahead.predicted > ahead.confirmed &&
+               ahead.repeated_ticks > 0 && far.ahead.get_simulation() != nullptr &&
                far.ahead.get_simulation()->has_character(one) &&
                far.ahead.get_simulation()->has_character(two),
            "a distant client predicts correctly while it gains and loses parts");

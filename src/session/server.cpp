@@ -156,21 +156,21 @@ void Server::receive_from(Client& client) {
 void Server::receive_input(SeatedPlayer& player, const Input& input) const {
     constexpr double kMaxSecondsAhead = 10.0;
     constexpr std::size_t kMaxWaitingInputs = 256;
-    player.names_ticks = input.tick != 0;
-    if (!player.names_ticks) {
+    player.names_ticks = input.tick.has_value();
+    if (!input.tick) {
         player.input = input.input;
-    } else if (input.tick > player.last_input_tick &&
-               input.tick <=
+    } else if (*input.tick > player.last_input_tick &&
+               *input.tick <=
                    game_->get_simulation().get_tick() + convert_to_ticks(kMaxSecondsAhead) &&
                player.upcoming_inputs.size() < kMaxWaitingInputs) {
-        player.upcoming_inputs.emplace(input.tick, input.input);
+        player.upcoming_inputs.emplace(*input.tick, input.input);
     }
 }
 
 void Server::handle_follower_message(Client& client, const ClientMessage& message) {
     if (const auto* progress = std::get_if<FollowProgress>(&message)) {
         constexpr std::uint32_t kFasterRepliesNeeded = 16;
-        const std::uint64_t now = game_->get_simulation().get_tick();
+        const timing::Tick now = game_->get_simulation().get_tick();
         client.last_heard = now;
         const auto newest =
             std::ranges::lower_bound(client.unconfirmed, progress->newest, {},
@@ -192,7 +192,7 @@ void Server::handle_follower_message(Client& client, const ClientMessage& messag
                client.unconfirmed.front().update.tick <= progress->received) {
             client.unconfirmed.pop_front();
         }
-        client.predicted = std::max(client.predicted.value_or(0), progress->predicted);
+        client.predicted = std::max(client.predicted.value_or({}), progress->predicted);
     } else if (const auto* follow = std::get_if<Follow>(&message);
                follow != nullptr && !client.following) {
         client.resend = follow->resend;
@@ -232,7 +232,7 @@ void Server::run_tick() {
     receive_messages();
     game::Simulation& simulation = game_->get_simulation();
     game::Inputs inputs;
-    const std::uint64_t next = simulation.get_tick() + 1;
+    const timing::Tick next = simulation.get_tick() + 1;
     for (SeatedPlayer& each : players_) {
         const game::Input input = take_input(each, next);
         if (simulation.has_character(each.entity)) {
@@ -346,7 +346,7 @@ std::uint64_t Server::convert_to_ticks(double seconds) const {
     return game_->get_simulation().get_tick_rate().convert_to_ticks(seconds);
 }
 
-game::Input Server::take_input(SeatedPlayer& player, std::uint64_t tick) const {
+game::Input Server::take_input(SeatedPlayer& player, timing::Tick tick) const {
     if (!player.names_ticks) {
         return std::exchange(player.input, {});
     }
@@ -377,7 +377,7 @@ void Server::send_with_resends(Client& client, TickUpdate update) const {
     constexpr std::uint64_t kSpareTicks = 2;
     constexpr double kAssumedRoundTrip = 0.5; // seconds
     constexpr std::size_t kMaxResends = 40;
-    const std::uint64_t now = update.tick;
+    const timing::Tick now = update.tick;
     const std::uint64_t timeout =
         client.round_trip.value_or(convert_to_ticks(kAssumedRoundTrip)) + kSpareTicks;
     // A silent client gets only its oldest tick, so that a broken connection
@@ -445,7 +445,7 @@ std::vector<CharacterLook> Server::take_changed_looks(Client& client) const {
 void Server::send_updates(std::vector<TickUpdate> updates, const game::Rules& rules) {
     constexpr double kMaxSecondsUnconfirmed = 10.0;
     const game::Simulation& simulation = game_->get_simulation();
-    const std::uint64_t tick = simulation.get_tick();
+    const timing::Tick tick = simulation.get_tick();
     // Clients whose players are together hold the same parts.
     std::map<std::vector<game::PartId>, std::uint64_t> hashes;
     for (auto&& [client, update] : std::views::zip(clients_, updates)) {
@@ -463,8 +463,8 @@ void Server::send_updates(std::vector<TickUpdate> updates, const game::Rules& ru
         update.ticks_early = std::nullopt;
         update.looks = take_changed_looks(client);
         if (client.predicted) {
-            update.ticks_early =
-                static_cast<std::int64_t>(*client.predicted) - static_cast<std::int64_t>(tick);
+            update.ticks_early = static_cast<std::int64_t>(client.predicted->value) -
+                                 static_cast<std::int64_t>(tick.value);
         }
         if (!client.resend) {
             client.link->to_client.emplace_back(std::move(update));

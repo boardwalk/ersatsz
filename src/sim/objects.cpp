@@ -947,7 +947,7 @@ void Objects::begin_tick() {
     }
 }
 
-void Objects::take_turns(std::uint64_t tick, std::map<ObjectId, Controls> controls) {
+void Objects::take_turns(timing::Tick tick, std::map<ObjectId, Controls> controls) {
     tick_ = tick;
     controls_ = std::move(controls);
     const auto partition_kind = kinds_->by_name.find(kPartitionKind);

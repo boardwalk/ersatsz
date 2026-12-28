@@ -10,10 +10,10 @@ namespace sim {
 // tick rate has been the same since. So a change of the rate does not move the time.
 struct WorldClock {
     timing::TickRate tick_rate;
-    std::uint64_t tick = 0;
+    timing::Tick tick;
     double time = 0.0;
 
-    [[nodiscard]] double get_time(std::uint64_t at) const {
+    [[nodiscard]] double get_time(timing::Tick at) const {
         return time + tick_rate.convert_to_seconds(at - tick);
     }
 };

@@ -135,19 +135,19 @@ void Predictor::apply_updates() {
 
 void Predictor::redo_predictions() {
     mispredicted_ = false;
-    const std::uint64_t confirmed = confirmed_->get_simulation().get_tick();
-    const std::uint64_t predicted = predicted_->get_simulation().get_tick();
+    const timing::Tick confirmed = confirmed_->get_simulation().get_tick();
+    const timing::Tick predicted = predicted_->get_simulation().get_tick();
     if (!predicted_->copy_from(*confirmed_)) {
         stats_.mismatches += 1;
     }
     predicted_hashes_.clear();
-    for (std::uint64_t tick = confirmed + 1; tick <= predicted; ++tick) {
+    for (timing::Tick tick = confirmed + 1; tick <= predicted; tick = tick + 1) {
         step_predicted(tick);
         stats_.repeated_ticks += 1;
     }
 }
 
-Predictor::TickInputs Predictor::predict_inputs(std::uint64_t tick) const {
+Predictor::TickInputs Predictor::predict_inputs(timing::Tick tick) const {
     TickInputs guess{.inputs = {}, .rules = last_confirmed_.rules};
     const auto own = own_inputs_.find(tick);
     for (const game::Entity id : predicted_->get_simulation().get_characters()) {
@@ -167,7 +167,7 @@ Predictor::TickInputs Predictor::predict_inputs(std::uint64_t tick) const {
     return guess;
 }
 
-void Predictor::step_predicted(std::uint64_t tick) {
+void Predictor::step_predicted(timing::Tick tick) {
     const TickInputs guess = predict_inputs(tick);
     predicted_->step(guess.inputs, guess.rules);
     predicted_hashes_[tick] = predicted_->hash();
@@ -227,7 +227,7 @@ void Predictor::run_tick(const std::map<Seat, game::Input>& inputs) {
         }
     }
     for (int index = 0; index < count; ++index) {
-        const std::uint64_t tick = predicted_->get_simulation().get_tick() + 1;
+        const timing::Tick tick = predicted_->get_simulation().get_tick() + 1;
         std::map<Seat, game::Input>& tick_inputs = own_inputs_[tick];
         for (const auto& [seat, input] : inputs) {
             const auto unsent = unsent_inputs_.find(seat);

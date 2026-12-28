@@ -393,7 +393,7 @@ Host::Host(world::Level level, std::optional<WorldState> world,
     });
     // The messages below create nothing that a saved world already has.
     if (world_) {
-        simulation_->set_clock({.tick_rate = world_->tick_rate, .tick = 0, .time = world_->time});
+        simulation_->set_clock({.tick_rate = world_->tick_rate, .tick = {}, .time = world_->time});
         if (const std::optional<sim::ObjectsState> kept = std::exchange(world_->objects, {})) {
             simulation_->restore_objects(*kept);
         }
