@@ -2,6 +2,7 @@
 
 #include "record/fields.h"
 #include "record/value.h"
+#include "sim/ids.h"
 
 #include <array>
 #include <cstdint>
@@ -48,7 +49,7 @@ using ProofHash = std::array<std::uint8_t, 32>;
 struct Account {
     std::string name;
     record::Bytes proof_hash;
-    std::vector<std::uint64_t> characters;
+    std::vector<sim::CharacterId> characters;
     std::vector<std::string> flags;
 
     [[nodiscard]] bool has_flag(std::string_view flag) const;

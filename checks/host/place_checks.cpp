@@ -43,7 +43,7 @@ namespace {
 class Stood final : public game::Planner::WorldAccess {
 public:
     Stood(const world::Land& land, const world::Position& at) : land_(land), at_(at) {
-        player_.number = 1;
+        player_.number = {1};
     }
 
     [[nodiscard]] const world::Land& get_land() const override {
@@ -52,13 +52,14 @@ public:
     [[nodiscard]] places::Places& get_places() override {
         return places_;
     }
-    [[nodiscard]] std::vector<std::uint64_t> get_players() const override {
-        return {1};
+    [[nodiscard]] std::vector<sim::CharacterId> get_players() const override {
+        return {sim::CharacterId{1}};
     }
     [[nodiscard]] std::optional<game::Planner::Player>
-    find_player(std::uint64_t number) const override {
-        return number == 1 ? std::optional(game::Planner::Player{.saved = &player_, .at = at_})
-                           : std::nullopt;
+    find_player(sim::CharacterId number) const override {
+        return number == sim::CharacterId{1}
+                   ? std::optional(game::Planner::Player{.saved = &player_, .at = at_})
+                   : std::nullopt;
     }
     [[nodiscard]] places::Viewpoints find_remembered(world::Cell /*near*/,
                                                      std::int32_t /*reach*/) const override {
@@ -108,7 +109,7 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map) {
         assert(#world:find_near(player.at, 800) >= before)
     )"),
                       check::get_dungeons());
-    const int placed = all.run_turns_for(1);
+    const int placed = all.run_turns_for({1});
     bool apart = true;
     for (const auto& [number, one] : greedy.get_places().get_places()) {
         const world::Box& area = one.placement.area;
@@ -126,7 +127,7 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map) {
     )"),
                        check::get_dungeons());
     left.run_tick();
-    left.remove_player(1);
+    left.remove_player({1});
     expect(leaving.get_places().get_places().empty(),
            "a planner's turn does nothing when its player leaves");
 }

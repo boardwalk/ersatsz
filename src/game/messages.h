@@ -37,7 +37,7 @@ struct ListCharacters {
 struct Join {
     static constexpr std::string_view kName = "join";
     Seat seat = 0;
-    std::optional<std::uint64_t> character;
+    std::optional<sim::CharacterId> character;
     std::string name;
 };
 
@@ -139,7 +139,7 @@ struct CommandAnswer {
 };
 
 struct CharacterInfo {
-    std::uint64_t number = 0;
+    sim::CharacterId number;
     std::string name;
     std::size_t places_finished = 0;
     std::uint32_t seconds_played = 0;
@@ -155,7 +155,7 @@ struct CharacterList {
 struct Welcome {
     static constexpr std::string_view kName = "welcome";
     Seat seat = 0;
-    std::uint64_t number = 0;
+    sim::CharacterId number;
     std::string name;
     Entity character;
     world::Position start;

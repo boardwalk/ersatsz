@@ -538,7 +538,7 @@ void check_messages_as_bytes() {
         far.run_both(host);
     }
     // The seat is taken, and this host keeps no accounts.
-    asks.emplace_back(game::Join{.seat = 1, .character = 7, .name = {}});
+    asks.emplace_back(game::Join{.seat = 1, .character = sim::CharacterId{7}, .name = {}});
     asks.emplace_back(game::ListCharacters{.seat = 1});
     asks.emplace_back(game::Login{.seat = 2, .name = "ann", .proof = {4, 5, 6}});
     // Joins while the character is running, so the simulation's state is sent
@@ -851,7 +851,8 @@ void check_level() {
     const Heard second =
         send_request(host, game::Join{.seat = 2, .character = std::nullopt, .name = {}});
     expect(first.welcomes.size() == 1 && second.welcomes.size() == 1 &&
-               first.welcomes.front().number == 1 && second.welcomes.front().number == 2 &&
+               first.welcomes.front().number == sim::CharacterId{1} &&
+               second.welcomes.front().number == sim::CharacterId{2} &&
                first.welcomes.front().seat == 1 && second.welcomes.front().seat == 2 &&
                first.welcomes.front().character != second.welcomes.front().character,
            "two players join, each with a new character, a seat and a number");
@@ -863,8 +864,8 @@ void check_level() {
     expect(
         send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}})
                     .refused.size() == 1 &&
-            send_request(host, game::Join{.seat = 3, .character = 2, .name = {}}).refused.size() ==
-                1 &&
+            send_request(host, game::Join{.seat = 3, .character = sim::CharacterId{2}, .name = {}})
+                    .refused.size() == 1 &&
             host.count_players() == 2,
         "a taken seat and an unknown character are refused");
 
@@ -904,10 +905,12 @@ void check_level() {
     nowhere.offset.x = std::numeric_limits<float>::quiet_NaN();
     const std::size_t before = host.count_players();
     expect(
-        send_request(host, game::Join{.seat = 7, .character = ~std::uint64_t{0}, .name = {}})
+        send_request(
+            host,
+            game::Join{.seat = 7, .character = sim::CharacterId{~std::uint64_t{0}}, .name = {}})
                     .refused.size() == 1 &&
-            send_request(host, game::Join{.seat = 7, .character = 0, .name = {}}).refused.size() ==
-                1 &&
+            send_request(host, game::Join{.seat = 7, .character = sim::CharacterId{0}, .name = {}})
+                    .refused.size() == 1 &&
             host.count_players() == before,
         "a character number that is not saved is refused");
     static_cast<void>(send_request(host, game::MoveCharacter{.seat = 1, .feet = nowhere}));
@@ -986,7 +989,7 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
     };
     account::Realm realm{};
     account::Proof ann{};
-    std::uint64_t anns = 0;
+    sim::CharacterId anns;
     {
         std::optional<game::OpenedWorld> opened = game::open_world(*map, setup);
         if (!opened) {
@@ -1244,12 +1247,12 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
         const std::vector<game::CharacterInfo> kept = log_in(host, 1, "ann")
                                                           ? request_characters(host, 1)
                                                           : std::vector<game::CharacterInfo>();
-        expect(kept.size() == 3 && kept.at(0).name == "Ann" && kept.at(1).number == 2 &&
-                   kept.at(2).name == "Cy O'Dell" && !kept.at(0).in_use &&
-                   kept.at(1).seconds_played >= 6,
+        expect(kept.size() == 3 && kept.at(0).name == "Ann" &&
+                   kept.at(1).number == sim::CharacterId{2} && kept.at(2).name == "Cy O'Dell" &&
+                   !kept.at(0).in_use && kept.at(1).seconds_played >= 6,
                "the account's characters are listed by name, and none is in use");
         const Heard back =
-            send_request(host, game::Join{.seat = 1, .character = kHolder.value, .name = {}});
+            send_request(host, game::Join{.seat = 1, .character = kHolder, .name = {}});
         expect(back.welcomes.size() == 1 &&
                    measure_distance(
                        left_at,
@@ -1279,10 +1282,9 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
     const bool same = describe_saved_objects(*once_more->state.store) == left_objects;
     session::Server host(game::create_host(std::move(once_more->level), std::move(once_more->state),
                                            map, check::get_scripts(), false));
-    const bool in =
-        log_in(host, 1, "ann") &&
-        send_request(host, game::Join{.seat = 1, .character = kHolder.value, .name = {}})
-                .welcomes.size() == 1;
+    const bool in = log_in(host, 1, "ann") &&
+                    send_request(host, game::Join{.seat = 1, .character = kHolder, .name = {}})
+                            .welcomes.size() == 1;
     expect(same && in && host.get_simulation().get_held_objects(kHolder).size() == 1 &&
                has_kept_falls(host.get_simulation(), kHolder),
            "a character is saved with what it holds, and other objects by their columns");
@@ -1363,14 +1365,14 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
         const Heard first =
             send_request(host, game::Join{.seat = 1, .character = {}, .name = "Ann"});
         placed = first.places;
-        expect(first.welcomes.size() == 1 && first.welcomes.front().number == 1 &&
+        expect(first.welcomes.size() == 1 && first.welcomes.front().number == sim::CharacterId{1} &&
                    first.welcomes.front().name == "Ann" && first.placed == 2,
                "the first player gets a new character with the requested name, and two places near "
                "it");
         const Heard second =
             send_request(host, game::Join{.seat = 2, .character = {}, .name = "Bea"});
-        expect(second.welcomes.size() == 1 && second.welcomes.front().number == 2 &&
-                   second.placed == 0,
+        expect(second.welcomes.size() == 1 &&
+                   second.welcomes.front().number == sim::CharacterId{2} && second.placed == 0,
                "a second player gets a new character, and the same two places");
         if (first.welcomes.empty() || second.welcomes.empty()) {
             return;
@@ -1395,14 +1397,15 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
                    all.at(1).seconds_played == 5 && all.at(1).name == "Bea",
                "a player who left is listed as not playing, with the time played");
         expect(
-            send_request(host, game::Join{.seat = 2, .character = 2, .name = {}}).refused.size() ==
-                1,
+            send_request(host, game::Join{.seat = 2, .character = sim::CharacterId{2}, .name = {}})
+                    .refused.size() == 1,
             "the next player on that seat has to log in");
         const Heard back =
             log_in(host, 5, "ann")
-                ? send_request(host, game::Join{.seat = 5, .character = 2, .name = {}})
+                ? send_request(host,
+                               game::Join{.seat = 5, .character = sim::CharacterId{2}, .name = {}})
                 : Heard();
-        expect(back.welcomes.size() == 1 && back.welcomes.front().number == 2 &&
+        expect(back.welcomes.size() == 1 && back.welcomes.front().number == sim::CharacterId{2} &&
                    back.welcomes.front().name == "Bea" &&
                    measure_distance(
                        left_at,
@@ -1415,8 +1418,9 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
         };
         expect(
             log_in(host, 6, "ann") &&
-                why({.seat = 6, .character = 1, .name = {}}) == game::JoinRefused::kPlaying &&
-                why({.seat = 6, .character = 9, .name = {}}).empty() &&
+                why({.seat = 6, .character = sim::CharacterId{1}, .name = {}}) ==
+                    game::JoinRefused::kPlaying &&
+                why({.seat = 6, .character = sim::CharacterId{9}, .name = {}}).empty() &&
                 why({.seat = 6, .character = {}, .name = "ann"}) == game::JoinRefused::kNameTaken &&
                 why({.seat = 6, .character = {}, .name = "bEA"}) == game::JoinRefused::kNameTaken &&
                 why({.seat = 6, .character = {}, .name = "C3"}) == game::JoinRefused::kNoName &&

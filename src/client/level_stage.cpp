@@ -385,7 +385,7 @@ private:
     void update_other_characters() {
         const sim::Simulation& simulation = state_.connection->get_simulation();
         std::vector<StageState::OtherCharacter> others;
-        const auto add = [&](sim::CharacterId id) {
+        const auto add = [&](sim::ObjectId id) {
             const sim::CharacterView latest = simulation.get_character(id);
             const auto known =
                 std::ranges::find(state_.other_characters, id, &StageState::OtherCharacter::id);

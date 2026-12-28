@@ -50,8 +50,8 @@ public:
 
         [[nodiscard]] virtual const world::Land& get_land() const = 0;
         [[nodiscard]] virtual places::Places& get_places() = 0;
-        [[nodiscard]] virtual std::vector<std::uint64_t> get_players() const = 0;
-        [[nodiscard]] virtual std::optional<Player> find_player(std::uint64_t number) const = 0;
+        [[nodiscard]] virtual std::vector<sim::CharacterId> get_players() const = 0;
+        [[nodiscard]] virtual std::optional<Player> find_player(sim::CharacterId number) const = 0;
         // The places players have seen near a point. `reach` is in cells.
         [[nodiscard]] virtual places::Viewpoints find_remembered(world::Cell near,
                                                                  std::int32_t reach) const = 0;
@@ -74,9 +74,9 @@ public:
     void run_tick();
 
     // Blocks until a turn places nothing. Returns how many were placed.
-    int run_turns_for(std::uint64_t player);
+    int run_turns_for(sim::CharacterId player);
 
-    void remove_player(std::uint64_t player);
+    void remove_player(sim::CharacterId player);
 
 private:
     // `outside` is set once it has been worked out.
@@ -89,7 +89,7 @@ private:
     // A turn in progress. `pending` is what it waits for, and `way_target` the
     // spot that a pending way leads to.
     struct Turn {
-        std::uint64_t player = 0;
+        sim::CharacterId player;
         lua_State* thread = nullptr;
         int ref = 0;
         std::variant<std::monostate, Spots, Way> pending;
@@ -99,7 +99,7 @@ private:
     struct ScriptApi;
 
     void load_script();
-    void start_turn(std::uint64_t player);
+    void start_turn(sim::CharacterId player);
     [[nodiscard]] bool is_ready() const;
     void continue_turn();
     void resume(int values);
@@ -113,7 +113,7 @@ private:
     int step_ref_ = 0;
     int world_ref_ = 0;
     // The world time when each player's next turn is due.
-    std::map<std::uint64_t, double> next_turns_;
+    std::map<sim::CharacterId, double> next_turns_;
     std::unique_ptr<Turn> turn_;
     // Destroying unfinished work would block, so it is kept until done.
     std::vector<std::variant<std::monostate, Spots, Way>> abandoned_;

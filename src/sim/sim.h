@@ -27,9 +27,6 @@ namespace sim {
 // Bits of a character's modes. Flying characters go through everything.
 constexpr std::uint8_t kFlying = 1;
 
-// A player's character, which is an object. Chosen by the host.
-using CharacterId = ObjectId;
-
 using Inputs = std::map<CharacterId, Input>;
 
 struct Rules {
@@ -74,7 +71,7 @@ struct Snapshot {
     std::uint64_t tick = 0;
     ObjectsState objects;
     struct Character {
-        CharacterId id;
+        ObjectId id;
         world::Sector column;
         std::vector<std::string> held_controls; // in the tick before
         record::Bytes body;                     // the physics engine's state of it
@@ -155,11 +152,11 @@ public:
     [[nodiscard]] std::uint64_t get_tick() const;
     [[nodiscard]] double get_world_time() const; // in seconds
     [[nodiscard]] std::vector<CharacterId> get_characters() const;
-    // Also true for walking objects.
-    [[nodiscard]] bool has_character(CharacterId id) const;
-    [[nodiscard]] CharacterView get_character(CharacterId id) const;
-    [[nodiscard]] std::uint32_t count_falls(CharacterId id) const;
-    [[nodiscard]] std::uint32_t count_travels(CharacterId id) const;
+    // These take any object with a body: a character or a walking object.
+    [[nodiscard]] bool has_character(ObjectId id) const;
+    [[nodiscard]] CharacterView get_character(ObjectId id) const;
+    [[nodiscard]] std::uint32_t count_falls(ObjectId id) const;
+    [[nodiscard]] std::uint32_t count_travels(ObjectId id) const;
     [[nodiscard]] std::vector<ObjectInfo> get_objects() const;
     [[nodiscard]] std::vector<ObjectInfo> get_held_objects(ObjectId holder) const;
     [[nodiscard]] std::vector<Object> copy_held_objects(ObjectId holder) const;
@@ -170,13 +167,13 @@ public:
     [[nodiscard]] const Value* get_value(ObjectId id, std::string_view name) const;
     [[nodiscard]] const Values* get_values(ObjectId id) const;
     // Returns the object that the character's script would use now.
-    [[nodiscard]] std::optional<ObjectId> find_usable_object(CharacterId id) const;
+    [[nodiscard]] std::optional<ObjectId> find_usable_object(ObjectId id) const;
 
     // Returns the distance down to the ground, or zero from inside something.
     [[nodiscard]] std::optional<float>
-    measure_ground_below(CharacterId id, const world::Position& from, float reach) const;
+    measure_ground_below(ObjectId id, const world::Position& from, float reach) const;
 
-    [[nodiscard]] float measure_clear_distance(CharacterId id, const world::Position& from,
+    [[nodiscard]] float measure_clear_distance(ObjectId id, const world::Position& from,
                                                world::Vec3 offset, float radius) const;
 
     // Returns what the physics engine holds now, to draw it.

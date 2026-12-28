@@ -103,8 +103,7 @@ SharedShapes::SharedShapes(const std::vector<world::Piece>& pieces, GroundSource
     character_settings->mEnhancedInternalEdgeRemoval = false;
 }
 
-JPH::Ref<JPH::CharacterVirtualSettings>
-SharedShapes::make_character_settings(CharacterId id) const {
+JPH::Ref<JPH::CharacterVirtualSettings> SharedShapes::make_character_settings(ObjectId id) const {
     JPH::Ref<JPH::CharacterVirtualSettings> settings =
         new JPH::CharacterVirtualSettings(*character_settings);
     // Jolt's ids have 32 bits. Objects use the upper half, and players the
@@ -117,7 +116,7 @@ SharedShapes::make_character_settings(CharacterId id) const {
 }
 
 JPH::Ref<JPH::CharacterVirtualSettings>
-SharedShapes::make_character_settings(CharacterId id, const std::optional<Capsule>& capsule) const {
+SharedShapes::make_character_settings(ObjectId id, const std::optional<Capsule>& capsule) const {
     JPH::Ref<JPH::CharacterVirtualSettings> settings = make_character_settings(id);
     if (capsule) {
         const CapsuleShape made = make_capsule_shape(*capsule);

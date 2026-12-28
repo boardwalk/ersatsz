@@ -108,7 +108,8 @@ struct Planner::ScriptApi {
     }
 
     static Player get_player(lua_State* L, int index) {
-        const std::uint64_t number = get_value<std::uint64_t>(L, index, kPlayerTag, "a player");
+        const sim::CharacterId number =
+            get_value<sim::CharacterId>(L, index, kPlayerTag, "a player");
         const std::optional<Player> player = get_planner(L).access_.find_player(number);
         if (!player) {
             luaL_error(L, "the player has left");
@@ -516,7 +517,7 @@ void Planner::load_script() {
     lua_settop(L, 0);
 }
 
-void Planner::start_turn(std::uint64_t player) {
+void Planner::start_turn(sim::CharacterId player) {
     lua_State* thread = lua_newthread(machine_->get_state());
     turn_ = std::make_unique<Turn>(Turn{
         .player = player,
@@ -591,9 +592,9 @@ void Planner::run_tick() {
         return (spots == nullptr || spots->is_ready()) && (way == nullptr || way->is_ready());
     });
     if (!turn_) {
-        std::optional<std::pair<double, std::uint64_t>> next;
+        std::optional<std::pair<double, sim::CharacterId>> next;
         const double now = access_.get_world_time();
-        for (const std::uint64_t player : access_.get_players()) {
+        for (const sim::CharacterId player : access_.get_players()) {
             const std::pair due(next_turns_[player], player);
             if (due.first <= now && (!next || due < *next)) {
                 next = due;
@@ -611,7 +612,7 @@ void Planner::run_tick() {
     }
 }
 
-int Planner::run_turns_for(std::uint64_t player) {
+int Planner::run_turns_for(sim::CharacterId player) {
     int placed = 0;
     // Let another player's turn finish first.
     while (true) {
@@ -631,7 +632,7 @@ int Planner::run_turns_for(std::uint64_t player) {
     return placed;
 }
 
-void Planner::remove_player(std::uint64_t player) {
+void Planner::remove_player(sim::CharacterId player) {
     next_turns_.erase(player);
     if (turn_ && turn_->player == player) {
         abandoned_.push_back(std::move(turn_->pending));

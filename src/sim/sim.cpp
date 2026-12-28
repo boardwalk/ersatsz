@@ -51,7 +51,7 @@ world::Sector get_column(world::Sector sector) {
 }
 
 struct Character {
-    CharacterId id;
+    ObjectId id;
     JPH::Ref<JPH::CharacterVirtual> body;
     // The controls that its player held in the tick before.
     std::vector<std::string> held_controls;
@@ -67,7 +67,7 @@ struct Character {
 
 // The state in Snapshot::Character, not copied.
 struct CharacterState {
-    CharacterId id;
+    ObjectId id;
     world::Sector column;
     const std::vector<std::string>* held_controls = nullptr;
     const JPH::CharacterVirtual* body = nullptr;
@@ -75,7 +75,7 @@ struct CharacterState {
 
 // A character on its way to another partition.
 struct CharacterTransfer {
-    CharacterId id;
+    ObjectId id;
     std::vector<std::string> held_controls;
     record::Bytes body;
     world::Position position;
@@ -85,7 +85,7 @@ struct CharacterTransfer {
 
 // A character as it was when the tick began.
 struct CharacterMotion {
-    CharacterId id;
+    ObjectId id;
     world::Position feet;
     world::Vec3 velocity;
     std::optional<Capsule> capsule; // in place of the upright one
@@ -139,7 +139,7 @@ public:
         return groups_;
     }
 
-    Character& add_character(CharacterId id, world::Vec3 feet) {
+    Character& add_character(ObjectId id, world::Vec3 feet) {
         const auto at = std::ranges::lower_bound(characters_, id, {}, &Character::id);
         Character& character = *characters_.insert(at, Character{});
         character.id = id;
@@ -170,7 +170,7 @@ public:
         }
     }
 
-    void remove_character(CharacterId id) {
+    void remove_character(ObjectId id) {
         std::erase_if(characters_, [&](const Character& each) { return each.id == id; });
     }
 
@@ -189,14 +189,14 @@ public:
                                      [](const auto& each) { return each.first; });
     }
 
-    [[nodiscard]] const Character& get_character(CharacterId id) const {
+    [[nodiscard]] const Character& get_character(ObjectId id) const {
         const auto at = std::ranges::lower_bound(characters_, id, {}, &Character::id);
         if (at == characters_.end() || at->id != id) {
             throw std::out_of_range("the partition does not have this character");
         }
         return *at;
     }
-    [[nodiscard]] Character& get_character(CharacterId id) {
+    [[nodiscard]] Character& get_character(ObjectId id) {
         return const_cast<Character&>(std::as_const(*this).get_character(id)); // NOLINT
     }
 
@@ -338,7 +338,7 @@ public:
     // ones. With no `motions`, they do not collide.
     void set_nearby_characters(const std::vector<CharacterMotion>* motions) {
         nearby_characters_.characters.clear();
-        std::map<CharacterId, JPH::Ref<JPH::CharacterVirtual>> bodies;
+        std::map<ObjectId, JPH::Ref<JPH::CharacterVirtual>> bodies;
         nearby_characters_.reshaped.clear();
         for (const CharacterMotion& other :
              motions != nullptr ? *motions : std::vector<CharacterMotion>()) {
@@ -400,9 +400,9 @@ public:
     // Finds its character each time, because the list of them changes.
     class CharacterBody final : public Body {
     public:
-        CharacterBody(Partition& partition, CharacterId id) : partition_(partition), id_(id) {}
+        CharacterBody(Partition& partition, ObjectId id) : partition_(partition), id_(id) {}
 
-        [[nodiscard]] CharacterId get_id() const {
+        [[nodiscard]] ObjectId get_id() const {
             return id_;
         }
 
@@ -475,7 +475,7 @@ public:
         }
 
         Partition& partition_;
-        CharacterId id_;
+        ObjectId id_;
     };
 
     // Remembers where each character is before any of them moves.
@@ -494,7 +494,7 @@ public:
         queries_.finish_tick();
         for (Character& character : characters_) {
             finish_travel(character);
-            const auto input = inputs.find(character.id);
+            const auto input = inputs.find({character.id.value});
             character.held_controls = input == inputs.end() ? std::vector<std::string>()
                                                             : get_held_controls(input->second);
         }
@@ -721,7 +721,7 @@ private:
     // The objects with kNeedsGround, and the chunk that each is in.
     std::vector<std::pair<ObjectId, world::Cell>> ground_users_;
     // Copies of the characters nearby, as they were when the tick began.
-    std::map<CharacterId, JPH::Ref<JPH::CharacterVirtual>> nearby_bodies_;
+    std::map<ObjectId, JPH::Ref<JPH::CharacterVirtual>> nearby_bodies_;
     NearbyCharacters nearby_characters_;
     NoPushListener no_push_listener_;
 
@@ -791,7 +791,7 @@ public:
         return count != nullptr && *count > 0.0 ? static_cast<std::uint32_t>(*count) : 0;
     }
 
-    [[nodiscard]] CharacterView get_view(CharacterId id) const {
+    [[nodiscard]] CharacterView get_view(ObjectId id) const {
         CharacterView view = get_partition_of(id).get_view(get_character(id));
         const Value* facing = objects_.get_value(id, kFacing);
         const auto* way = facing != nullptr ? std::get_if<world::Vec3>(facing) : nullptr;
@@ -822,7 +822,7 @@ public:
     }
 
     void add_character(CharacterObjects added) {
-        const CharacterId id = added.character.id;
+        const ObjectId id = added.character.id;
         if (!is_character(id)) {
             throw std::invalid_argument("the id is not a character's");
         }
@@ -838,7 +838,7 @@ public:
         update_surroundings();
     }
 
-    CharacterObjects remove_character(CharacterId id) {
+    CharacterObjects remove_character(ObjectId id) {
         if (!is_character(id)) {
             throw std::invalid_argument("the id is not a character's");
         }
@@ -850,7 +850,7 @@ public:
         return objects_.take_character(id);
     }
 
-    void set_modes(CharacterId id, std::uint8_t modes) {
+    void set_modes(ObjectId id, std::uint8_t modes) {
         objects_.set_object_value(id, kFlyingName, (modes & kFlying) != 0 ? Value(true) : Value());
     }
 
@@ -872,7 +872,7 @@ public:
         for (const auto& [column, partition] : partitions_) {
             for (const Character& character : partition->get_characters()) {
                 if (is_character(character.id)) {
-                    const auto input = inputs.find(character.id);
+                    const auto input = inputs.find({character.id.value});
                     controls[character.id] = {
                         .now = input == inputs.end() ? Input{} : input->second,
                         .held_before = character.held_controls,
@@ -966,11 +966,11 @@ public:
         return found;
     }
 
-    [[nodiscard]] const Partition& get_partition_of(CharacterId id) const {
+    [[nodiscard]] const Partition& get_partition_of(ObjectId id) const {
         return *partitions_.at(column_of_character_.at(id));
     }
 
-    [[nodiscard]] const Character& get_character(CharacterId id) const {
+    [[nodiscard]] const Character& get_character(ObjectId id) const {
         return get_partition_of(id).get_character(id);
     }
 
@@ -1122,7 +1122,7 @@ public:
         return hash(get_occupied_columns());
     }
 
-    [[nodiscard]] bool has_character(CharacterId id) const {
+    [[nodiscard]] bool has_character(ObjectId id) const {
         return column_of_character_.contains(id);
     }
 
@@ -1130,7 +1130,7 @@ public:
         std::vector<CharacterId> ids;
         for (const auto& [id, column] : column_of_character_) {
             if (is_character(id)) {
-                ids.push_back(id);
+                ids.push_back({id.value});
             }
         }
         return ids;
@@ -1219,7 +1219,7 @@ private:
     std::map<world::Sector, std::unique_ptr<Partition>> partitions_;
     // The body that the current turn asked for.
     std::optional<Partition::CharacterBody> turn_body_;
-    std::map<CharacterId, world::Sector> column_of_character_;
+    std::map<ObjectId, world::Sector> column_of_character_;
     std::uint64_t tick_ = 0;
     std::vector<std::pair<world::Sector, world::Sector>> crossings_;
 };
@@ -1309,19 +1309,19 @@ std::vector<CharacterId> Simulation::get_characters() const {
     return state_->get_characters();
 }
 
-bool Simulation::has_character(CharacterId id) const {
+bool Simulation::has_character(ObjectId id) const {
     return state_->has_character(id);
 }
 
-CharacterView Simulation::get_character(CharacterId id) const {
+CharacterView Simulation::get_character(ObjectId id) const {
     return state_->get_view(id);
 }
 
-std::uint32_t Simulation::count_falls(CharacterId id) const {
+std::uint32_t Simulation::count_falls(ObjectId id) const {
     return state_->get_count(id, kFallsName);
 }
 
-std::uint32_t Simulation::count_travels(CharacterId id) const {
+std::uint32_t Simulation::count_travels(ObjectId id) const {
     return state_->get_count(id, kTravels);
 }
 
@@ -1329,7 +1329,7 @@ std::vector<ObjectInfo> Simulation::get_held_objects(ObjectId holder) const {
     return state_->get_objects().get_held_objects(holder);
 }
 
-std::optional<ObjectId> Simulation::find_usable_object(CharacterId id) const {
+std::optional<ObjectId> Simulation::find_usable_object(ObjectId id) const {
     const Value* usable = get_value(id, "usable");
     const ObjectId* object = usable != nullptr ? std::get_if<ObjectId>(usable) : nullptr;
     return object != nullptr ? std::optional(*object) : std::nullopt;
@@ -1363,12 +1363,12 @@ Collisions Simulation::get_collisions() const {
     return state_->get_collisions();
 }
 
-std::optional<float> Simulation::measure_ground_below(CharacterId id, const world::Position& from,
+std::optional<float> Simulation::measure_ground_below(ObjectId id, const world::Position& from,
                                                       float reach) const {
     return state_->get_partition_of(id).measure_ground_below(from, reach);
 }
 
-float Simulation::measure_clear_distance(CharacterId id, const world::Position& from,
+float Simulation::measure_clear_distance(ObjectId id, const world::Position& from,
                                          world::Vec3 offset, float radius) const {
     return state_->get_partition_of(id).measure_clear_distance(from, offset, radius);
 }

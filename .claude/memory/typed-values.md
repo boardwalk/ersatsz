@@ -9,7 +9,7 @@ metadata:
 
 **Agreed list** ("Let's do your recommended list"), one type per commit:
 1. Object id: `sim::ObjectId` is a struct with `value`, done 2026-12-28. A place's id is the same type, so `places::PlaceId` is gone, and so is the wrapper `sim::ObjectRef`: a value holds an `ObjectId` directly.
-2. Character id and the player's saved number: one type, distinct from any object's id.
+2. Character id and the player's saved number: `sim::CharacterId`, done 2026-12-28. It converts to `ObjectId` by itself, because a character is an object, but not the other way. Inside the simulation "character" had meant any object with a body, walking objects included, so the simulation's inner workings and `has_character`/`get_character` take an `ObjectId`; only what is for players takes a `CharacterId`. Accounts list their characters with it too. `Welcome` still has both `number` and `character`, which are now the same value.
 3. Client and seat.
 4. Scripts version.
 5. Flat rectangles (claims, blocked ground, holes), which are 3D boxes with an ignored height today.

@@ -172,7 +172,7 @@ private:
     std::optional<world::Position> requested_feet_;
     // Set until the simulation first has the character.
     bool awaiting_character_ = false;
-    std::uint64_t character_number_;
+    sim::CharacterId character_number_;
     std::string name_;
     const world::Level& level_;
     const std::vector<world::Portal>& portals_;

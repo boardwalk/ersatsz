@@ -218,7 +218,7 @@ bool read_world(WorldState& state) {
 
 // Returns false if the record is damaged. `saved_out` stays empty if there is
 // none.
-bool read_player(const WorldState& state, std::uint64_t number,
+bool read_player(const WorldState& state, sim::CharacterId number,
                  std::optional<SavedPlayer>& saved_out) {
     const std::optional<std::string> bytes = state.store->get(make_key(kPlayerPrefix, number));
     if (!bytes) {
@@ -226,7 +226,7 @@ bool read_player(const WorldState& state, std::uint64_t number,
     }
     SavedPlayer saved;
     if (!read_record(*bytes, saved) || !places::is_valid(saved.player) ||
-        saved.player.number != number || saved.character.character.id.value != number ||
+        saved.player.number != number || saved.character.character.id != number ||
         !is_in_world(saved.character.character.position)) {
         logging::log_error(kLog, "could not read the saved player {}", number);
         return false;
@@ -235,8 +235,8 @@ bool read_player(const WorldState& state, std::uint64_t number,
     return true;
 }
 
-std::map<std::uint64_t, places::Trail> load_trails(const store::Store& store) {
-    std::map<std::uint64_t, places::Trail> trails;
+std::map<sim::CharacterId, places::Trail> load_trails(const store::Store& store) {
+    std::map<sim::CharacterId, places::Trail> trails;
     store.scan(kPlayerPrefix, [&](std::string_view, std::string_view bytes) {
         SavedPlayer saved;
         if (read_record(bytes, saved) && places::is_valid(saved.player)) {
@@ -305,8 +305,8 @@ public:
     [[nodiscard]] places::Places& get_places() override {
         return places_;
     }
-    [[nodiscard]] std::vector<std::uint64_t> get_players() const override {
-        std::vector<std::uint64_t> numbers;
+    [[nodiscard]] std::vector<sim::CharacterId> get_players() const override {
+        std::vector<sim::CharacterId> numbers;
         for (const std::unique_ptr<ActivePlayer>& active : host_.players_) {
             if (!active->out_of_world) {
                 numbers.push_back(active->player.number);
@@ -314,7 +314,8 @@ public:
         }
         return numbers;
     }
-    [[nodiscard]] std::optional<Planner::Player> find_player(std::uint64_t number) const override {
+    [[nodiscard]] std::optional<Planner::Player>
+    find_player(sim::CharacterId number) const override {
         for (const std::unique_ptr<ActivePlayer>& active : host_.players_) {
             if (active->player.number == number) {
                 return Planner::Player{
@@ -694,8 +695,8 @@ void Host::save_account(const account::Account& account) {
 }
 
 // Damaged records count too, so that they are not overwritten.
-std::uint64_t Host::get_new_number(const std::vector<CharacterInfo>& all) const {
-    std::uint64_t highest = all.empty() ? 0 : all.back().number;
+sim::CharacterId Host::get_new_number(const std::vector<CharacterInfo>& all) const {
+    std::uint64_t highest = all.empty() ? 0 : all.back().number.value;
     if (world_ && world_->store) {
         world_->store->scan(kPlayerPrefix, [&](std::string_view key, std::string_view) {
             std::uint64_t number = 0;
@@ -705,7 +706,7 @@ std::uint64_t Host::get_new_number(const std::vector<CharacterInfo>& all) const 
             return true;
         });
     }
-    return highest + 1;
+    return {highest + 1};
 }
 
 std::optional<std::string> Host::check_join(session::ClientId client, const Join& request,
@@ -895,15 +896,15 @@ void Host::handle_message(session::ClientId client, const session::ClientMessage
 
 void Host::join_player(session::ClientId client, const Join& request) {
     const std::vector<CharacterInfo> all = load_characters();
-    const auto find_character = [&](std::uint64_t number) {
+    const auto find_character = [&](sim::CharacterId number) {
         return std::ranges::find(all, number, &CharacterInfo::number);
     };
-    const std::uint64_t number = request.character.value_or(get_new_number(all));
+    const sim::CharacterId number = request.character.value_or(get_new_number(all));
     const auto seats_used = static_cast<std::size_t>(
         std::ranges::count_if(players_, [&](const auto& each) { return each->client == client; }));
     std::string name;
     std::optional<std::string> refusal = check_join(client, request, all, name);
-    if (number == 0 || number > kMaxCharacterNumber || seats_used >= kMaxSeats) {
+    if (!number || number.value > kMaxCharacterNumber || seats_used >= kMaxSeats) {
         refusal = std::string();
     }
     const bool in_use = find_character(number) != all.end() && find_character(number)->in_use;
@@ -926,7 +927,7 @@ void Host::join_player(session::ClientId client, const Join& request) {
     active->seat = request.seat;
     // The character's number is its id in the simulation, so it owns what it
     // holds.
-    active->character = {number};
+    active->character = number;
     active->player.number = number;
     active->player.name = name;
     active->kept.character = sim::make_character(active->character, {});
@@ -1021,7 +1022,7 @@ void Host::choose_start(ActivePlayer& active) {
     const std::optional<world::Cell> preferred = world_->start;
     for (int attempt = 0; attempt < kMaxStartAttempts; ++attempt) {
         const world::Cell from =
-            preferred.value_or(choose_start_cell(*map_, player.number, attempt));
+            preferred.value_or(choose_start_cell(*map_, player.number.value, attempt));
         const std::int32_t ground =
             land::get_ground_height(*level_.land, world::make_position({from.x, 0, from.z}));
         player.start = world::make_position(

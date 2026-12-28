@@ -1817,7 +1817,7 @@ void check_places() {
     const world::Cell hill = found.from;
     places::Places places;
     places::Player player;
-    player.number = 7;
+    player.number = {7};
     player.start = found.start;
     const Cell about(2 * kFurthest, 0, 2 * kFurthest);
     for (int wanted = 0; wanted < 2; ++wanted) {
@@ -1971,7 +1971,8 @@ void check_saving(const places::Places& places, places::Player player) {
                !record::read_value(*wrong_plan, not_a_place),
            "a value that is not a saved place is refused");
     const std::optional<places::Player> again = save_and_read(player);
-    expect(again && again->number == 7 && again->places_entered == player.places_entered &&
+    expect(again && again->number == sim::CharacterId{7} &&
+               again->places_entered == player.places_entered &&
                again->places_finished == player.places_finished &&
                again->trail.seconds_played == player.trail.seconds_played &&
                again->trail.stays.size() == player.trail.stays.size() &&

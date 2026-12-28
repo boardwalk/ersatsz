@@ -205,7 +205,7 @@ std::uint32_t Seat::get_world_view_mask() const {
 }
 
 std::string Seat::get_display_name() const {
-    return name_.empty() ? "player " + std::to_string(character_number_) : name_;
+    return name_.empty() ? "player " + std::to_string(character_number_.value) : name_;
 }
 
 void Seat::release_device(Device device) {

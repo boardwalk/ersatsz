@@ -147,7 +147,7 @@ private:
 };
 
 struct Player {
-    std::uint64_t number = 0;
+    sim::CharacterId number;
     std::string name;
     world::Position start;
     // Each once, in the order of the first visit.

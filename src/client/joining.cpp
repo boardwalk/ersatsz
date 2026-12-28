@@ -166,7 +166,7 @@ void Joining::fill_facts(interface::Facts& facts) const {
     }
     for (const game::CharacterInfo& character : joiner.characters) {
         joining.characters.push_back({
-            .number = character.number,
+            .number = character.number.value,
             .name = character.name,
             .done = character.places_finished,
             .played = character.seconds_played,
@@ -452,7 +452,7 @@ void Joining::close_page(Joiner& joiner) {
 
 void Joining::handle_account_request(Joiner& joiner, const interface::Request& request) {
     if (const auto* existing = std::get_if<interface::Join>(&request)) {
-        ask_to_join(joiner.device, joiner.seat, existing->character, {});
+        ask_to_join(joiner.device, joiner.seat, sim::CharacterId{existing->character}, {});
     } else if (std::holds_alternative<interface::NamePage>(request)) {
         open_page(joiner, Page::Name);
     } else if (const auto* created = std::get_if<interface::JoinNew>(&request)) {
@@ -462,7 +462,7 @@ void Joining::handle_account_request(Joiner& joiner, const interface::Request& r
 
 // Joins as an existing character, or a new one called `name`.
 void Joining::ask_to_join(std::optional<Device> device, session::Seat seat,
-                          std::optional<std::uint64_t> character, std::string name) {
+                          std::optional<sim::CharacterId> character, std::string name) {
     pending_joins_[seat] = device;
     state_.connection->ask(
         game::Join{.seat = seat, .character = character, .name = std::move(name)});

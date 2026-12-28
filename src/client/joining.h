@@ -123,7 +123,7 @@ private:
     void close_page(Joiner& joiner);
     void handle_account_request(Joiner& joiner, const interface::Request& request);
     void ask_to_join(std::optional<bindings::Device> device, session::Seat seat,
-                     std::optional<std::uint64_t> character, std::string name);
+                     std::optional<sim::CharacterId> character, std::string name);
     void handle_refusal(const game::JoinRefused& refusal);
 
     void log_in_with_saved(const Joiner& joiner, std::string_view name);

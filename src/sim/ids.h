@@ -24,12 +24,38 @@ struct ObjectId {
     }
 };
 
-// Saved and sent as its number.
+// The id of a player's character, which the host chooses. A character is an object too,
+// so this is its object id as well. It is also the number that a player's record has.
+struct CharacterId {
+    std::uint64_t value = 0;
+
+    constexpr auto operator<=>(const CharacterId&) const = default;
+    explicit constexpr operator bool() const {
+        return value != 0;
+    }
+    // NOLINTNEXTLINE(misc-explicit-constructor): every character is an object.
+    constexpr operator ObjectId() const {
+        return {value};
+    }
+    constexpr CharacterId operator+(std::uint64_t count) const {
+        return {value + count};
+    }
+};
+
+// Both are saved and sent as their numbers.
 [[nodiscard]] inline record::Value encode(ObjectId id) {
     return record::make_value(id.value);
 }
 
 [[nodiscard]] inline bool decode(const record::Value& value, ObjectId& id) {
+    return record::read_value(value, id.value);
+}
+
+[[nodiscard]] inline record::Value encode(CharacterId id) {
+    return record::make_value(id.value);
+}
+
+[[nodiscard]] inline bool decode(const record::Value& value, CharacterId& id) {
     return record::read_value(value, id.value);
 }
 
@@ -93,9 +119,15 @@ private:
 
 } // namespace sim
 
-// Written as its number.
+// Both are written as their numbers.
 template <> struct std::formatter<sim::ObjectId> : std::formatter<std::uint64_t> {
     auto format(sim::ObjectId id, std::format_context& context) const {
+        return std::formatter<std::uint64_t>::format(id.value, context);
+    }
+};
+
+template <> struct std::formatter<sim::CharacterId> : std::formatter<std::uint64_t> {
+    auto format(sim::CharacterId id, std::format_context& context) const {
         return std::formatter<std::uint64_t>::format(id.value, context);
     }
 };

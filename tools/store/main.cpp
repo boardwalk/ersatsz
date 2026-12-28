@@ -161,13 +161,13 @@ template <typename T> bool read_stored(const store::Store& store, std::string_vi
 }
 
 // The character's name and number.
-std::string get_character_label(const store::Store& store, std::uint64_t number) {
+std::string get_character_label(const store::Store& store, sim::CharacterId number) {
     const std::optional<std::string> bytes = store.get(std::format("player/{:010}", number));
     const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
     const record::Map* kept = value ? value->get_if<record::Map>() : nullptr;
     const record::Value* name = kept != nullptr ? kept->find("name") : nullptr;
     const std::string* text = name != nullptr ? name->get_if<std::string>() : nullptr;
-    const std::string numbered = "(" + std::to_string(number) + ")";
+    const std::string numbered = "(" + std::to_string(number.value) + ")";
     return text != nullptr && !text->empty() ? *text + " " + numbered : numbered;
 }
 
@@ -177,7 +177,7 @@ void print_account(const store::Store& store, const account::Account& account) {
         flags += " " + flag;
     }
     std::string characters;
-    for (const std::uint64_t number : account.characters) {
+    for (const sim::CharacterId number : account.characters) {
         characters += (characters.empty() ? " " : ", ") + get_character_label(store, number);
     }
     std::println("{}: flags:{}; characters:{}{}", account.name,

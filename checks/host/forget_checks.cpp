@@ -302,7 +302,7 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
         game::Login{.seat = 1, .name = "ann", .proof = {1, 2, 3}});
     host.get_link()->to_host.emplace_back(game::Join{
         .seat = 1,
-        .character = is_new ? std::nullopt : std::optional<std::uint64_t>(1),
+        .character = is_new ? std::nullopt : std::optional<sim::CharacterId>({1}),
         .name = is_new ? "Ann" : "",
     });
     const auto run = [&](int ticks) {

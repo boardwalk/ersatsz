@@ -121,7 +121,7 @@ bool FollowerWorld::replace_scripts(std::uint32_t version) {
 
 bool FollowerWorld::apply_change(const Change& change) {
     if (const auto* added = std::get_if<CharacterAdded>(&change)) {
-        const sim::CharacterId id = added->added.character.id;
+        const sim::ObjectId id = added->added.character.id;
         if (!sim::is_character(id) || simulation_->has_character(id)) {
             return false;
         }

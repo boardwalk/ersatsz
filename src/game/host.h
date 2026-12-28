@@ -172,7 +172,7 @@ private:
     [[nodiscard]] CommandResult run_command(const RemoveFlag& remove);
     [[nodiscard]] CommandResult update_flag(const std::string& name, const std::string& flag,
                                             bool on);
-    [[nodiscard]] std::uint64_t get_new_number(const std::vector<CharacterInfo>& all) const;
+    [[nodiscard]] sim::CharacterId get_new_number(const std::vector<CharacterInfo>& all) const;
     // Returns the reason a player may not join, which may be empty, or nothing
     // if they may. Sets `name` for a new character.
     [[nodiscard]] std::optional<std::string> check_join(session::ClientId client,
@@ -297,7 +297,7 @@ private:
     // In the order they joined.
     std::vector<std::unique_ptr<ActivePlayer>> players_;
     // The paths of saved players who are not playing.
-    std::map<std::uint64_t, places::Trail> absent_trails_;
+    std::map<sim::CharacterId, places::Trail> absent_trails_;
     // Declared last so that it is destroyed first: its background work reads
     // the land.
     class PlannerWorld;
