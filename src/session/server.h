@@ -17,6 +17,12 @@ namespace session {
 
 class Server;
 
+// The times a second that a host sends packets to each client. Below the tick rate,
+// several ticks share a packet, and a client hears of the others that much later.
+inline constexpr std::uint32_t kDefaultSendRate = 20;
+inline constexpr std::uint32_t kLowestSendRate = 5;
+inline constexpr std::uint32_t kHighestSendRate = timing::TickRate::kHighest;
+
 // The id of a client that has connected, which is never used again for another. Zero is
 // no client.
 struct ClientId {
@@ -70,6 +76,8 @@ public:
     // For characters that no player controls.
     virtual void add_inputs(game::Inputs& inputs) = 0;
     [[nodiscard]] virtual game::Rules get_rules() const = 0;
+    // From kLowestSendRate to kHighestSendRate.
+    [[nodiscard]] virtual std::uint32_t get_send_rate() const = 0;
     virtual void finish_tick() = 0;
 };
 
@@ -106,6 +114,10 @@ public:
         return game_->get_simulation();
     }
 
+    [[nodiscard]] std::uint32_t get_send_rate() const {
+        return game_->get_send_rate();
+    }
+
     // The game calls the functions from here on.
     void send(ClientId client, HostMessage message);
 
@@ -133,7 +145,10 @@ private:
         bool trusted = false;
         bool following = false;
         std::vector<game::PartId> held_parts;
-        std::map<game::Entity, game::Look> sent_looks;
+        // The inputs and rules of the last tick it was told, for the characters in its
+        // parts. A tick only has what differs from them.
+        game::Inputs told_inputs;
+        std::optional<game::Rules> told_rules;
         // The first few of changes_ were already in its FollowStarted.
         std::size_t known_changes = 0;
         bool resend = false;
@@ -157,7 +172,6 @@ private:
         timing::Tick last_input_tick;
         game::Input last_input;
         double last_input_time = 0.0; // the world time when it was used, in seconds
-        std::optional<game::Look> look;
     };
 
     [[nodiscard]] Client* find_client(ClientId client);
@@ -177,17 +191,6 @@ private:
     [[nodiscard]] TickUpdate begin_update(const Client& client,
                                           const std::vector<game::PartId>& old_parts) const;
     void finish_update(const Client& client, TickUpdate& update) const;
-    // The cameras of the players, by the part that each character is in. `order` is
-    // the player's place among all of them.
-    struct PlayerLook {
-        std::size_t order = 0;
-        CharacterLook look;
-    };
-    using PlayerLooks = std::map<game::PartId, std::vector<PlayerLook>>;
-    [[nodiscard]] PlayerLooks find_player_looks() const;
-    // Returns only what the client has not been sent yet.
-    [[nodiscard]] static std::vector<CharacterLook> take_changed_looks(Client& client,
-                                                                       const PlayerLooks& looks);
     void send_updates(std::vector<TickUpdate> updates, const game::Rules& rules);
 
     std::unique_ptr<Game> game_;

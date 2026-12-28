@@ -18,6 +18,8 @@ bool Replica::start(const FollowStarted& message) {
     }
     held_parts_ = message.held_parts;
     std::ranges::sort(held_parts_);
+    inputs_.clear();
+    rules_ = {};
     started_ = succeeded;
     return started_;
 }
@@ -71,7 +73,12 @@ bool Replica::apply_tick(const TickUpdate& update) {
     for (const game::Change& each : update.start_changes) {
         succeeded = apply_change(each) && succeeded;
     }
-    step(update.inputs, update.rules);
+    // The host only sends what differs from the tick before.
+    for (const auto& [character, input] : update.inputs) {
+        inputs_.insert_or_assign(character, input);
+    }
+    rules_ = update.rules.value_or(rules_);
+    step(inputs_, rules_);
     for (const game::Part& each : update.full_parts_after) {
         world_->put_part(each);
     }
@@ -85,6 +92,8 @@ std::uint64_t Replica::hash() const {
 bool Replica::copy_from(const Replica& other) {
     started_ = other.started_ && world_->copy_from(*other.world_);
     held_parts_ = other.held_parts_;
+    inputs_ = other.inputs_;
+    rules_ = other.rules_;
     return started_;
 }
 

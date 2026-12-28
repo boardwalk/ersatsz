@@ -296,7 +296,7 @@ void Seat::finish_tick(bool ticked) {
             }
         }
         // In a replay, take the look from the recording.
-        if (const std::optional<game::Look> look = connection_->find_look(character_id_)) {
+        if (const std::optional<Look> look = connection_->find_look(character_id_)) {
             const bool jumped = look->jumped && look != latest_look_;
             previous_look_ = jumped || !latest_look_ ? look : latest_look_;
             latest_look_ = look;
@@ -527,12 +527,12 @@ Seat::ViewPoint Seat::get_view_point() const {
         return {.eye = shot.eye, .aim = shot.aim, .extra_fov = shot.extra_fov};
     }
     constexpr float kWider = 10000.0F;
-    const game::Look& from = previous_look_ ? *previous_look_ : *latest_look_;
-    const game::Look& to = *latest_look_;
+    const Look& from = previous_look_ ? *previous_look_ : *latest_look_;
+    const Look& to = *latest_look_;
     const float t = std::clamp(tick_fraction_, 0.0F, 1.0F);
-    const auto blend = [&](const game::Spot& a, const game::Spot& b) {
-        const world::Position start = game::get_position(a);
-        return world::add_offset(start, world::get_offset(start, game::get_position(b)) * t);
+    const auto blend = [&](const Spot& a, const Spot& b) {
+        const world::Position start = get_position(a);
+        return world::add_offset(start, world::get_offset(start, get_position(b)) * t);
     };
     return {
         .eye = blend(from.eye, to.eye),
@@ -543,12 +543,12 @@ Seat::ViewPoint Seat::get_view_point() const {
     };
 }
 
-game::Look Seat::take_look() {
+Look Seat::take_look() {
     constexpr float kWider = 10000.0F;
     const ViewPoint shot = get_view_point();
     return {
-        .eye = game::make_spot(shot.eye),
-        .aim = game::make_spot(shot.aim),
+        .eye = make_spot(shot.eye),
+        .aim = make_spot(shot.aim),
         .extra_fov = static_cast<std::int16_t>(
             std::clamp(std::lround(shot.extra_fov * kWider), -32000L, 32000L)),
         .behind_portal = crossed_portal_.has_value(),

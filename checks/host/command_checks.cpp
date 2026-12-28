@@ -97,6 +97,13 @@ void check_commands(const std::shared_ptr<const land::MapLand>& map,
                "a command with a mistake is answered with an error and does nothing");
     }
 
+    expect(send_command(host, *ann, R"(["set_send_rate", {"per_second": 30}])") ==
+                   R"({"per_second": 30})" &&
+               host.get_send_rate() == 30 &&
+               send_command(host, *ann, R"(["set_send_rate", {"per_second": 2}])") == "error" &&
+               host.get_send_rate() == 30,
+           "an admin can change how often packets go to clients, within limits");
+
     const std::string all = send_command(host, *ann, R"(["list_commands", {}])");
     const std::optional<record::Value> listed = record::read_text(all);
     const auto* examples = listed ? listed->get_if<record::List>() : nullptr;

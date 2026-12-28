@@ -36,12 +36,13 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 38;
+constexpr std::uint64_t kFormat = 39;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kObjectsKey = "world/objects";
 constexpr std::string_view kTimeKey = "world/time";
 constexpr std::string_view kTickRateKey = "world/tick_rate";
+constexpr std::string_view kSendRateKey = "world/send_rate";
 constexpr std::string_view kPlacePrefix = "place/";
 constexpr std::string_view kPlaceColumnPrefix = "column_place/";
 constexpr std::string_view kPlaceMadePrefix = "place_made/";
@@ -192,6 +193,9 @@ bool read_world(WorldState& state) {
         std::uint32_t per_second = 0;
         good = good && read_record(*bytes, per_second);
         state.tick_rate = timing::TickRate(per_second);
+    }
+    if (const std::optional<std::string> bytes = state.store->get(kSendRateKey)) {
+        good = good && read_record(*bytes, state.send_rate);
     }
     // A new world has no number yet.
     const std::optional<std::string> realm = state.store->get(account::kRealmKey);
@@ -397,6 +401,7 @@ Host::Host(world::Level level, std::optional<WorldState> world,
         if (const std::optional<sim::ObjectsState> kept = std::exchange(world_->objects, {})) {
             simulation_->restore_objects(*kept);
         }
+        set_send_rate(world_->send_rate);
     }
     send_all_to_partitions(make_object_messages(level_, bot_));
     if (world_ && level_.land) {
@@ -496,6 +501,10 @@ void Host::set_tick_rate(timing::TickRate tick_rate) {
     });
     report_change(make_clock_change(), std::nullopt);
     logging::log_info(kLog, "the world now runs at {} ticks a second", tick_rate.get_per_second());
+}
+
+void Host::set_send_rate(std::uint32_t per_second) {
+    send_rate_ = std::clamp(per_second, session::kLowestSendRate, session::kHighestSendRate);
 }
 
 ClockSet Host::make_clock_change() const {
@@ -1133,6 +1142,7 @@ void Host::save() {
     batch.put(std::string(kTimeKey), encode_record(make_saved_time(simulation_->get_world_time())));
     batch.put(std::string(kTickRateKey),
               encode_record(simulation_->get_tick_rate().get_per_second()));
+    batch.put(std::string(kSendRateKey), encode_record(send_rate_));
     batch.put(std::string(kObjectsKey),
               encode_record(sim::unload_columns(simulation_->save().objects)));
     columns_->save(batch, simulation_->get_column_contents(), lost);

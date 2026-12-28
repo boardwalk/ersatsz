@@ -244,12 +244,12 @@ void Server::receive() {
     }
 }
 
-void Server::send() {
+void Server::send(std::uint64_t ticks) {
     for (const auto& [id, client] : clients_) {
         if (!client->connected || client->disconnected) {
             continue;
         }
-        for (const std::string& packet : client->connection.make_packets(now_)) {
+        for (const std::string& packet : client->connection.make_packets(now_, ticks)) {
             datagrams_->send(client->address, packet);
         }
     }

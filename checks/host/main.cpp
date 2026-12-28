@@ -23,6 +23,7 @@
 #include "net/datagrams.h"
 #include "physics/runtime.h"
 #include "place_checks.h"
+#include "quiet_checks.h"
 #include "record/cbor.h"
 #include "record/fields.h"
 #include "script_checks.h"
@@ -79,7 +80,6 @@ using hostcheck::measure_distance;
 using hostcheck::receive_all;
 using hostcheck::request_characters;
 using hostcheck::send_request;
-using hostcheck::sort_messages;
 using hostcheck::walk_square;
 
 // A floor of 20 by 10 metres, with the start near its west end.
@@ -676,12 +676,17 @@ void check_transport() {
         host.run_tick();
         hosting.send();
     }
+    const std::uint64_t sent_before = wires.sent[host_at];
     for (int tick = 0; tick < 120; ++tick) {
         turn(walk_square(tick, 25), walk_square(tick + 40, 30));
     }
     expect(one.ahead.get_stats().mismatches == 0 &&
                host.get_simulation().get_tick() - one.ahead.get_stats().confirmed < 20,
            "a client that was silent for a few seconds catches up");
+    // Two clients for two seconds, at the usual twenty times a second.
+    const std::uint64_t sent = wires.sent[host_at] - sent_before;
+    expect(sent >= 70 && sent <= 90,
+           "the host sends each client packets at its send rate, not one for each tick");
     // After ten seconds of silence, the client's players leave.
     two_there = false;
     for (int tick = 0; tick < 700; ++tick) {
@@ -746,102 +751,6 @@ void check_flying() {
     host.run_tick();
     expect(follower.is_in_step(host) && follower.ticks == 361,
            "the follower has the moved character in the same place");
-}
-
-// Takes every message off the link.
-std::size_t count_looks(session::Link& link) {
-    std::size_t looks = 0;
-    for (; !link.to_client.empty(); link.to_client.pop_front()) {
-        const session::HostMessage& each = link.to_client.front();
-        if (const auto* began = std::get_if<session::FollowStarted>(&each)) {
-            looks += began->looks.size();
-        } else if (const auto* ticked = std::get_if<session::TickUpdate>(&each)) {
-            looks += ticked->looks.size();
-        }
-    }
-    return looks;
-}
-
-// A look is not part of the simulation. The host passes it on to the clients
-// that hold the player's part, when it changes.
-void check_looks() {
-    session::Server host(
-        game::create_host(make_floor_level(), std::nullopt, nullptr, check::get_scripts(), false));
-    static_cast<void>(receive_all(host));
-    const Heard in =
-        send_request(host, game::Join{.seat = {1}, .character = std::nullopt, .name = {}});
-    if (in.welcomes.empty()) {
-        expect(false, "a player joins a level, to look at an object");
-        return;
-    }
-    const world::Position at =
-        host.get_simulation().get_character(in.welcomes.front().character).feet;
-    const world::Position eye = world::add_offset(at, {1.2345F, 2.5F, -4.0F});
-    expect(measure_distance(game::get_position(game::make_spot(eye)), eye) < 0.004F,
-           "a sent position is accurate to 1/256 m on each axis");
-    game::Look look{
-        .eye = game::make_spot(eye),
-        .aim = game::make_spot(at),
-        .extra_fov = 120,
-        .behind_portal = false,
-        .jumped = true,
-    };
-    static_cast<void>(send_request(host, session::LookUpdate{.seat = {1}, .look = look}));
-    host.run_tick();
-    host.get_link()->to_host.emplace_back(session::Follow{.resend = false});
-    // This client's player starts beside the first, so it should be sent the
-    // same look.
-    const std::shared_ptr<session::Link> other = host.connect();
-    other->to_host.emplace_back(session::Follow{.resend = false});
-    other->to_host.emplace_back(game::Join{.seat = {1}, .character = std::nullopt, .name = {}});
-    host.run_tick();
-    std::vector<session::CharacterLook> began;
-    std::size_t others = 0;
-    session::MessageReader reading("");
-    bool as_bytes = true;
-    const auto take = [&] {
-        others += count_looks(*other);
-        std::vector<session::CharacterLook> looks;
-        std::deque<session::HostMessage>& told = sort_messages(host.get_link()).following;
-        for (; !told.empty(); told.pop_front()) {
-            const session::HostMessage& each = told.front();
-            if (const auto* start = std::get_if<session::FollowStarted>(&each)) {
-                began = start->looks;
-            } else if (const auto* ticked = std::get_if<session::TickUpdate>(&each)) {
-                looks.insert(looks.end(), ticked->looks.begin(), ticked->looks.end());
-                const std::optional<session::HostMessage> back =
-                    reading.decode(session::encode_message(each));
-                const auto* read = back ? std::get_if<session::TickUpdate>(&*back) : nullptr;
-                as_bytes =
-                    as_bytes && read != nullptr && read->looks.size() == ticked->looks.size();
-                for (std::size_t i = 0; as_bytes && i < read->looks.size(); ++i) {
-                    as_bytes = read->looks[i].look == ticked->looks[i].look;
-                }
-            }
-        }
-        return looks;
-    };
-    const std::size_t since = take().size();
-    expect(began.size() == 1 && began.front().character == in.welcomes.front().character &&
-               began.front().look == look && since == 0,
-           "a new client is told how its players look, once until it changes");
-    look.aim = game::make_spot(world::add_offset(at, {0.5F, 0.0F, 0.0F}));
-    look.jumped = false;
-    const std::uint64_t hash = host.get_simulation().hash();
-    static_cast<void>(send_request(host, session::LookUpdate{.seat = {1}, .look = look}));
-    expect(host.get_simulation().hash() == hash, "how a player looks does not change the world");
-    host.run_tick();
-    const std::vector<session::CharacterLook> changed = take();
-    host.run_tick();
-    expect(changed.size() == 1 && changed.front().look == look && take().empty() && as_bytes,
-           "a changed look is sent once with the next tick, and is read back from bytes");
-    expect(host.count_players() == 2 && others == 2,
-           "a client is told how a player near its own looks, at first and after each change");
-    const Heard gone = send_request(host, game::Leave{.seat = {1}});
-    const Heard nobody = send_request(host, game::Leave{.seat = {1}});
-    expect(gone.left.size() == 1 && gone.left.front().seat == session::Seat{1} &&
-               nobody.left.empty(),
-           "a player who leaves is told so, and an empty seat is not");
 }
 
 void check_level() {
@@ -1542,14 +1451,6 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
            "one of the two is moved far away");
     mine.asked_of.clear();
     theirs.asked_of.clear();
-    const game::Look look{
-        .eye = game::make_spot(world::add_offset(start, {0.0F, 3.0F, -5.0F})),
-        .aim = game::make_spot(start),
-        .extra_fov = 0,
-        .behind_portal = false,
-        .jumped = false,
-    };
-    static_cast<void>(send_request(host, session::LookUpdate{.seat = {1}, .look = look}));
     ticks(60, sim::make_push_input(0.0F, 1.0F));
     const bool apart_now =
         std::ranges::none_of(mine.replica->get_held_parts(), [&](game::PartId part) {
@@ -1561,17 +1462,15 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
            "host there");
     expect(mine.has_character(one) && !mine.has_character(two) && theirs.has_character(two) &&
                !theirs.has_character(one) && !mine.asked_of.contains(two) &&
-               !theirs.asked_of.contains(one) && mine.looks_of.contains(one) &&
-               !theirs.looks_of.contains(one),
-           "each client is told nothing about the other's character or how its player looks");
+               !theirs.asked_of.contains(one),
+           "each client is told nothing about the other's character");
     expect(!mine.has_all(host) && !theirs.has_all(host), "only the host has both parts");
 
     put(world::add_offset(host.get_simulation().get_character(one).feet, {300.0F, 0.0F, 0.0F}));
     ticks(10);
-    expect(
-        mine.is_in_step(host) && theirs.is_in_step(host) && mine.has_character(two) &&
-            theirs.has_character(one) && theirs.looks_of.contains(one),
-        "when the players are near again, each client has both parts and the other player's look");
+    expect(mine.is_in_step(host) && theirs.is_in_step(host) && mine.has_character(two) &&
+               theirs.has_character(one),
+           "when the players are near again, each client has both parts");
 
     put(world::add_offset(far_east, {0.0F, 0.0F, 6.0F}));
     ticks(10);
@@ -1610,11 +1509,11 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
 int run(const char* map_path) {
     const physics::Runtime runtime;
     check_level();
-    check_looks();
     check_recipes();
     hostcheck::check_scripts_sent();
     hostcheck::check_scripts_switched();
     hostcheck::check_waiting_for_scripts();
+    hostcheck::check_quiet_ticks();
     check_resent_ticks();
     check_shared_level();
     check_used_once();

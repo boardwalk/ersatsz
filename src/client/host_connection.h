@@ -1,5 +1,6 @@
 #pragma once
 
+#include "client/look.h"
 #include "client/stage.h"
 #include "net/noise.h"
 #include "session/link.h"
@@ -30,12 +31,12 @@ public:
     // Excludes messages that only advance the simulation.
     [[nodiscard]] virtual std::vector<session::HostMessage> take_messages() = 0;
 
-    // The looks do not affect the simulation.
+    // The looks are only recorded. The host is not told them.
     virtual void run_tick(const std::map<session::Seat, game::Input>& asked,
-                          const std::map<session::Seat, game::Look>& looks) = 0;
+                          const std::map<session::Seat, Look>& looks) = 0;
 
     // Only known when replaying a recording.
-    [[nodiscard]] virtual std::optional<game::Look> find_look(game::Entity /*character*/) const {
+    [[nodiscard]] virtual std::optional<Look> find_look(game::Entity /*character*/) const {
         return std::nullopt;
     }
 

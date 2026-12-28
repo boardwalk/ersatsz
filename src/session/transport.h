@@ -28,7 +28,8 @@ public:
     HostTransport(Server& host, std::unique_ptr<net::Datagrams> datagrams, std::uint64_t seed,
                   const net::KeyPair& own);
 
-    // Call these before and after each tick.
+    // Call these before and after each tick. Packets only leave at the host's send
+    // rate, with the messages of the ticks since the last ones.
     void receive();
     void send();
 
@@ -40,6 +41,9 @@ private:
     Server& host_;
     net::Server server_;
     std::map<std::uint64_t, std::shared_ptr<Link>> links_;
+    // The world time when packets leave next, in seconds, and the ticks waiting.
+    double next_send_time_ = 0.0;
+    std::uint64_t unsent_ticks_ = 0;
 };
 
 // A link to a host on another machine.

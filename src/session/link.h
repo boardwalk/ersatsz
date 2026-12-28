@@ -15,7 +15,7 @@ struct Link {
 // These are soon out of date, and are sent again or replaced by newer ones.
 // All others arrive in order.
 [[nodiscard]] inline bool can_be_lost(const ClientMessage& message) {
-    return std::holds_alternative<Input>(message) || std::holds_alternative<LookUpdate>(message) ||
+    return std::holds_alternative<Input>(message) ||
            std::holds_alternative<FollowProgress>(message);
 }
 [[nodiscard]] inline bool can_be_lost(const HostMessage& message) {

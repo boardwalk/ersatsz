@@ -57,13 +57,8 @@ std::vector<HostMessage> Predictor::receive_messages() {
             if (!confirmed_->start(*started) || !predicted_->copy_from(*confirmed_)) {
                 stats_.mismatches += 1;
             }
-            last_confirmed_ = {};
             pending_updates_.clear();
             predicted_hashes_.clear();
-            looks_.clear();
-            for (const CharacterLook& look : started->looks) {
-                looks_[look.character] = look.look;
-            }
             continue;
         } else if (std::holds_alternative<FollowStopped>(message)) {
             pending_updates_.clear();
@@ -115,14 +110,10 @@ void Predictor::apply_updates() {
         if (!confirmed_->apply_tick(update)) {
             stats_.mismatches += 1;
         }
-        last_confirmed_ = {.inputs = update.inputs, .rules = update.rules};
         if (update.ticks_early) {
             min_ticks_early_ =
                 std::min(min_ticks_early_.value_or(*update.ticks_early), *update.ticks_early);
             samples_ += 1;
-        }
-        for (const CharacterLook& look : update.looks) {
-            looks_[look.character] = look.look;
         }
         own_inputs_.erase(own_inputs_.begin(), own_inputs_.upper_bound(update.tick));
         predicted_hashes_.erase(predicted_hashes_.begin(),
@@ -148,11 +139,12 @@ void Predictor::redo_predictions() {
 }
 
 Predictor::TickInputs Predictor::predict_inputs(timing::Tick tick) const {
-    TickInputs guess{.inputs = {}, .rules = last_confirmed_.rules};
+    TickInputs guess{.inputs = {}, .rules = confirmed_->get_rules()};
+    const game::Inputs& last_inputs = confirmed_->get_inputs();
     const auto own = own_inputs_.find(tick);
     for (const game::Entity id : predicted_->get_simulation().get_characters()) {
-        const auto last_input = last_confirmed_.inputs.find(id);
-        game::Input input = last_input == last_confirmed_.inputs.end()
+        const auto last_input = last_inputs.find(id);
+        game::Input input = last_input == last_inputs.end()
                                 ? game::Input{}
                                 : game::predict_input(last_input->second);
         const auto seat = seats_.find(id);

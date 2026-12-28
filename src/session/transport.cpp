@@ -75,7 +75,18 @@ void HostTransport::send() {
             }
         }
     }
-    server_.send();
+    const game::Simulation& simulation = host_.get_simulation();
+    const double now = simulation.get_world_time();
+    const double interval = 1.0 / host_.get_send_rate();
+    unsent_ticks_ += 1;
+    // Half a tick early counts, because times are sums of fractions. A time far off is
+    // left from another rate or another world.
+    if (now + (simulation.get_tick_rate().get_seconds() / 2.0) < next_send_time_ &&
+        next_send_time_ <= now + interval) {
+        return;
+    }
+    next_send_time_ = std::max(next_send_time_ + interval, now);
+    server_.send(std::exchange(unsent_ticks_, 0));
 }
 
 ClientTransport::ClientTransport(std::unique_ptr<net::Datagrams> datagrams,

@@ -31,15 +31,26 @@ A `TickUpdate` covers only the parts that the client holds. It is applied in thi
 3. `full_parts`: replace these parts completely. They are new to the client, or a change to them also involved a part that it does not hold.
 4. `empty_parts`: start holding these parts, which have nothing in them yet.
 5. `start_changes`: apply what the host changed as the tick began, such as columns that woke and ids that were granted.
-6. Step the simulation with `inputs` and `rules`.
+6. Step the simulation with `inputs` and `rules`. The update has only the inputs and rules that differ from the tick before, and the client keeps the rest (`Replica`). A character that comes into the client's parts is told whole.
 7. `full_parts_after`: replace these parts, because something entered them from a part that the client does not hold.
 8. Compare with `hash`, which covers the parts held. A difference is always a bug.
 
-`looks` has the cameras of players in those parts, where they changed. They are not part of the simulation.
+Cameras are not part of the simulation, and the host is never told where they are. Only the camera's direction is, as part of a player's input. A client records its own players' cameras for its replays (`client::Tape`), so a recording cannot be replayed from another player's point of view.
+
+Fields with nothing in them are left out, so a tick in which nothing changes is its number and its hash: about 36 bytes before compression.
+
+## How often the host sends
+
+Every tick still has its own `TickUpdate`, but packets leave for each client only 20 times a second (`session::kDefaultSendRate`), with all the ticks since the last ones. At 60 ticks a second, three ticks share a packet.
+
+- A client's own characters feel the same, because it predicts them. It hears what others do up to one interval later, 33 ms at the usual rates, and corrects a wrong guess over that many more ticks.
+- The rate is saved with the world (`world/send_rate`), and an admin changes it while the world runs with the command `set_send_rate` ([commands.md](commands.md)). Clients need not be told. At the tick rate or above, packets leave every tick.
+- Acknowledgements and resent pieces wait for the same moment (`HostTransport::send`). So the round trip that each end measures includes the wait.
+- Clients still send every tick, because an input must arrive before its tick.
 
 ## Lost messages
 
-`Input`, `LookUpdate`, `FollowProgress` and `TickUpdate` can be lost or arrive out of order, because each is soon out of date. Everything else arrives, in order.
+`Input`, `FollowProgress` and `TickUpdate` can be lost or arrive out of order, because each is soon out of date. Everything else arrives, in order.
 
 - Clients send the inputs of the last few ticks every time.
 - Clients report the ticks they have in `FollowProgress`. The host sends a tick again if the report takes longer than the round trip it has measured, with a little to spare. So when nothing is lost, every tick is sent once.

@@ -11,8 +11,7 @@
 
 namespace session {
 
-// `confirmed` and `predicted` are ticks. Mismatches are ticks that differed
-// from the host's, which is always a bug.
+// Mismatches are ticks that differed from the host's, which is always a bug.
 struct PredictionStats {
     timing::Tick confirmed;
     timing::Tick predicted;
@@ -31,16 +30,12 @@ public:
     // Corrects wrong predictions. Returns the messages that are for the game.
     [[nodiscard]] std::vector<HostMessage> receive_messages();
 
-    // Usually predicts one tick. Sometimes it predicts more or none, to stay
-    // just far enough ahead of the host.
+    // Predicts one tick, or more or none to stay just far enough ahead of the host.
     void run_tick(const std::map<Seat, game::Input>& inputs);
 
     // The predicted simulation, or null until the host has sent one.
     [[nodiscard]] const game::Simulation* get_simulation() const;
     [[nodiscard]] const game::Simulation* get_confirmed_simulation() const;
-    [[nodiscard]] const std::map<game::Entity, game::Look>& get_looks() const {
-        return looks_;
-    }
 
     [[nodiscard]] PredictionStats get_stats() const;
 
@@ -64,13 +59,11 @@ private:
     std::map<timing::Tick, TickUpdate> pending_updates_;
     timing::Tick newest_tick_;
     std::map<game::Entity, Seat> seats_;
-    std::map<game::Entity, game::Look> looks_;
     // Inputs of this client's players, by tick.
     std::map<timing::Tick, std::map<Seat, game::Input>> own_inputs_;
     std::map<timing::Tick, std::uint64_t> predicted_hashes_;
     // Inputs from ticks when nothing was predicted.
     std::map<Seat, game::Input> unsent_inputs_;
-    TickInputs last_confirmed_;
     bool mispredicted_ = false;
     // The lowest number that the host reported lately, from this many reports.
     std::optional<std::int64_t> min_ticks_early_;

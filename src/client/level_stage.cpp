@@ -263,7 +263,7 @@ public:
     void run_tick() override {
         joining_.send_finished_proof();
         std::map<session::Seat, sim::Input> inputs;
-        std::map<session::Seat, game::Look> looks;
+        std::map<session::Seat, Look> looks;
         for (const std::unique_ptr<Seat>& seat : seats_) {
             if (const std::optional<sim::Input> input = seat->begin_tick()) {
                 inputs[seat->get_seat()] = *input;

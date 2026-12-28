@@ -33,6 +33,20 @@ struct FieldWriter {
     template <typename T> void operator()(std::string_view name, const T& field) {
         map.set(std::string(name), make_value(field));
     }
+
+    // Leaves the field out while it is empty, which is what a reader takes a missing
+    // one for. For messages that are sent very often.
+    template <typename T> void add_unless_empty(std::string_view name, const T& field) {
+        if (!std::empty(field)) {
+            (*this)(name, field);
+        }
+    }
+    template <typename T>
+    void add_unless_empty(std::string_view name, const std::optional<T>& field) {
+        if (field) {
+            (*this)(name, field);
+        }
+    }
 };
 
 struct FieldReader {
@@ -43,6 +57,10 @@ struct FieldReader {
         if (const Value* found = map.find(name)) {
             valid = read_value(*found, field) && valid;
         }
+    }
+
+    template <typename T> void add_unless_empty(std::string_view name, T& field) {
+        (*this)(name, field);
     }
 };
 

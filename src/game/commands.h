@@ -21,6 +21,10 @@ struct SetTickRate {
     static constexpr std::string_view kName = "set_tick_rate";
     std::uint32_t per_second = timing::TickRate::kDefault;
 };
+struct SetSendRate {
+    static constexpr std::string_view kName = "set_send_rate";
+    std::uint32_t per_second = 0;
+};
 struct ReloadScripts {
     static constexpr std::string_view kName = "reload_scripts";
 };
@@ -35,10 +39,14 @@ struct RemoveFlag {
     std::string flag;
 };
 
-using AdminCommand = std::variant<ListCommands, SetTickRate, ReloadScripts, SetFlag, RemoveFlag>;
+using AdminCommand =
+    std::variant<ListCommands, SetTickRate, SetSendRate, ReloadScripts, SetFlag, RemoveFlag>;
 
 template <typename Fields> void describe(Fields& /*fields*/, ListCommands& /*list*/) {}
 template <typename Fields> void describe(Fields& fields, SetTickRate& set) {
+    fields("per_second", set.per_second);
+}
+template <typename Fields> void describe(Fields& fields, SetSendRate& set) {
     fields("per_second", set.per_second);
 }
 template <typename Fields> void describe(Fields& /*fields*/, ReloadScripts& /*reload*/) {}

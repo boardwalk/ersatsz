@@ -98,6 +98,16 @@ Host::CommandResult Host::run_command(const SetTickRate& set) {
     return record::make_value(set);
 }
 
+Host::CommandResult Host::run_command(const SetSendRate& set) {
+    if (set.per_second < session::kLowestSendRate || set.per_second > session::kHighestSendRate) {
+        return std::unexpected(std::format("the send rate must be from {} to {}",
+                                           session::kLowestSendRate, session::kHighestSendRate));
+    }
+    set_send_rate(set.per_second);
+    logging::log_info(kLog, "packets now go to each client {} times a second", set.per_second);
+    return record::make_value(set);
+}
+
 Host::CommandResult Host::run_command(const ReloadScripts& /*reload*/) {
     if (coming_scripts_) {
         return std::unexpected("the last new scripts are not in use yet; try again in a second");

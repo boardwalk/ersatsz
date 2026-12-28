@@ -71,12 +71,6 @@ void append_to_tape(std::optional<Tape>& tape, const session::Link& link) {
     }
 }
 
-void send_looks(session::Link& link, const std::map<session::Seat, game::Look>& looks) {
-    for (const auto& [seat, look] : looks) {
-        link.to_host.emplace_back(session::LookUpdate{.seat = seat, .look = look});
-    }
-}
-
 // Draws straight from the host's simulation. When recording it also follows
 // the host as a remote client would, to get the messages to record.
 class LocalConnection final : public HostConnection {
@@ -109,7 +103,7 @@ public:
     }
 
     void run_tick(const std::map<session::Seat, game::Input>& asked,
-                  const std::map<session::Seat, game::Look>& looks) override {
+                  const std::map<session::Seat, Look>& looks) override {
         if (tape_) {
             tape_->begin_tick();
         }
@@ -117,7 +111,6 @@ public:
             host_->get_link()->to_host.emplace_back(
                 session::Input{.seat = seat, .input = input, .tick = {}});
         }
-        send_looks(*host_->get_link(), looks);
         if (pacer_) {
             pacer_->wait(host_->get_simulation().get_tick_rate());
         }
@@ -130,6 +123,7 @@ public:
         }
         take_link_messages();
         if (tape_) {
+            tape_->add_looks(looks);
             tape_->end_tick();
         }
     }
@@ -225,13 +219,12 @@ public:
     }
 
     void run_tick(const std::map<session::Seat, game::Input>& asked,
-                  const std::map<session::Seat, game::Look>& looks) override {
+                  const std::map<session::Seat, Look>& looks) override {
         if (tape_) {
             tape_->begin_tick();
         }
         append_to_tape(tape_, *lag_.get_link());
         messages_.append_range(std::views::as_rvalue(ahead_.receive_messages()));
-        send_looks(*lag_.get_link(), looks);
         ahead_.run_tick(asked);
         lag_.advance();
         if (pacer_) {
@@ -245,7 +238,8 @@ public:
             remote_clients_->send();
         }
         if (tape_) {
-            tape_->add_prediction(asked, looks);
+            tape_->add_prediction(asked);
+            tape_->add_looks(looks);
             tape_->end_tick();
         }
     }
@@ -373,7 +367,7 @@ public:
     }
 
     void run_tick(const std::map<session::Seat, game::Input>& asked,
-                  const std::map<session::Seat, game::Look>& looks) override {
+                  const std::map<session::Seat, Look>& looks) override {
         if (keep_time_) {
             pacer_.wait(has_simulation() ? get_tick_rate() : timing::TickRate());
         }
@@ -383,14 +377,14 @@ public:
         joining_.receive();
         append_to_tape(tape_, *joining_.get_link());
         messages_.append_range(std::views::as_rvalue(ahead_.receive_messages()));
-        send_looks(*joining_.get_link(), looks);
         ahead_.run_tick(asked);
         if (has_simulation()) {
             joining_.set_tick_rate(get_tick_rate());
         }
         joining_.send();
         if (tape_) {
-            tape_->add_prediction(asked, looks);
+            tape_->add_prediction(asked);
+            tape_->add_looks(looks);
             tape_->end_tick();
         }
     }
@@ -473,7 +467,7 @@ public:
     }
 
     void run_tick(const std::map<session::Seat, game::Input>& /*asked*/,
-                  const std::map<session::Seat, game::Look>& /*looks*/) override {
+                  const std::map<session::Seat, Look>& /*looks*/) override {
         play_between_ticks();
         if (!queue_.empty()) {
             play_tick();
@@ -484,17 +478,15 @@ public:
         return *ahead_.get_simulation();
     }
 
-    // Prefer the look a local player predicted with: the host's copy arrived
-    // later.
-    [[nodiscard]] std::optional<game::Look> find_look(game::Entity character) const override {
+    // Only the recorder's own players have one.
+    [[nodiscard]] std::optional<Look> find_look(game::Entity character) const override {
         if (const auto seat = seats_.find(character); seat != seats_.end()) {
-            if (const auto said = predicted_looks_.find(seat->second);
-                said != predicted_looks_.end()) {
+            if (const auto said = recorded_looks_.find(seat->second);
+                said != recorded_looks_.end()) {
                 return said->second;
             }
         }
-        const auto told = ahead_.get_looks().find(character);
-        return told == ahead_.get_looks().end() ? std::nullopt : std::optional(told->second);
+        return std::nullopt;
     }
 
     [[nodiscard]] std::vector<std::string> get_status() const override {
@@ -557,8 +549,9 @@ private:
             } else if (const TapePrediction* ahead = std::get_if<TapePrediction>(&item)) {
                 process_messages();
                 ahead_.run_tick(ahead->inputs);
-                for (const auto& [seat, look] : ahead->looks) {
-                    predicted_looks_[seat] = look;
+            } else if (const TapeLooks* looked = std::get_if<TapeLooks>(&item)) {
+                for (const auto& [seat, look] : looked->looks) {
+                    recorded_looks_[seat] = look;
                 }
             } else if (std::holds_alternative<TapeEnd>(item)) {
                 break;
@@ -586,7 +579,7 @@ private:
     bool unreadable_ = false;
     // Seats of the client's user_folder characters.
     std::map<game::Entity, session::Seat> seats_;
-    std::map<session::Seat, game::Look> predicted_looks_;
+    std::map<session::Seat, Look> recorded_looks_;
 };
 
 } // namespace

@@ -13,10 +13,6 @@
 // (record/fields.h). The names of fields and types are part of the format.
 namespace game {
 
-// Encoded as a list of numbers, since one is sent every tick.
-[[nodiscard]] record::Value encode(const Look& look);
-[[nodiscard]] bool decode(const record::Value& value, Look& look);
-
 // The receiver builds the level from its recipe (MessageRestorer).
 [[nodiscard]] record::Value encode(const WorldInfo& world);
 [[nodiscard]] bool decode(const record::Value& value, WorldInfo& world);

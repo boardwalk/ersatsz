@@ -44,6 +44,13 @@ public:
     [[nodiscard]] const std::vector<game::PartId>& get_held_parts() const {
         return held_parts_;
     }
+    // Of the last tick applied. The inputs may include characters that have left.
+    [[nodiscard]] const game::Inputs& get_inputs() const {
+        return inputs_;
+    }
+    [[nodiscard]] const game::Rules& get_rules() const {
+        return rules_;
+    }
     // Of the held parts, as the host sends it with each tick.
     [[nodiscard]] std::uint64_t hash() const;
 
@@ -52,6 +59,8 @@ private:
     bool started_ = false;
     // Lowest first.
     std::vector<game::PartId> held_parts_;
+    game::Inputs inputs_;
+    game::Rules rules_;
 };
 
 } // namespace session

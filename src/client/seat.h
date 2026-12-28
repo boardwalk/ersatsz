@@ -90,7 +90,7 @@ public:
     [[nodiscard]] render::Scene build_scene() const;
 
     // The view to send to the host with the next tick.
-    [[nodiscard]] game::Look take_look();
+    [[nodiscard]] Look take_look();
 
     [[nodiscard]] std::vector<std::string> get_status() const;
     void set_camera(float yaw, float pitch, float distance);
@@ -207,8 +207,8 @@ private:
     bool look_jumped_ = false;
     bool leave_requested_ = false;
     // The recorded looks of the last two ticks, in a replay.
-    std::optional<game::Look> previous_look_;
-    std::optional<game::Look> latest_look_;
+    std::optional<Look> previous_look_;
+    std::optional<Look> latest_look_;
     bool replay_jumped_ = false;
 
     world::Position focus_;

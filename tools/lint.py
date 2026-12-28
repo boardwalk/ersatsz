@@ -32,7 +32,7 @@ SESSION_FILES = ["src/session/*.h", "src/session/*.cpp", "src/client/host_connec
 SEAM_HEADERS = {"game/seam.h", "game/simulation_types.h", "game/encoding.h"}
 SEAM_NAMES = {
     "Input", "Inputs", "Rules", "Snapshot", "Entity", "Simulation", "Runtime",
-    "PartId", "Part", "get_part", "merge_inputs", "predict_input", "make_sample_input", "Change", "Look",
+    "PartId", "Part", "get_part", "merge_inputs", "predict_input", "make_sample_input", "Change",
     "FollowerWorld",
     "create_follower_world", "prepare_follower_world", "can_encode", "MessageRestorer", "encode", "decode",
 }  # fmt: skip
@@ -164,7 +164,7 @@ MAX_LINES = 1000
 LINE_CEILINGS = {
     "src/render/renderer.cpp": 2950,
     "checks/world/main.cpp": 2050,
-    "checks/host/main.cpp": 1700,
+    "checks/host/main.cpp": 1600,
     "build.py": 1150,
     "assets/interface/ui.luau": 1650,
     "src/game/host.cpp": 1250,

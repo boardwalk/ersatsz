@@ -13,6 +13,7 @@ The first argument is the server, with `:PORT` if it is not the usual one. The s
 |---|---|
 | `["list_commands", {}]` | Lists every command, with examples of its fields. |
 | `["set_tick_rate", {"per_second": 30}]` | Changes the tick rate for everyone. The world keeps it. See [simulation.md](simulation.md), Tick rate. |
+| `["set_send_rate", {"per_second": 20}]` | Changes how often the host sends packets to each client, from 5 to 120 times a second. The world keeps it. See [session.md](session.md), How often the host sends. |
 | `["reload_scripts", {}]` | Changes to the scripts in the server's files. See [running.md](running.md). |
 | `["set_flag", {"account": "ann", "flag": "admin"}]` | Gives an account a flag. |
 | `["remove_flag", {"account": "ann", "flag": "admin"}]` | Takes it away. |

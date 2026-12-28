@@ -417,11 +417,11 @@ std::string Connection::make_goodbye() {
     return make_packet(frames.take());
 }
 
-std::vector<std::string> Connection::make_packets(std::uint64_t now) {
+std::vector<std::string> Connection::make_packets(std::uint64_t now, std::uint64_t ticks) {
     resend_lost_pieces(now);
     const bool is_silent = now >= last_sent_ + tick_rate_.convert_to_ticks(kKeepAliveSeconds);
     std::vector<std::string> packets;
-    while (packets.size() < kMaxPacketsPerTick) {
+    while (packets.size() < kMaxPacketsPerTick * ticks) {
         Writer frames;
         if (newest_received_ != 0) {
             frames.write_u8(kAcknowledgementFrame);

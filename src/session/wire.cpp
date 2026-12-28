@@ -11,20 +11,6 @@
 
 namespace session {
 
-record::Value encode(const CharacterLook& look) {
-    record::List list;
-    list.items.push_back(record::make_value(look.character));
-    list.items.push_back(game::encode(look.look));
-    return record::Value(std::move(list));
-}
-
-bool decode(const record::Value& value, CharacterLook& look) {
-    const auto* list = value.get_if<record::List>();
-    return list != nullptr && list->items.size() == 2 &&
-           record::read_value(list->items[0], look.character) &&
-           game::decode(list->items[1], look.look);
-}
-
 std::string encode_message(const ClientMessage& message) {
     return record::write_cbor(record::make_variant_value(message));
 }
@@ -60,10 +46,10 @@ std::string build_wire_dictionary() {
     // have the names of the controls.
     TickUpdate update;
     update.inputs[{1}] = game::make_sample_input();
+    update.ticks_early = 2;
     all += encode_message(HostMessage(update));
     all += encode_message(
         ClientMessage(Input{.seat = {1}, .input = game::make_sample_input(), .tick = {}}));
-    all += encode_message(ClientMessage(LookUpdate{}));
     all += encode_message(ClientMessage(FollowProgress{}));
     return all;
 }

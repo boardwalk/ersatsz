@@ -129,9 +129,6 @@ struct Follower {
                 for (const auto& [character, input] : ticked->inputs) {
                     asked_of.insert(character);
                 }
-                for (const session::CharacterLook& looking : ticked->looks) {
-                    looks_of.insert(looking.character);
-                }
             }
         }
         // Each tick was compared by its hash. The host's current state may
@@ -196,10 +193,8 @@ struct Follower {
     int ticks = 0;
     // The tick at which it was told of each place that may come.
     std::map<sim::ObjectId, int> announced_at;
-    // The characters it was told the input of, and those it was told the look
-    // of.
+    // The characters it was told the input of.
     std::set<sim::CharacterId> asked_of;
-    std::set<sim::CharacterId> looks_of;
 };
 
 } // namespace hostcheck

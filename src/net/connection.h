@@ -68,7 +68,8 @@ public:
     bool receive(std::string_view datagram, std::uint64_t now);
 
     // Returns a limited number, so large messages take several ticks.
-    [[nodiscard]] std::vector<std::string> make_packets(std::uint64_t now);
+    // `ticks` is how many ticks these packets are for, which allows as many more.
+    [[nodiscard]] std::vector<std::string> make_packets(std::uint64_t now, std::uint64_t ticks = 1);
 
     [[nodiscard]] std::uint64_t get_last_heard() const {
         return last_heard_;

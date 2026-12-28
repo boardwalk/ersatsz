@@ -62,6 +62,7 @@ struct WorldState {
     std::optional<sim::ObjectsState> objects;
     double time = 0.0; // world time, in seconds
     timing::TickRate tick_rate;
+    std::uint32_t send_rate = session::kDefaultSendRate;
     std::unique_ptr<store::Store> store;
     std::unique_ptr<places::PlaceStorage> stored_places;
     // The places added since the last save, and since the world was opened.
@@ -113,6 +114,8 @@ public:
     }
     // For everyone, from the next tick on. A saved world keeps it.
     void set_tick_rate(timing::TickRate tick_rate);
+    // Packets go to each client this often. A saved world keeps it.
+    void set_send_rate(std::uint32_t per_second);
     // On a host with a saved world, a seat must log in before it can list or
     // play characters.
     void add_client(session::ClientId client) override;
@@ -127,6 +130,9 @@ public:
     find_parts_in_reach(const std::vector<std::vector<Entity>>& players) const override;
     void add_inputs(Inputs& inputs) override;
     [[nodiscard]] Rules get_rules() const override;
+    [[nodiscard]] std::uint32_t get_send_rate() const override {
+        return send_rate_;
+    }
     void finish_tick() override;
 
 private:
@@ -177,6 +183,7 @@ private:
     void handle_command(session::ClientId client, const Command& message);
     [[nodiscard]] static CommandResult run_command(const ListCommands& list);
     [[nodiscard]] CommandResult run_command(const SetTickRate& set);
+    [[nodiscard]] CommandResult run_command(const SetSendRate& set);
     [[nodiscard]] CommandResult run_command(const ReloadScripts& reload);
     [[nodiscard]] CommandResult run_command(const SetFlag& set);
     [[nodiscard]] CommandResult run_command(const RemoveFlag& remove);
@@ -316,6 +323,7 @@ private:
     mutable std::vector<PartId> grouped_columns_;
     mutable ColumnGroups column_groups_;
     std::uint64_t ticks_since_save_ = 0;
+    std::uint32_t send_rate_ = session::kDefaultSendRate;
     physics::Runtime runtime_;
     std::map<std::string, LoginDelay, std::less<>> login_delays_;
     std::unique_ptr<ColumnStore> columns_;

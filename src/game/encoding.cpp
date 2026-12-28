@@ -114,48 +114,4 @@ bool decode(const record::Value& value, Login& login) {
     return true;
 }
 
-record::Value encode(const Look& look) {
-    record::List list;
-    const auto put = [&](std::int64_t whole) { list.items.push_back(record::make_value(whole)); };
-    for (const Spot* spot : {&look.eye, &look.aim}) {
-        put(spot->sector.x);
-        put(spot->sector.y);
-        put(spot->sector.z);
-        put(spot->x);
-        put(spot->y);
-        put(spot->z);
-    }
-    put(look.extra_fov);
-    put((look.behind_portal ? 1 : 0) + (look.jumped ? 2 : 0) + (look.map_open ? 4 : 0));
-    return record::Value(std::move(list));
-}
-
-bool decode(const record::Value& value, Look& look) {
-    constexpr std::size_t kNumbers = 14;
-    const auto* list = value.get_if<record::List>();
-    if (list == nullptr || list->items.size() != kNumbers) {
-        return false;
-    }
-    std::size_t at = 0;
-    bool good = true;
-    const auto take = [&](auto& whole) {
-        good = record::read_value(list->items[at++], whole) && good;
-    };
-    for (Spot* spot : {&look.eye, &look.aim}) {
-        take(spot->sector.x);
-        take(spot->sector.y);
-        take(spot->sector.z);
-        take(spot->x);
-        take(spot->y);
-        take(spot->z);
-    }
-    take(look.extra_fov);
-    std::uint8_t flags = 0;
-    take(flags);
-    look.behind_portal = (flags & 1U) != 0;
-    look.jumped = (flags & 2U) != 0;
-    look.map_open = (flags & 4U) != 0;
-    return good;
-}
-
 } // namespace game

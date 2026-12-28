@@ -1,5 +1,7 @@
 #include "client/tape.h"
 
+#include "record/cbor.h"
+
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -15,6 +17,7 @@ constexpr char kMessage = 1;
 constexpr char kBegin = 2;
 constexpr char kEnd = 3;
 constexpr char kPrediction = 4;
+constexpr char kLooks = 5;
 
 void put_count(std::string& bytes, std::size_t count) {
     const auto written = static_cast<std::uint32_t>(count);
@@ -62,19 +65,23 @@ std::optional<TapePrediction> take_prediction(std::string_view& bytes) {
         }
         ahead.inputs[input->seat] = input->input;
     }
-    const std::optional<std::uint32_t> looks = asked ? take_count(bytes) : std::nullopt;
-    for (std::uint32_t i = 0; looks && i < *looks; ++i) {
-        const std::optional<std::string_view> wire = take_bytes(bytes);
-        const std::optional<session::ClientMessage> read =
-            wire ? session::decode_client_message(*wire) : std::nullopt;
-        const session::LookUpdate* looked =
-            read ? std::get_if<session::LookUpdate>(&*read) : nullptr;
-        if (looked == nullptr) {
+    return asked ? std::optional(std::move(ahead)) : std::nullopt;
+}
+
+std::optional<TapeLooks> take_looks(std::string_view& bytes) {
+    TapeLooks taken;
+    const std::optional<std::uint32_t> count = take_count(bytes);
+    for (std::uint32_t i = 0; count && i < *count; ++i) {
+        const std::optional<std::uint32_t> seat = take_count(bytes);
+        const std::optional<std::string_view> wire = seat ? take_bytes(bytes) : std::nullopt;
+        const std::optional<record::Value> value = wire ? record::read_cbor(*wire) : std::nullopt;
+        Look look;
+        if (!value || !decode(*value, look)) {
             return std::nullopt;
         }
-        ahead.looks[looked->seat] = looked->look;
+        taken.looks[session::Seat{*seat}] = look;
     }
-    return looks ? std::optional(std::move(ahead)) : std::nullopt;
+    return count ? std::optional(std::move(taken)) : std::nullopt;
 }
 
 } // namespace
@@ -96,18 +103,21 @@ void Tape::end_tick() {
     bytes_.push_back(kEnd);
 }
 
-void Tape::add_prediction(const std::map<session::Seat, game::Input>& asked,
-                          const std::map<session::Seat, game::Look>& looks) {
+void Tape::add_prediction(const std::map<session::Seat, game::Input>& asked) {
     bytes_.push_back(kPrediction);
     put_count(bytes_, asked.size());
     for (const auto& [seat, input] : asked) {
         put_bytes(bytes_, session::encode_message(session::ClientMessage(
                               session::Input{.seat = seat, .input = input, .tick = {}})));
     }
+}
+
+void Tape::add_looks(const std::map<session::Seat, Look>& looks) {
+    bytes_.push_back(kLooks);
     put_count(bytes_, looks.size());
     for (const auto& [seat, look] : looks) {
-        put_bytes(bytes_, session::encode_message(session::ClientMessage(
-                              session::LookUpdate{.seat = seat, .look = look})));
+        put_count(bytes_, seat.value);
+        put_bytes(bytes_, record::write_cbor(encode(look)));
     }
 }
 
@@ -137,6 +147,12 @@ bool read_tape(std::string_view bytes, session::MessageReader& reading,
                 return false;
             }
             items.emplace_back(std::move(*ahead));
+        } else if (kind == kLooks) {
+            std::optional<TapeLooks> looks = take_looks(bytes);
+            if (!looks) {
+                return false;
+            }
+            items.emplace_back(std::move(*looks));
         } else {
             return false;
         }

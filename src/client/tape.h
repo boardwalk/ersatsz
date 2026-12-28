@@ -1,5 +1,6 @@
 #pragma once
 
+#include "client/look.h"
 #include "session/link.h"
 #include "session/wire.h"
 
@@ -11,17 +12,17 @@
 
 namespace client {
 
-// Records messages from the host, tick boundaries and predictions in order.
-// Replaying them reproduces the client's simulation at every tick.
+// Records messages from the host, tick boundaries, predictions and the players' own
+// cameras in order. Replaying them reproduces the client's simulation and views.
 class Tape {
 public:
     void add_message(const session::HostMessage& told);
     void begin_tick();
     void end_tick();
-    // Records the input and views, by seat, that the client predicted a tick
-    // with.
-    void add_prediction(const std::map<session::Seat, game::Input>& asked,
-                        const std::map<session::Seat, game::Look>& looks);
+    // Records the inputs, by seat, that the client predicted a tick with.
+    void add_prediction(const std::map<session::Seat, game::Input>& asked);
+    // Records where each seat's camera was in a tick. The host is never told.
+    void add_looks(const std::map<session::Seat, Look>& looks);
 
     // Returns the bytes added since the last call.
     [[nodiscard]] std::string take();
@@ -37,9 +38,11 @@ struct TapeBegin {};
 struct TapeEnd {};
 struct TapePrediction {
     std::map<session::Seat, game::Input> inputs;
-    std::map<session::Seat, game::Look> looks;
 };
-using TapeItem = std::variant<TapeMessage, TapeBegin, TapeEnd, TapePrediction>;
+struct TapeLooks {
+    std::map<session::Seat, Look> looks;
+};
+using TapeItem = std::variant<TapeMessage, TapeBegin, TapeEnd, TapePrediction, TapeLooks>;
 
 // Appends to `items`. Returns false at the first item it cannot read, keeping
 // those before it.

@@ -36,13 +36,6 @@ struct Input {
     std::optional<timing::Tick> tick;
 };
 
-// Sent every tick. The host only passes it on to clients near the character.
-struct LookUpdate {
-    static constexpr std::string_view kName = "look_update";
-    Seat seat;
-    game::Look look;
-};
-
 // Asks for FollowStarted, and then every tick as a TickUpdate. With `resend`,
 // ticks may be lost, and are sent again until they are reported.
 struct Follow {
@@ -69,11 +62,6 @@ struct SeatCleared {
     Seat seat;
 };
 
-struct CharacterLook {
-    game::Entity character;
-    game::Look look;
-};
-
 // `changes` must be applied before the parts are added. Parts with nothing in
 // them are only in `held_parts`.
 struct FollowStarted {
@@ -82,11 +70,10 @@ struct FollowStarted {
     timing::Tick tick;
     std::vector<game::PartId> held_parts;
     std::vector<game::Part> parts;
-    std::vector<CharacterLook> looks;
 };
 
-// The fields are in the order to apply them, up to `hash`. It covers only the
-// parts that the client holds.
+// The fields are in the order to apply them, up to `hash`, for the parts that the
+// client holds. `inputs` and `rules` have only what differs from the tick before.
 struct TickUpdate {
     static constexpr std::string_view kName = "tick_update";
     timing::Tick tick;
@@ -96,12 +83,11 @@ struct TickUpdate {
     std::vector<game::PartId> empty_parts;
     std::vector<game::Change> start_changes;
     game::Inputs inputs;
-    game::Rules rules;
+    std::optional<game::Rules> rules;
     std::vector<game::Part> full_parts_after;
     std::uint64_t hash = 0;
     // Ticks that the client was ahead of this one, if the host knows.
     std::optional<std::int64_t> ticks_early;
-    std::vector<CharacterLook> looks;
 };
 
 // The client was silent for too long, and must ask to follow again.

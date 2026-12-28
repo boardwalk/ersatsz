@@ -30,6 +30,8 @@ struct Wires {
     std::uint64_t now = 0;
     chance::Stream chance{21};
     std::map<net::Address, std::deque<Crossing>> crossing;
+    // The packets that each end has sent, lost ones included.
+    std::map<net::Address, std::uint64_t> sent;
 };
 
 class End final : public net::Datagrams {
@@ -37,6 +39,7 @@ public:
     End(Wires& wires, const net::Address& at) : wires_(wires), at_(at) {}
 
     void send(const net::Address& to, std::string_view bytes) override {
+        wires_.sent[at_] += 1;
         if (wires_.chance.get_next() % 1000 < wires_.loss) {
             return;
         }
