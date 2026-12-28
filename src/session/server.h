@@ -175,11 +175,19 @@ private:
     [[nodiscard]] std::vector<TickUpdate> begin_updates(const game::Inputs& inputs);
     // These two fill in what comes before and after the step.
     [[nodiscard]] TickUpdate begin_update(const Client& client,
-                                          const std::vector<game::PartId>& old_parts,
-                                          const std::vector<game::PartId>& occupied) const;
+                                          const std::vector<game::PartId>& old_parts) const;
     void finish_update(const Client& client, TickUpdate& update) const;
+    // The cameras of the players, by the part that each character is in. `order` is
+    // the player's place among all of them.
+    struct PlayerLook {
+        std::size_t order = 0;
+        CharacterLook look;
+    };
+    using PlayerLooks = std::map<game::PartId, std::vector<PlayerLook>>;
+    [[nodiscard]] PlayerLooks find_player_looks() const;
     // Returns only what the client has not been sent yet.
-    [[nodiscard]] std::vector<CharacterLook> take_changed_looks(Client& client) const;
+    [[nodiscard]] static std::vector<CharacterLook> take_changed_looks(Client& client,
+                                                                       const PlayerLooks& looks);
     void send_updates(std::vector<TickUpdate> updates, const game::Rules& rules);
 
     std::unique_ptr<Game> game_;

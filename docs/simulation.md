@@ -26,6 +26,7 @@ The camera and the interface are outside the simulation, and run on each client 
 - A partition measures positions as floats from its own origin: the lowest corner of its column, at sea level. So the result does not depend on where in the world it is.
 - During a tick, a partition never reads what is changing in another. Characters and objects see each other as they were when the tick began.
 - A character that ends a tick over another column moves to that column's partition, which steps it in the next tick.
+- When enough is awake, columns take their turns on several threads at once (`work::run_for_each`), and partitions finish their ticks that way too. A column's turns write only to its own list of changes, its own ids and its own bodies. The lists are joined in the order of the columns, so the result is exactly that of one thread. Each thread has its own script machine and its own scratch memory for the physics engine.
 
 ## Objects
 
@@ -47,7 +48,7 @@ The camera and the interface are outside the simulation, and run on each client 
 - A script sets values only on its own object. To change something about another object, it sends a message, and that object's script decides what to do in its next turn. It can also give and destroy other objects, and make new ones, within the same area.
 - The changes that a turn asks for are applied when the tick ends, either all of them or none. None are applied if an object it changes is gone, or was changed by an earlier turn in the same tick. The script is not told, and sees the result in its next turn.
 - A script moves the body of its own object at once, so the move stays even if the turn's changes are not applied. Others see it from the next tick, and bodies collide with where others were when the tick began. `assets/kinds/shared/movement.luau` has walking, jumping and flying, for characters and for objects that walk. An object whose kind has no script does not move.
-- One object uses another with `sim:use`. The used object gets a turn of its own for its `use` function, right then. The object decides what happens, which may be nothing, as when nobody has the key of a door.
+- One object uses another with `sim:use`. The used object gets a turn of its own for its `use` function, right then. The object decides what happens, which may be nothing, as when nobody has the key of a door. That turn has no body, so it cannot move or test what is in the way: the body may be in a column whose turns another thread is taking. Objects made in it get their ids from the user's column.
 - A character uses the object that lights up, which `character.luau` chooses each tick by a score. Straight ahead, it is the distance as a share of the object's reach, and to the side up to twice as much. The lowest wins. Objects behind the character do not count, unless they are at its feet. The reach comes from the kind's `get_use_reach`, which returns nil when it is no use to use the object, as for an empty body.
 - `assets/kinds/character.luau` is the script of a player's character. It moves, finds the object in front that `use` would use, puts held objects down, and decides what each skill slot does.
 - Harm goes by message. An attack sends `hurt`, with an amount of `damage`, to what it touches, and each kind decides in its next turn what that does to it.

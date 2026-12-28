@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -15,6 +16,7 @@
 #include <exception>
 #include <format>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -227,6 +229,84 @@ void run_in_background(std::function<void()> job) {
 
 std::size_t count_threads() {
     return get_pool().count_threads();
+}
+
+namespace {
+
+// The threads of one loop take the next index from here until none are left.
+struct Loop {
+    std::size_t count = 0;
+    // Only used for an index that was taken, which the loop waits for.
+    const std::function<void(std::size_t)>* job = nullptr;
+    std::atomic<std::size_t> next{0};
+    std::mutex mutex;
+    std::condition_variable finished;
+    std::size_t done = 0;
+};
+
+struct LaneState {
+    std::size_t lane = 0;
+    bool is_in_loop = false;
+};
+
+LaneState& get_lane_state() noexcept {
+    thread_local LaneState state;
+    return state;
+}
+
+void run_lane(Loop& loop, std::size_t lane) {
+    LaneState& state = get_lane_state();
+    state = {.lane = lane, .is_in_loop = true};
+    std::size_t done = 0;
+    for (;;) {
+        const std::size_t index = loop.next.fetch_add(1);
+        if (index >= loop.count) {
+            break;
+        }
+        (*loop.job)(index);
+        done += 1;
+    }
+    state = {};
+    if (done > 0) {
+        {
+            const std::scoped_lock lock(loop.mutex);
+            loop.done += done;
+        }
+        loop.finished.notify_all();
+    }
+}
+
+std::mutex& get_loop_mutex() {
+    static std::mutex only_one;
+    return only_one;
+}
+
+} // namespace
+
+void run_for_each(std::size_t count, const std::function<void(std::size_t index)>& job) {
+    if (count <= 1 || get_lane_state().is_in_loop) {
+        for (std::size_t index = 0; index < count; ++index) {
+            job(index);
+        }
+        return;
+    }
+    // Lanes are only unique while no other loop runs.
+    const std::scoped_lock only_one(get_loop_mutex());
+    const auto loop = std::make_shared<Loop>();
+    loop->count = count;
+    loop->job = &job;
+    const std::size_t helpers = std::min({count_threads(), count - 1, kMaxLanes - 1});
+    for (std::size_t lane = 1; lane <= helpers; ++lane) {
+        // One that starts late finds nothing left, and leaves `job` alone.
+        run_in_background([loop, lane] { run_lane(*loop, lane); });
+    }
+    run_lane(*loop, 0);
+    std::unique_lock lock(loop->mutex);
+    loop->finished.wait(lock, [&loop] { return loop->done == loop->count; });
+}
+
+std::size_t get_lane() noexcept {
+    return get_lane_state().lane;
 }
 
 Kind::Kind(const char* name) noexcept : name_(name) {

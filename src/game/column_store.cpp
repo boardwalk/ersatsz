@@ -120,6 +120,7 @@ ColumnStore::ColumnStore(store::Store* store, double now,
     }
     for (const ForgetTime& time : times) {
         forget_at_.emplace(time.column, time.seconds);
+        earliest_forget_ = std::min(earliest_forget_, time.seconds);
     }
 }
 
@@ -172,6 +173,7 @@ void ColumnStore::save(sim::ColumnContents contents, bool replace) {
         sleeping_[column] = std::move(combined);
         unsaved_.insert(column);
         forget_at_.try_emplace(column, now_ + kForgetSeconds);
+        earliest_forget_ = std::min(earliest_forget_, now_ + kForgetSeconds);
         return;
     }
     awake_.erase(column);
@@ -183,13 +185,21 @@ void ColumnStore::save(sim::ColumnContents contents, bool replace) {
     sleeping_[column] = std::move(contents);
     unsaved_.insert(column);
     forget_at_.insert_or_assign(column, now_ + kForgetSeconds);
+    earliest_forget_ = std::min(earliest_forget_, now_ + kForgetSeconds);
 }
 
 void ColumnStore::forget_next(double now) {
     now_ = now;
+    // Nothing is due before `earliest_forget_`, which may be too early but never too
+    // late. So in most ticks the columns are not looked through.
+    if (earliest_forget_ > now) {
+        return;
+    }
     const auto next =
         std::ranges::min_element(forget_at_, {}, [](const auto& each) { return each.second; });
     if (next == forget_at_.end() || next->second > now) {
+        earliest_forget_ =
+            next == forget_at_.end() ? std::numeric_limits<double>::infinity() : next->second;
         return;
     }
     const world::Sector column = next->first;
@@ -201,6 +211,7 @@ void ColumnStore::forget_next(double now) {
                        before - contents.objects.size(), before, column.x, column.z);
     if (std::isfinite(again)) {
         forget_at_.emplace(column, again);
+        earliest_forget_ = std::min(earliest_forget_, again);
     }
     if (is_empty(contents) && !stored_.contains(column)) {
         sleeping_.erase(column);

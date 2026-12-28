@@ -8,12 +8,14 @@
 #include "sim/ground_slots.h"
 #include "sim/hash.h"
 #include "sim/nearby_characters.h"
+#include "sim/partition.h"
 #include "sim/queries.h"
 #include "sim/shared_shapes.h"
 #include "sim/state_hash.h"
 #include "sim/surroundings.h"
 
 #include "physics/layers.h"
+#include "work/work.h"
 
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
@@ -23,6 +25,7 @@
 #include <Jolt/Physics/PhysicsSystem.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -41,707 +44,6 @@
 
 namespace sim {
 
-namespace {
-
-// Bodies in one partition.
-constexpr JPH::uint kMostBodies = 8192;
-
-world::Sector get_column(world::Sector sector) {
-    return {sector.x, 0, sector.z};
-}
-
-struct Character {
-    ObjectId id;
-    JPH::Ref<JPH::CharacterVirtual> body;
-    // The controls that its player held in the tick before.
-    std::vector<std::string> held_controls;
-    // Its position when the tick began.
-    world::Vec3 start;
-    // Set when a script sent it somewhere this tick.
-    std::optional<world::Position> destination;
-    // Set when it was sent somewhere or went through a portal this tick: the
-    // portal's turn, and where it goes if that is over another column.
-    std::optional<float> travel_turn;
-    std::optional<world::Position> travel_exit;
-};
-
-// The state in Snapshot::Character, not copied.
-struct CharacterState {
-    ObjectId id;
-    world::Sector column;
-    const std::vector<std::string>* held_controls = nullptr;
-    const JPH::CharacterVirtual* body = nullptr;
-};
-
-// A character on its way to another partition.
-struct CharacterTransfer {
-    ObjectId id;
-    std::vector<std::string> held_controls;
-    record::Bytes body;
-    world::Position position;
-    bool travelled = false;
-    world::Sector from_column;
-};
-
-// A character as it was when the tick began.
-struct CharacterMotion {
-    ObjectId id;
-    world::Position feet;
-    world::Vec3 velocity;
-    std::optional<Capsule> capsule; // in place of the upright one
-};
-
-// The characters in one column, and the ground near them and near the objects
-// that need it.
-class Partition final : public Solids {
-public:
-    Partition(SharedShapes& shared, world::Sector column)
-        : shared_(shared), column_(column),
-          origin_(world::make_position(world::get_first_cell(column))) {
-        physics_.Init(kMostBodies, 0, 4096, 4096, broad_phase_layers_, layer_vs_broad_phase_,
-                      layer_vs_layer_);
-        // The same pieces must always get the same ids, or machines would
-        // differ.
-        std::uint32_t id = 0;
-        for (const SharedShapes::StartChunk& still : shared_.start_chunks) {
-            add_body(still.shape, get_corner(still.chunk), id);
-            id += 1;
-        }
-        first_ground_id_ = id;
-        first_solid_id_ = first_ground_id_ + kSlots;
-        update_solid_bodies();
-        finish_ground_change();
-    }
-    ~Partition() override = default;
-    Partition(const Partition&) = delete;
-    Partition& operator=(const Partition&) = delete;
-    Partition(Partition&&) = delete;
-    Partition& operator=(Partition&&) = delete;
-
-    [[nodiscard]] const world::Position& get_origin() const {
-        return origin_;
-    }
-    [[nodiscard]] bool is_empty() const {
-        return characters_.empty() && ground_users_.empty();
-    }
-    [[nodiscard]] const std::vector<Character>& get_characters() const {
-        return characters_;
-    }
-    [[nodiscard]] std::vector<world::Cell> get_chunks() const {
-        std::vector<world::Cell> chunks;
-        chunks.reserve(slots_.size());
-        for (const std::int32_t slot : slots_) {
-            chunks.push_back(get_chunk_in_slot(column_, slot));
-        }
-        return chunks;
-    }
-    [[nodiscard]] const std::vector<std::uint64_t>& get_groups() const {
-        return groups_;
-    }
-
-    Character& add_character(ObjectId id, world::Vec3 feet) {
-        const auto at = std::ranges::lower_bound(characters_, id, {}, &Character::id);
-        Character& character = *characters_.insert(at, Character{});
-        character.id = id;
-        character.body =
-            new JPH::CharacterVirtual(shared_.make_character_settings(id), convert_to_jolt(feet),
-                                      JPH::Quat::sIdentity(), &physics_);
-        return character;
-    }
-
-    // Returns false if the physics engine rejects it.
-    [[nodiscard]] bool restore_character(const Snapshot::Character& saved) {
-        Character& character = add_character(saved.id, {});
-        character.held_controls = saved.held_controls;
-        return restore_body(*character.body, saved.body);
-    }
-
-    void receive_character(const CharacterTransfer& transfer, const world::Position& old_origin) {
-        Character& character = add_character(transfer.id, {});
-        character.held_controls = transfer.held_controls;
-        static_cast<void>(restore_body(*character.body, transfer.body));
-        if (transfer.travelled) {
-            const world::Vec3 position = world::get_offset(origin_, transfer.position);
-            character.body->SetPosition(convert_to_jolt(position));
-        } else {
-            // Exact, because origins are whole sectors apart.
-            const world::Vec3 shift = world::get_offset(origin_, old_origin);
-            character.body->SetPosition(character.body->GetPosition() + convert_to_jolt(shift));
-        }
-    }
-
-    void remove_character(ObjectId id) {
-        std::erase_if(characters_, [&](const Character& each) { return each.id == id; });
-    }
-
-    void clear() {
-        characters_.clear();
-    }
-
-    void clear_ground_users() {
-        ground_users_.clear();
-    }
-    void add_ground_user(ObjectId id, const world::Position& position) {
-        ground_users_.emplace_back(id, get_ground_chunk(position));
-    }
-    [[nodiscard]] bool has_ground_user(ObjectId id) const {
-        return std::ranges::contains(ground_users_, id,
-                                     [](const auto& each) { return each.first; });
-    }
-
-    [[nodiscard]] const Character& get_character(ObjectId id) const {
-        const auto at = std::ranges::lower_bound(characters_, id, {}, &Character::id);
-        if (at == characters_.end() || at->id != id) {
-            throw std::out_of_range("the partition does not have this character");
-        }
-        return *at;
-    }
-    [[nodiscard]] Character& get_character(ObjectId id) {
-        return const_cast<Character&>(std::as_const(*this).get_character(id)); // NOLINT
-    }
-
-    // Leaves out what only its object says: the facing and the modes.
-    [[nodiscard]] CharacterView get_view(const Character& character) const {
-        const bool is_standing = is_on_ground(character);
-        return {
-            .feet = get_feet(character),
-            .velocity = convert_from_jolt(character.body->GetLinearVelocity()),
-            .facing = {},
-            .on_ground = is_standing,
-            .ground_up = is_standing ? convert_from_jolt(get_ground_normal(character))
-                                     : world::Vec3(0.0F, 1.0F, 0.0F),
-            .modes = 0,
-        };
-    }
-
-    [[nodiscard]] std::optional<float> measure_ground_below(const world::Position& from,
-                                                            float reach) const {
-        const std::optional<float> fraction =
-            queries_.find_ray_hit(from, {0.0F, -reach, 0.0F}, Queries::Targets::Everything);
-        return fraction ? std::optional(*fraction * reach) : std::nullopt;
-    }
-
-    // Finds what never moves straight below a position, within `reach`.
-    [[nodiscard]] std::optional<world::Position> find_ground(const world::Position& from,
-                                                             float reach) const {
-        const std::optional<float> fraction =
-            queries_.find_ray_hit(from, {0.0F, -reach, 0.0F}, Queries::Targets::Still);
-        if (!fraction) {
-            return std::nullopt;
-        }
-        return world::add_offset(from, {0.0F, -*fraction * reach, 0.0F});
-    }
-
-    [[nodiscard]] float measure_clear_distance(const world::Position& from, world::Vec3 offset,
-                                               float radius) const {
-        const float length =
-            std::sqrt((offset.x * offset.x) + (offset.y * offset.y) + (offset.z * offset.z));
-        if (length <= 0.0F) {
-            return 0.0F;
-        }
-        const JPH::Ref<JPH::Shape> ball = new JPH::SphereShape(radius);
-        return queries_.find_shape_hit(ball, from, offset, Queries::Targets::Still).value_or(1.0F) *
-               length;
-    }
-
-    // Portals stop it, because only bodies go through them.
-    [[nodiscard]] std::optional<PathHit> find_path_hit(const world::Position& from,
-                                                       world::Vec3 offset, float radius,
-                                                       float body_radius,
-                                                       ObjectId ignored) const override {
-        const world::Position end = world::add_offset(from, offset);
-        std::optional<float> stop;
-        for (const world::Portal& each : portals_) {
-            if (const std::optional<float> share = world::find_portal_crossing(each, from, end)) {
-                stop = std::min(*share, stop.value_or(1.0F));
-            }
-        }
-        world::Vec3 way = offset * stop.value_or(1.0F);
-        const JPH::Ref<JPH::Shape> ball = new JPH::SphereShape(radius);
-        if (const auto still = queries_.find_shape_hit(ball, from, way, Queries::Targets::Still)) {
-            stop = still;
-            way = way * *still;
-        }
-        const float length = convert_to_jolt(way).Length();
-        const JPH::Ref<JPH::Shape> body_ball = new JPH::SphereShape(body_radius);
-        if (const std::optional<Queries::BodyHit> hit =
-                queries_.find_body_hit(body_ball, from, way, nearby_bodies_, ignored)) {
-            return PathHit{.distance = hit->fraction * length, .object = hit->body};
-        }
-        return stop ? std::optional(PathHit{.distance = length, .object = {}}) : std::nullopt;
-    }
-
-    // Asks the physics engine for every body it has, so that nothing can be
-    // forgotten. Flying characters are left out: nothing collides with them.
-    void collect_collisions(Collisions& found, const std::set<ObjectId>& flying) const {
-        const std::vector<CollisionShape> before = found.shapes;
-        JPH::BodyIDVector ids;
-        physics_.GetBodies(ids);
-        for (const JPH::BodyID id : ids) {
-            const JPH::BodyLockRead lock(physics_.GetBodyLockInterfaceNoLock(), id);
-            const JPH::Body& body = lock.GetBody();
-            const auto [kind, object] = describe_body(id);
-            const CollisionShape shape{
-                .kind = kind,
-                .id = object,
-                .shape = make_shape_ref(body.GetShape()),
-                .place = get_place(body.GetCenterOfMassTransform()),
-            };
-            // Columns next to each other share their ground and objects.
-            if (std::ranges::none_of(before, [&](const CollisionShape& each) {
-                    return each.kind == shape.kind && each.id == shape.id &&
-                           (shape.id || each.shape == shape.shape);
-                })) {
-                found.shapes.push_back(shape);
-            }
-        }
-        for (const Character& character : characters_) {
-            if (flying.contains(character.id)) {
-                continue;
-            }
-            const bool is_reshaped = nearby_characters_.reshaped.contains(character.body->GetID());
-            const JPH::CharacterVirtual& body =
-                is_reshaped ? *nearby_bodies_.at(character.id) : *character.body;
-            found.shapes.push_back({
-                .kind = CollisionShape::Kind::Character,
-                .id = character.id,
-                .shape = make_shape_ref(body.GetShape()),
-                .place = get_place(body.GetCenterOfMassTransform()),
-            });
-            for (const JPH::CharacterContact& contact : character.body->GetActiveContacts()) {
-                if (contact.mHadCollision) {
-                    found.contacts.push_back({
-                        .character = character.id,
-                        .position =
-                            world::add_offset(origin_, convert_from_jolt(contact.mPosition)),
-                        .normal = convert_from_jolt(contact.mContactNormal),
-                    });
-                }
-            }
-        }
-        found.shapes.append_range(queries_.get_hit_shapes());
-        found.queries.append_range(queries_.get_made());
-    }
-
-    void collect_motions(std::vector<CharacterMotion>& motions, const Objects& objects) const {
-        for (const Character& character : characters_) {
-            motions.push_back({
-                .id = character.id,
-                .feet = get_feet(character),
-                .velocity = convert_from_jolt(character.body->GetLinearVelocity()),
-                .capsule = read_body_capsule(objects, character.id),
-            });
-        }
-    }
-
-    // Makes characters here collide with those in this column and the next
-    // ones. With no `motions`, they do not collide.
-    void set_nearby_characters(const std::vector<CharacterMotion>* motions) {
-        nearby_characters_.characters.clear();
-        std::map<ObjectId, JPH::Ref<JPH::CharacterVirtual>> bodies;
-        nearby_characters_.reshaped.clear();
-        for (const CharacterMotion& other :
-             motions != nullptr ? *motions : std::vector<CharacterMotion>()) {
-            const world::Sector sector = other.feet.sector;
-            if (std::abs(sector.x - column_.x) > 1 || std::abs(sector.z - column_.z) > 1) {
-                continue;
-            }
-            const JPH::Vec3 position = convert_to_jolt(world::get_offset(origin_, other.feet));
-            const auto found = nearby_bodies_.find(other.id);
-            JPH::Ref<JPH::CharacterVirtual> body;
-            if (found != nearby_bodies_.end() && !other.capsule &&
-                found->second->GetShape() == shared_.character_settings->mShape) {
-                body = found->second;
-            } else {
-                body = new JPH::CharacterVirtual(
-                    shared_.make_character_settings(other.id, other.capsule), position,
-                    JPH::Quat::sIdentity(), &physics_);
-            }
-            if (other.capsule) {
-                nearby_characters_.reshaped.insert(body->GetID());
-            }
-            body->SetPosition(position);
-            body->SetLinearVelocity(convert_to_jolt(other.velocity));
-            nearby_characters_.characters.push_back(body.GetPtr());
-            bodies.emplace(other.id, std::move(body));
-        }
-        nearby_bodies_ = std::move(bodies);
-        for (const Character& character : characters_) {
-            character.body->SetCharacterVsCharacterCollision(
-                motions != nullptr ? &nearby_characters_ : nullptr);
-            character.body->SetListener(motions != nullptr ? &no_push_listener_ : nullptr);
-        }
-    }
-
-    void set_surroundings(Surroundings nearby) {
-        portals_ = std::move(nearby.portals);
-        if (nearby.boxes != solid_boxes_) {
-            solid_boxes_ = std::move(nearby.boxes);
-            update_solid_bodies();
-        }
-    }
-
-    // All bodies are always removed and added again with the same ids, so that
-    // the physics state does not depend on what was there before.
-    void update_solid_bodies() {
-        remove_bodies(solid_bodies_);
-        std::uint32_t id = first_solid_id_;
-        for (const SolidBox& box : solid_boxes_) {
-            const JPH::Vec3 half = convert_to_jolt(box.size * 0.5F);
-            const JPH::Ref<JPH::Shape> shape = new JPH::BoxShape(half);
-            solid_bodies_.push_back(add_body(
-                shape, world::get_offset(origin_, box.corner) + convert_from_jolt(half), id++));
-        }
-        if (!solid_boxes_.empty()) {
-            physics_.OptimizeBroadPhase();
-        }
-    }
-
-    // Finds its character each time, because the list of them changes.
-    class CharacterBody final : public Body {
-    public:
-        CharacterBody(Partition& partition, ObjectId id) : partition_(partition), id_(id) {}
-
-        [[nodiscard]] ObjectId get_id() const {
-            return id_;
-        }
-
-        [[nodiscard]] world::Position get_position() const override {
-            return partition_.get_feet(get_character());
-        }
-        void set_position(const world::Position& position) override {
-            get_body().SetPosition(
-                convert_to_jolt(world::get_offset(partition_.origin_, position)));
-        }
-        [[nodiscard]] world::Vec3 get_velocity() const override {
-            return convert_from_jolt(get_character().body->GetLinearVelocity());
-        }
-        void set_velocity(world::Vec3 velocity) override {
-            get_body().SetLinearVelocity(convert_to_jolt(velocity));
-        }
-        void travel(const world::Position& position) override {
-            partition_.get_character(id_).destination = world::normalize(position);
-        }
-        [[nodiscard]] bool is_on_ground() const override {
-            return Partition::is_on_ground(get_character());
-        }
-        [[nodiscard]] world::Vec3 get_ground_normal() const override {
-            return convert_from_jolt(Partition::get_ground_normal(get_character()));
-        }
-        void move(world::Vec3 velocity, float gravity, float step_up) override {
-            JPH::CharacterVirtual& body = get_body();
-            const JPH::DefaultBroadPhaseLayerFilter broad_phase =
-                partition_.physics_.GetDefaultBroadPhaseLayerFilter(physics::kLayerMoving);
-            const JPH::DefaultObjectLayerFilter layers =
-                partition_.physics_.GetDefaultLayerFilter(physics::kLayerMoving);
-            body.SetLinearVelocity(convert_to_jolt(velocity));
-            JPH::CharacterVirtual::ExtendedUpdateSettings settings;
-            settings.mStickToFloorStepDown = JPH::Vec3::sZero(); // done by the script instead
-            settings.mWalkStairsStepUp = JPH::Vec3(0.0F, step_up, 0.0F);
-            body.ExtendedUpdate(partition_.shared_.tick_seconds, JPH::Vec3(0.0F, -gravity, 0.0F),
-                                settings, broad_phase, layers, {}, {},
-                                partition_.shared_.temp_allocator);
-        }
-        void stick_to_ground(float max_drop) override {
-            const JPH::DefaultBroadPhaseLayerFilter broad_phase =
-                partition_.physics_.GetDefaultBroadPhaseLayerFilter(physics::kLayerMoving);
-            const JPH::DefaultObjectLayerFilter layers =
-                partition_.physics_.GetDefaultLayerFilter(physics::kLayerMoving);
-            get_body().StickToFloor(JPH::Vec3(0.0F, -max_drop, 0.0F), broad_phase, layers, {}, {},
-                                    partition_.shared_.temp_allocator);
-        }
-        [[nodiscard]] bool has_fallen() const override {
-            return get_character().body->GetPosition().GetY() < partition_.fall_limit_;
-        }
-        [[nodiscard]] std::optional<world::Position> find_ground(const world::Position& from,
-                                                                 float reach) const override {
-            return partition_.find_ground(from, reach);
-        }
-        [[nodiscard]] float measure_clear_distance(const world::Position& from, world::Vec3 offset,
-                                                   float radius) const override {
-            return partition_.measure_clear_distance(from, offset, radius);
-        }
-        [[nodiscard]] std::vector<ObjectId> find_hits(const Capsule& shape) const override {
-            return partition_.queries_.find_touched(shape, partition_.get_feet(get_character()),
-                                                    partition_.nearby_bodies_, id_);
-        }
-
-    private:
-        [[nodiscard]] const Character& get_character() const {
-            return std::as_const(partition_).get_character(id_);
-        }
-        [[nodiscard]] JPH::CharacterVirtual& get_body() {
-            return *partition_.get_character(id_).body;
-        }
-
-        Partition& partition_;
-        ObjectId id_;
-    };
-
-    // Remembers where each character is before any of them moves.
-    void begin_tick() {
-        queries_.begin_tick();
-        for (Character& character : characters_) {
-            character.start = convert_from_jolt(character.body->GetPosition());
-            character.travel_turn.reset();
-        }
-    }
-
-    // Call once the scripts have moved the characters. `inputs` are kept for
-    // the next tick.
-    void finish_tick(const Inputs& inputs) {
-        physics_.Update(shared_.tick_seconds, 1, &shared_.temp_allocator, &shared_.jobs);
-        queries_.finish_tick();
-        for (Character& character : characters_) {
-            finish_travel(character);
-            const auto input = inputs.find({character.id.value});
-            character.held_controls = input == inputs.end() ? std::vector<std::string>()
-                                                            : get_held_controls(input->second);
-        }
-    }
-
-    // Removes the characters that ended the tick over another column.
-    void take_transfers(std::vector<CharacterTransfer>& transfers) {
-        for (Character& character : characters_) {
-            const world::Position position = character.travel_exit.value_or(get_feet(character));
-            if (get_column(position.sector) != column_) {
-                transfers.push_back({
-                    .id = character.id,
-                    .held_controls = character.held_controls,
-                    .body = save_body(*character.body),
-                    .position = position,
-                    .travelled = character.travel_exit.has_value(),
-                    .from_column = column_,
-                });
-                character.body = nullptr;
-            }
-        }
-        std::erase_if(characters_, [](const Character& each) { return each.body == nullptr; });
-    }
-
-    void update_surroundings(bool force = false) {
-        if (!shared_.has_sources()) {
-            return;
-        }
-        std::vector<GroundCenter> centers;
-        const auto add_center = [&](GroundCenter center) {
-            if (!std::ranges::contains(centers, center)) {
-                centers.push_back(center);
-            }
-        };
-        for (const Character& character : characters_) {
-            add_center({.chunk = get_ground_chunk(get_feet(character)), .reach = kGroundChunks});
-        }
-        for (const auto& [id, chunk] : ground_users_) {
-            add_center({.chunk = chunk, .reach = kObjectGroundChunks});
-        }
-        std::set<std::int32_t> slots = find_slots(column_, centers);
-        if (slots == slots_ && !force) {
-            return;
-        }
-        remove_bodies(solid_bodies_);
-        remove_bodies(ground_bodies_);
-        slots_ = std::move(slots);
-        lowest_ground_cell_ = std::numeric_limits<std::int32_t>::max();
-        add_ground();
-        add_placed(centers);
-        update_solid_bodies();
-        finish_ground_change();
-    }
-
-private:
-    [[nodiscard]] std::pair<CollisionShape::Kind, ObjectId> describe_body(JPH::BodyID body) const {
-        const auto solid = std::ranges::find(solid_bodies_, body);
-        if (solid == solid_bodies_.end()) {
-            return {CollisionShape::Kind::Ground, ObjectId()};
-        }
-        const auto index = static_cast<std::size_t>(solid - solid_bodies_.begin());
-        return {CollisionShape::Kind::Object, solid_boxes_[index].id};
-    }
-
-    [[nodiscard]] ShapePlace get_place(JPH::RMat44Arg transform) const {
-        const JPH::Quat turn = transform.GetQuaternion();
-        return {
-            .position = world::add_offset(origin_, convert_from_jolt(transform.GetTranslation())),
-            .quaternion = {turn.GetX(), turn.GetY(), turn.GetZ(), turn.GetW()},
-        };
-    }
-
-    // Each chunk's body has an id made from its slot.
-    void add_ground() {
-        if (!shared_.ground_source) {
-            return;
-        }
-        for (const std::int32_t slot : slots_) {
-            const GroundShape& ground = shared_.get_ground(get_chunk_in_slot(column_, slot));
-            if (ground.shape != nullptr) {
-                lowest_ground_cell_ = std::min(lowest_ground_cell_, ground.corner.y);
-                ground_bodies_.push_back(
-                    add_body(ground.shape, get_corner(ground.corner),
-                             first_ground_id_ + static_cast<std::uint32_t>(slot)));
-            }
-        }
-    }
-
-    // Groups get the ids after the ground's, in the order of their own.
-    void add_placed(const std::vector<GroundCenter>& centers) {
-        groups_.clear();
-        first_solid_id_ = first_ground_id_ + kSlots;
-        if (!shared_.placed_source) {
-            return;
-        }
-        std::vector<PlacedPieces::Group> found;
-        for (const auto& [chunk, reach] : centers) {
-            const auto low = -reach * world::kChunkCells;
-            const auto high = (reach + 1) * world::kChunkCells;
-            PlacedPieces placed = shared_.placed_source(chunk + world::Cell(low, 0, low),
-                                                        chunk + world::Cell(high, 0, high));
-            found.append_range(std::views::as_rvalue(placed.groups));
-        }
-        std::ranges::sort(found, {}, &PlacedPieces::Group::id);
-        const auto repeats = std::ranges::unique(found, {}, &PlacedPieces::Group::id);
-        found.erase(repeats.begin(), repeats.end());
-        for (const PlacedPieces::Group& group : found) {
-            add_group(group);
-        }
-    }
-
-    void add_group(const PlacedPieces::Group& group) {
-        groups_.push_back(group.id);
-        const GroundShape& ground = shared_.get_group(group);
-        if (ground.shape != nullptr) {
-            lowest_ground_cell_ = std::min(lowest_ground_cell_, ground.corner.y);
-            ground_bodies_.push_back(
-                add_body(ground.shape, get_corner(ground.corner), first_solid_id_));
-        }
-        first_solid_id_ += 1;
-    }
-
-    [[nodiscard]] world::Vec3 get_corner(world::Cell cell) const {
-        return world::get_offset(origin_, world::make_position(cell));
-    }
-
-    [[nodiscard]] world::Position get_feet(const Character& character) const {
-        return world::add_offset(origin_, convert_from_jolt(character.body->GetPosition()));
-    }
-
-    JPH::BodyID add_body(const JPH::Shape* shape, world::Vec3 at, std::uint32_t id) {
-        JPH::BodyInterface& bodies = physics_.GetBodyInterface();
-        const JPH::BodyCreationSettings settings(shape, convert_to_jolt(at), JPH::Quat::sIdentity(),
-                                                 JPH::EMotionType::Static, physics::kLayerStill);
-        const JPH::Body* body = bodies.CreateBodyWithID(physics::make_body_id(id), settings);
-        if (body == nullptr) {
-            throw std::runtime_error("a partition has too much ground");
-        }
-        bodies.AddBody(body->GetID(), JPH::EActivation::DontActivate);
-        return body->GetID();
-    }
-
-    void remove_bodies(std::vector<JPH::BodyID>& ids) {
-        JPH::BodyInterface& bodies = physics_.GetBodyInterface();
-        for (const JPH::BodyID body : ids) {
-            bodies.RemoveBody(body);
-            bodies.DestroyBody(body);
-        }
-        ids.clear();
-    }
-
-    void finish_ground_change() {
-        physics_.OptimizeBroadPhase();
-        const std::int32_t lowest = std::min(shared_.lowest_start_cell, lowest_ground_cell_);
-        if (lowest != std::numeric_limits<std::int32_t>::max()) {
-            fall_limit_ = get_corner({0, lowest, 0}).y - kFallDepth;
-        }
-    }
-
-    [[nodiscard]] static bool is_on_ground(const Character& character) {
-        return character.body->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
-    }
-
-    // Jolt also reports the ground as a wall that the character is wedged
-    // against, or as an average of walls. Treat those as level ground.
-    [[nodiscard]] static JPH::Vec3 get_ground_normal(const Character& character) {
-        const JPH::Vec3 normal = character.body->GetGroundNormal();
-        // Written so that a NaN counts as too steep.
-        if (normal.GetY() >= character.body->GetCosMaxSlopeAngle()) {
-            return normal;
-        }
-        return JPH::Vec3::sAxisY();
-    }
-
-    // Moves the character if a script sent it somewhere, or if its middle passed
-    // through a portal this tick.
-    void finish_travel(Character& character) const {
-        character.travel_exit.reset();
-        if (character.destination) {
-            character.body->SetLinearVelocity(JPH::Vec3::sZero());
-            put_at_exit(character, *character.destination, 0.0F);
-            character.destination.reset();
-            return;
-        }
-        if (portals_.empty()) {
-            return;
-        }
-        const world::Vec3 lift(0.0F, kCharacterHalfHeight + kCharacterRadius, 0.0F);
-        const world::Position old_feet = get_feet(character);
-        const world::Position from = world::add_offset(origin_, character.start + lift);
-        const world::Position to = world::add_offset(old_feet, lift);
-        const auto entered = std::ranges::find_if(portals_, [&](const world::Portal& portal) {
-            return world::is_portal_crossed(portal, from, to);
-        });
-        if (entered == portals_.end()) {
-            return;
-        }
-        const world::Position exit = world::get_exit_position(*entered, old_feet);
-        const world::Vec3 velocity = world::rotate_around_up(
-            convert_from_jolt(character.body->GetLinearVelocity()), entered->turn);
-        character.body->SetLinearVelocity(convert_to_jolt(velocity));
-        put_at_exit(character, exit, entered->turn);
-    }
-
-    void put_at_exit(Character& character, const world::Position& exit, float turn) const {
-        character.travel_turn = turn;
-        if (get_column(exit.sector) != column_) {
-            character.travel_exit = exit;
-            return;
-        }
-        character.body->SetPosition(convert_to_jolt(world::get_offset(origin_, exit)));
-    }
-
-    SharedShapes& shared_;
-    world::Sector column_;
-    world::Position origin_;
-    physics::BroadPhaseLayers broad_phase_layers_;
-    physics::LayerVsBroadPhase layer_vs_broad_phase_;
-    physics::LayerVsLayer layer_vs_layer_;
-    JPH::PhysicsSystem physics_;
-    Queries queries_{physics_, origin_};
-    // Lowest id first. Declared after physics_, which they live in.
-    std::vector<Character> characters_;
-    // The objects with kNeedsGround, and the chunk that each is in.
-    std::vector<std::pair<ObjectId, world::Cell>> ground_users_;
-    // Copies of the characters nearby, as they were when the tick began.
-    std::map<ObjectId, JPH::Ref<JPH::CharacterVirtual>> nearby_bodies_;
-    NearbyCharacters nearby_characters_;
-    NoPushListener no_push_listener_;
-
-    // The chunks that have ground now.
-    std::set<std::int32_t> slots_;
-    std::vector<JPH::BodyID> ground_bodies_;
-    // In the order of their bodies' ids.
-    std::vector<std::uint64_t> groups_;
-    std::int32_t lowest_ground_cell_ = std::numeric_limits<std::int32_t>::max();
-    // Of the objects nearby, as they were when the tick began.
-    std::vector<world::Portal> portals_;
-    std::vector<SolidBox> solid_boxes_;
-    std::uint32_t first_ground_id_ = 0;
-    std::uint32_t first_solid_id_ = 0;
-    std::vector<JPH::BodyID> solid_bodies_;
-    float fall_limit_ = -1.0e9F;
-};
-
-} // namespace
-
 // A character with this value set to true is flying: nothing collides with
 // it, and it does not count as standing.
 constexpr std::string_view kFlyingName = "flying";
@@ -757,15 +59,17 @@ public:
     }
 
     [[nodiscard]] Body* find_body(ObjectId id) override {
-        // Scripts ask for the same body many times in a turn.
-        if (turn_body_ && turn_body_->get_id() == id) {
-            return &*turn_body_;
+        // Scripts ask for the same body many times in a turn. Each thread that takes
+        // turns remembers its own.
+        std::optional<Partition::CharacterBody>& turn_body = turn_bodies_.at(work::get_lane());
+        if (turn_body && turn_body->get_id() == id) {
+            return &*turn_body;
         }
         const auto column = column_of_character_.find(id);
         if (column == column_of_character_.end()) {
             return nullptr;
         }
-        return &turn_body_.emplace(*partitions_.at(column->second), id);
+        return &turn_body.emplace(*partitions_.at(column->second), id);
     }
 
     [[nodiscard]] const Solids* find_solids(ObjectId id) const override {
@@ -884,17 +188,7 @@ public:
     }
 
     void step(const Inputs& inputs, const Rules& rules) {
-        std::vector<CharacterMotion> motions;
-        if (rules.characters_collide) {
-            for (const auto& [column, partition] : partitions_) {
-                partition->collect_motions(motions, objects_);
-            }
-            std::erase_if(motions, [&](const CharacterMotion& each) { return is_flying(each.id); });
-            std::ranges::sort(motions, {}, &CharacterMotion::id);
-        }
-        for (const auto& [column, partition] : partitions_) {
-            partition->set_nearby_characters(rules.characters_collide ? &motions : nullptr);
-        }
+        set_nearby_characters(rules.characters_collide);
         crossings_.clear();
         objects_.begin_tick();
         for (const auto& [column, partition] : partitions_) {
@@ -902,10 +196,10 @@ public:
         }
         // The scripts move the bodies in their turns.
         objects_.take_turns(tick_, get_controls(inputs));
-        turn_body_.reset();
-        for (const auto& [column, partition] : partitions_) {
-            partition->finish_tick(inputs);
+        for (std::optional<Partition::CharacterBody>& turn_body : turn_bodies_) {
+            turn_body.reset();
         }
+        finish_partitions(inputs);
         objects_.end_tick();
         for (const auto& [column, partition] : partitions_) {
             for (const Character& character : partition->get_characters()) {
@@ -968,6 +262,10 @@ public:
 
     [[nodiscard]] const Partition& get_partition_of(ObjectId id) const {
         return *partitions_.at(column_of_character_.at(id));
+    }
+
+    [[nodiscard]] world::Sector get_character_column(ObjectId id) const {
+        return column_of_character_.at(id);
     }
 
     [[nodiscard]] const Character& get_character(ObjectId id) const {
@@ -1136,13 +434,110 @@ public:
         return ids;
     }
 
-    void reload_ground() {
-        shared_.ground_shapes.clear();
-        shared_.group_shapes.clear();
-        update_surroundings(true);
+    // Only the partitions with ground there are made again, so that the cost does
+    // not grow with the world.
+    void reload_ground(const std::vector<world::Area>& areas) {
+        // A chunk more on every side, for ground that follows what is next to it.
+        const auto is_changed = [&](world::Cell chunk) {
+            return std::ranges::any_of(areas, [&](const world::Area& area) {
+                return chunk.x + (2 * world::kChunkCells) > area.low.x &&
+                       chunk.x - world::kChunkCells < area.low.x + area.size.x &&
+                       chunk.z + (2 * world::kChunkCells) > area.low.z &&
+                       chunk.z - world::kChunkCells < area.low.z + area.size.z;
+            });
+        };
+        // Those partitions drop their ground, so that its shapes are made again.
+        for (const auto& [column, partition] : partitions_) {
+            if (std::ranges::any_of(partition->get_chunks(), is_changed)) {
+                partition->drop_ground();
+            }
+        }
+        shared_.drop_unused();
+        update_surroundings();
     }
 
 private:
+    // Gives each partition the characters that its own can collide with, as they are now.
+    void set_nearby_characters(bool collide) {
+        std::vector<CharacterMotion> motions;
+        // By the column that each is over, so that a partition only looks at those
+        // nearby.
+        std::map<world::Sector, std::vector<const CharacterMotion*>> motions_over;
+        if (collide) {
+            for (const auto& [column, partition] : partitions_) {
+                partition->collect_motions(motions, objects_);
+            }
+            std::erase_if(motions, [&](const CharacterMotion& each) { return is_flying(each.id); });
+            for (const CharacterMotion& each : motions) {
+                motions_over[get_column(each.feet.sector)].push_back(&each);
+            }
+        }
+        for (const auto& [column, partition] : partitions_) {
+            std::vector<const CharacterMotion*> nearby;
+            for (std::int32_t south = column.z - 1; south <= column.z + 1; ++south) {
+                for (std::int32_t east = column.x - 1; east <= column.x + 1; ++east) {
+                    if (const auto found = motions_over.find({east, 0, south});
+                        found != motions_over.end()) {
+                        nearby.append_range(found->second);
+                    }
+                }
+            }
+            std::ranges::sort(nearby, {}, &CharacterMotion::id);
+            partition->set_nearby_characters(collide ? &nearby : nullptr);
+        }
+    }
+
+    // With this many partitions or more, they finish their ticks on several threads.
+    static constexpr std::size_t kThreadedPartitions = 16;
+
+    // Each partition only changes what is its own.
+    void finish_partitions(const Inputs& inputs) {
+        run_for_each_partition([&](Partition& partition) { partition.finish_tick(inputs); });
+    }
+
+    // `job` may only change what is the partition's own.
+    void run_for_each_partition(const std::function<void(Partition&)>& job) {
+        if (partitions_.size() < kThreadedPartitions) {
+            for (const auto& [column, partition] : partitions_) {
+                job(*partition);
+            }
+            return;
+        }
+        std::vector<Partition*> all;
+        all.reserve(partitions_.size());
+        for (const auto& [column, partition] : partitions_) {
+            all.push_back(partition.get());
+        }
+        work::run_for_each(all.size(), [&](std::size_t index) { job(*all[index]); });
+    }
+
+    // Makes the ground that the changes need and nobody has yet. Making a chunk's
+    // shape is slow, so several threads share the work.
+    void make_missing_ground(
+        const std::vector<std::pair<Partition*, Partition::GroundChange>>& changes) {
+        if (!shared_.ground_source) {
+            return;
+        }
+        std::vector<world::Cell> missing;
+        for (const auto& [partition, change] : changes) {
+            for (const world::Cell chunk : partition->get_chunks(change)) {
+                if (!shared_.ground_shapes.contains(chunk)) {
+                    missing.push_back(chunk);
+                }
+            }
+        }
+        std::ranges::sort(missing);
+        const auto repeats = std::ranges::unique(missing);
+        missing.erase(repeats.begin(), repeats.end());
+        std::vector<GroundShape> made(missing.size());
+        work::run_for_each(missing.size(), [&](std::size_t index) {
+            made[index] = shared_.make_ground(missing[index]);
+        });
+        for (auto&& [chunk, shape] : std::views::zip(missing, made)) {
+            shared_.add_ground(chunk, std::move(shape));
+        }
+    }
+
     // Creates the partition if there is none.
     [[nodiscard]] Partition& open_partition(world::Sector column) {
         std::unique_ptr<Partition>& partition = partitions_[column];
@@ -1191,34 +586,32 @@ private:
         std::erase_if(partitions_, [](const auto& each) { return each.second->is_empty(); });
     }
 
-    void update_surroundings(bool force = false) {
+    void update_surroundings() {
         if (shared_.has_sources()) {
-            std::set<world::Cell> chunks;
-            std::set<std::uint64_t> groups;
+            std::vector<std::pair<Partition*, Partition::GroundChange>> changes;
             for (const auto& [column, partition] : partitions_) {
-                partition->update_surroundings(force);
-                for (const world::Cell chunk : partition->get_chunks()) {
-                    chunks.insert(chunk);
-                }
-                for (const std::uint64_t group : partition->get_groups()) {
-                    groups.insert(group);
+                if (std::optional<Partition::GroundChange> change =
+                        partition->find_ground_change()) {
+                    changes.emplace_back(partition.get(), std::move(*change));
                 }
             }
-            std::erase_if(shared_.ground_shapes,
-                          [&](const auto& each) { return !chunks.contains(each.first); });
-            std::erase_if(shared_.group_shapes,
-                          [&](const auto& each) { return !groups.contains(each.first); });
+            make_missing_ground(changes);
+            for (auto& [partition, change] : changes) {
+                partition->replace_ground(std::move(change));
+            }
+            shared_.drop_unused();
         }
-        for (const auto& [column, partition] : partitions_) {
-            partition->set_surroundings(objects_.find_surroundings(column));
-        }
+        // Each partition reads the objects, which do not change meanwhile.
+        run_for_each_partition([&](Partition& partition) {
+            partition.set_surroundings(objects_.find_surroundings(partition.get_own_column()));
+        });
     }
 
     SharedShapes shared_;
     Objects objects_;
     std::map<world::Sector, std::unique_ptr<Partition>> partitions_;
-    // The body that the current turn asked for.
-    std::optional<Partition::CharacterBody> turn_body_;
+    // The body that the current turn of each thread asked for.
+    std::array<std::optional<Partition::CharacterBody>, work::kMaxLanes> turn_bodies_;
     std::map<ObjectId, world::Sector> column_of_character_;
     timing::Tick tick_;
     std::vector<std::pair<world::Sector, world::Sector>> crossings_;
@@ -1277,8 +670,20 @@ void Simulation::set_modes(CharacterId id, std::uint8_t modes) {
     state_->set_modes(id, modes);
 }
 
-void Simulation::reload_ground() {
-    state_->reload_ground();
+world::Position Simulation::get_character_feet(ObjectId id) const {
+    return state_->get_partition_of(id).get_view(state_->get_character(id)).feet;
+}
+
+world::Sector Simulation::get_character_column(ObjectId id) const {
+    return state_->get_character_column(id);
+}
+
+const std::vector<world::Portal>& Simulation::get_portals_near(ObjectId id) const {
+    return state_->get_partition_of(id).get_portals();
+}
+
+void Simulation::reload_ground(const std::vector<world::Area>& areas) {
+    state_->reload_ground(areas);
 }
 
 void Simulation::step(const Inputs& inputs, const Rules& rules) {

@@ -126,12 +126,40 @@ SharedShapes::make_character_settings(ObjectId id, const std::optional<Capsule>&
     return settings;
 }
 
-const GroundShape& SharedShapes::get_ground(world::Cell chunk) {
-    const auto found = ground_shapes.find(chunk);
-    if (found != ground_shapes.end()) {
-        return found->second;
+const GroundShape& SharedShapes::use_ground(world::Cell chunk) {
+    auto found = ground_shapes.find(chunk);
+    if (found == ground_shapes.end()) {
+        found = ground_shapes.emplace(chunk, UsedShape{.shape = make_ground(chunk)}).first;
     }
-    return ground_shapes.emplace(chunk, make_ground(chunk)).first->second;
+    found->second.users += 1;
+    return found->second.shape;
+}
+
+void SharedShapes::release_ground(world::Cell chunk) {
+    if (const auto found = ground_shapes.find(chunk); found != ground_shapes.end()) {
+        found->second.users -= 1;
+        released_chunks.push_back(chunk);
+    }
+}
+
+void SharedShapes::add_ground(world::Cell chunk, GroundShape shape) {
+    ground_shapes.emplace(chunk, UsedShape{.shape = std::move(shape)});
+    released_chunks.push_back(chunk);
+}
+
+void SharedShapes::drop_unused() {
+    for (const world::Cell chunk : std::exchange(released_chunks, {})) {
+        if (const auto found = ground_shapes.find(chunk);
+            found != ground_shapes.end() && found->second.users == 0) {
+            ground_shapes.erase(found);
+        }
+    }
+    for (const std::uint64_t id : std::exchange(released_groups, {})) {
+        if (const auto found = group_shapes.find(id);
+            found != group_shapes.end() && found->second.users == 0) {
+            group_shapes.erase(found);
+        }
+    }
 }
 
 GroundShape SharedShapes::make_ground(world::Cell chunk) const {
@@ -160,12 +188,20 @@ GroundShape SharedShapes::make_ground(world::Cell chunk) const {
     return {.shape = shapes.Create().Get(), .corner = from};
 }
 
-const GroundShape& SharedShapes::get_group(const PlacedPieces::Group& group) {
-    const auto found = group_shapes.find(group.id);
-    if (found != group_shapes.end()) {
-        return found->second;
+const GroundShape& SharedShapes::use_group(const PlacedPieces::Group& group) {
+    auto found = group_shapes.find(group.id);
+    if (found == group_shapes.end()) {
+        found = group_shapes.emplace(group.id, UsedShape{.shape = make_group(group.pieces)}).first;
     }
-    return group_shapes.emplace(group.id, make_group(group.pieces)).first->second;
+    found->second.users += 1;
+    return found->second.shape;
+}
+
+void SharedShapes::release_group(std::uint64_t id) {
+    if (const auto found = group_shapes.find(id); found != group_shapes.end()) {
+        found->second.users -= 1;
+        released_groups.push_back(id);
+    }
 }
 
 } // namespace sim

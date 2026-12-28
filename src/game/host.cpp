@@ -515,16 +515,10 @@ void Host::report_change(Change change, std::optional<std::vector<PartId>> touch
 }
 
 PartId Host::get_character_column(sim::CharacterId character) const {
-    return get_column(simulation_->get_character(character).feet);
+    return simulation_->get_character_column(character);
 }
 
 namespace {
-
-// Awake columns that touch are in the same group.
-struct ColumnGroups {
-    std::map<PartId, std::size_t> group_of;
-    std::vector<std::vector<PartId>> columns;
-};
 
 ColumnGroups find_groups(const std::vector<PartId>& awake) {
     ColumnGroups groups;
@@ -572,8 +566,13 @@ void add_groups_through_portals(const std::vector<world::Portal>& portals, PartI
 // hold the groups behind nearby portals, to see and walk through them.
 std::vector<std::vector<PartId>>
 Host::find_parts_in_reach(const std::vector<std::vector<Entity>>& players) const {
-    const ColumnGroups groups = find_groups(simulation_->find_waking_columns());
-    const std::vector<world::Portal> portals = simulation_->get_portals();
+    // The same columns are awake in most ticks, so the groups are kept.
+    std::vector<PartId> awake = simulation_->find_waking_columns();
+    if (awake != grouped_columns_) {
+        column_groups_ = find_groups(awake);
+        grouped_columns_ = std::move(awake);
+    }
+    const ColumnGroups& groups = column_groups_;
     std::vector<std::vector<PartId>> result;
     for (const std::vector<Entity>& each : players) {
         std::set<std::size_t> player_groups;
@@ -585,7 +584,8 @@ Host::find_parts_in_reach(const std::vector<std::vector<Entity>>& players) const
             if (const auto group = groups.group_of.find(column); group != groups.group_of.end()) {
                 player_groups.insert(group->second);
             }
-            add_groups_through_portals(portals, column, groups.group_of, player_groups);
+            add_groups_through_portals(simulation_->get_portals_near(character), column,
+                                       groups.group_of, player_groups);
         }
         std::vector<PartId>& parts = result.emplace_back();
         for (const std::size_t group : player_groups) {
@@ -787,7 +787,7 @@ Host::ActivePlayer* Host::find_player_in_seat(session::ClientId client, Seat sea
 
 world::Position Host::get_feet(const ActivePlayer& active) const {
     return active.out_of_world ? active.kept.character.position
-                               : simulation_->get_character(active.character).feet;
+                               : simulation_->get_character_feet(active.character);
 }
 
 void Host::take_out_of_world(ActivePlayer& active) {

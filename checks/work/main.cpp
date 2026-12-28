@@ -131,6 +131,48 @@ bool is_near(double a, double b) {
     return std::abs(a - b) < 1e-6;
 }
 
+void check_loops() {
+    constexpr std::size_t kCount = 2000;
+    std::vector<std::atomic<int>> calls(kCount);
+    std::vector<std::atomic<int>> in_lane(work::kMaxLanes);
+    std::atomic<bool> shared_lane{false};
+    std::atomic<bool> bad_lane{false};
+    work::run_for_each(kCount, [&](std::size_t index) {
+        const std::size_t lane = work::get_lane();
+        if (lane >= work::kMaxLanes) {
+            bad_lane = true;
+            return;
+        }
+        if (in_lane[lane].fetch_add(1) != 0) {
+            shared_lane = true;
+        }
+        calls[index] += 1;
+        in_lane[lane] -= 1;
+    });
+    expect(std::ranges::all_of(calls, [](const std::atomic<int>& each) { return each == 1; }),
+           "a loop calls its job once for every index");
+    expect(!bad_lane && !shared_lane, "no two threads of a loop are in the same lane");
+    expect(work::get_lane() == 0, "outside a loop the lane is 0");
+
+    std::atomic<int> inner_calls{0};
+    std::atomic<bool> changed_lane{false};
+    work::run_for_each(8, [&](std::size_t) {
+        const std::size_t lane = work::get_lane();
+        work::run_for_each(5, [&](std::size_t) {
+            inner_calls += 1;
+            if (work::get_lane() != lane) {
+                changed_lane = true;
+            }
+        });
+    });
+    expect(inner_calls == 40 && !changed_lane, "a loop inside another runs on its own thread");
+
+    int alone = 0;
+    work::run_for_each(1, [&](std::size_t index) { alone += static_cast<int>(index) + 1; });
+    work::run_for_each(0, [&](std::size_t) { alone += 100; });
+    expect(alone == 1, "a loop of one index runs it, and a loop of none does nothing");
+}
+
 void check_allowance() {
     work::add_time(kHeavy, 50.0);
     expect(work::can_begin(kLight) && work::can_begin(kHeavy),
@@ -260,6 +302,7 @@ void check_long_frame_log(const std::filesystem::path& file) {
 
 int run() {
     check_tasks();
+    check_loops();
     check_allowance();
     check_item_order();
     const check::Folder folder("workcheck");

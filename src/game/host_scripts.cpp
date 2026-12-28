@@ -80,7 +80,7 @@ void Host::replace_scripts(ComingScripts coming) {
     planner_ = std::move(coming.planner);
     dungeons_ = shared_places_->find_dungeons(version);
     seen_distances_.clear();
-    places_version_ += 1;
+    raise_places_version(std::nullopt);
     report_change(ScriptsSwitched{.version = version}, std::nullopt);
     // Each place whose ground is not what it was puts itself right (check_made_place).
     std::vector<std::pair<sim::ObjectId, places::Placement>> made;
@@ -89,11 +89,13 @@ void Host::replace_scripts(ComingScripts coming) {
             made.emplace_back(id, place.placement);
         }
     }
+    std::vector<world::Area> changed;
     for (const auto& [id, placement] : made) {
         static_cast<void>(make_place(id, placement));
+        changed.push_back(placement.area);
     }
     if (!made.empty()) {
-        update_ground();
+        update_ground(changed);
     }
     logging::log_info(kLog, "now using version {} of the scripts", version);
 }

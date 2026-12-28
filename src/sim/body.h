@@ -92,7 +92,7 @@ public:
     Bodies& operator=(Bodies&&) = delete;
 
     // Returns null if the object has no body. The result is valid until the
-    // next call.
+    // next call on the same thread.
     [[nodiscard]] virtual Body* find_body(ObjectId id) = 0;
 
     // Returns null if the object has neither a body nor kNeedsGround, or only

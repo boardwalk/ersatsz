@@ -21,8 +21,7 @@ float convert_to_metres(std::uint16_t steps) {
 } // namespace
 
 PartId get_part(const Simulation& simulation, Entity entity) {
-    const world::Sector sector = world::normalize(simulation.get_character(entity).feet).sector;
-    return {sector.x, 0, sector.z};
+    return simulation.get_character_column(entity);
 }
 
 Spot make_spot(const world::Position& position) {

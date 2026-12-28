@@ -62,6 +62,31 @@ double get_distance(const world::Area& extent, const std::vector<world::Cell>& f
 
 } // namespace
 
+void Host::raise_places_version(std::optional<world::Area> area) {
+    constexpr std::size_t kChangesKept = 64;
+    places_version_ += 1;
+    places_changes_.push_back({.version = places_version_, .area = area});
+    if (places_changes_.size() > kChangesKept) {
+        places_changes_.pop_front();
+    }
+}
+
+bool Host::has_place_changed(std::uint64_t version, world::Cell low, world::Cell high) const {
+    if (version == places_version_) {
+        return false;
+    }
+    // A change that is no longer kept may have been anywhere.
+    if (places_changes_.empty() || places_changes_.front().version > version + 1) {
+        return true;
+    }
+    return std::ranges::any_of(places_changes_, [&](const PlacesChange& each) {
+        return each.version > version &&
+               (!each.area ||
+                (each.area->low.x < high.x && each.area->low.x + each.area->size.x > low.x &&
+                 each.area->low.z < high.z && each.area->low.z + each.area->size.z > low.z));
+    });
+}
+
 // Returns the places over the parts that are made, and those that a client with
 // these parts may need soon.
 Host::FollowerPlaces Host::find_follower_places(const std::vector<PartId>& parts) const {
@@ -98,7 +123,14 @@ std::vector<Change> Host::collect_follower_changes(session::ClientId client,
     if (all) {
         told.followed.clear();
         told.announced.clear();
-    } else if (told.followed_version == places_version_ && told.followed_parts == parts) {
+    } else if (told.followed_parts == parts && std::ranges::none_of(parts, [&](PartId part) {
+                   const Square near = get_square(part);
+                   const world::Cell margin(kPlaceMargin + world::kSectorCells, 0,
+                                            kPlaceMargin + world::kSectorCells);
+                   return has_place_changed(told.followed_version, near.low - margin,
+                                            near.high + margin);
+               })) {
+        told.followed_version = places_version_;
         return {};
     }
     told.followed_version = places_version_;
@@ -151,10 +183,13 @@ void Host::load_places_near(const world::Position& at) {
         return !place->made && is_placed(*place);
     };
     const Square near = get_square(get_column(at), kMakeColumns);
-    bool changed = false;
+    std::vector<world::Area> changed;
     for (const places::KnownPlace* place : places.find_in_area(near.low, near.high)) {
         if (is_waiting(place)) {
-            changed = make_place(place->id, place->placement) || changed;
+            const world::Area area = place->placement.area;
+            if (make_place(place->id, place->placement)) {
+                changed.push_back(area);
+            }
         }
     }
     for (const places::KnownPlace* place : places.find_in_area(soon.low, soon.high)) {
@@ -162,16 +197,29 @@ void Host::load_places_near(const world::Position& at) {
             place_maker_.start(get_scripts_version(), place->id, place->placement);
         }
     }
-    if (changed) {
-        update_ground();
+    if (!changed.empty()) {
+        update_ground(changed);
     }
 }
 
+// Looks again only when a character is over another column, or the places have
+// changed: nothing else brings a place within reach.
 void Host::load_places_near_players() {
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
-        if (!active->out_of_world) {
-            load_places_near(get_feet(*active));
+        if (active->out_of_world) {
+            continue;
         }
+        const PartId column = get_character_column(active->character);
+        const Square soon = get_square(column, kMakeColumns + 2);
+        if (active->places_column == column &&
+            !has_place_changed(active->places_version, soon.low, soon.high)) {
+            active->places_version = places_version_;
+            continue;
+        }
+        load_places_near(get_feet(*active));
+        // Making a place raises the version, and this player has seen to that.
+        active->places_column = column;
+        active->places_version = places_version_;
     }
 }
 
@@ -181,9 +229,11 @@ const std::map<sim::ObjectId, places::KnownPlace>& Host::get_places() const {
 }
 
 // Cuts holes in the land for the places that are made, and gives the simulation
-// their ground.
-void Host::update_ground() {
-    places_version_ += 1;
+// their ground. `changed` is the ground of the places that were made or made again.
+void Host::update_ground(const std::vector<world::Area>& changed) {
+    for (const world::Area& area : changed) {
+        raise_places_version(area);
+    }
     if (level_.land) {
         level_.land->holes.clear();
         for (const auto& [id, place] : get_places()) {
@@ -193,7 +243,7 @@ void Host::update_ground() {
         }
     }
     if (simulation_) {
-        simulation_->reload_ground();
+        simulation_->reload_ground(changed);
     }
 }
 
@@ -295,7 +345,7 @@ sim::ObjectId Host::add_place(const places::Placement& placement, const dungeon:
     }
     coming_places_.emplace(id, simulation_->get_world_time() + kSecondsOfNotice);
     place_maker_.start(get_scripts_version(), id, placement);
-    places_version_ += 1;
+    raise_places_version(placement.area);
     return id;
 }
 
@@ -362,7 +412,7 @@ void Host::fill_bare_columns() {
         if (active->out_of_world) {
             continue;
         }
-        const world::Sector middle = get_column(get_feet(*active));
+        const world::Sector middle = get_character_column(active->character);
         for (std::int32_t south = -1; south <= 1; ++south) {
             for (std::int32_t east = -1; east <= 1; ++east) {
                 const world::Sector column(middle.x + east, 0, middle.z + south);
@@ -380,8 +430,9 @@ void Host::finish_place(sim::ObjectId id) {
         return;
     }
     coming_places_.erase(id);
+    const world::Area area = world_->places->find(id)->placement.area;
     if (make_place(id, world_->places->find(id)->placement)) {
-        update_ground();
+        update_ground({area});
     }
 }
 
@@ -395,19 +446,24 @@ void Host::send_places() {
     const auto has_barely_moved = [](world::Cell was, world::Cell now) {
         return std::abs(was.x - now.x) < kMoved && std::abs(was.z - now.z) < kMoved;
     };
+    // Sorted once, so that the time does not grow with clients times players.
+    std::map<session::ClientId, std::vector<world::Cell>> positions_of;
+    for (const std::unique_ptr<ActivePlayer>& active : players_) {
+        positions_of[active->client].push_back(world::get_cell(get_feet(*active)));
+    }
     for (auto& [client, told] : client_places_) {
-        std::vector<world::Cell> positions;
-        for (const std::unique_ptr<ActivePlayer>& active : players_) {
-            if (active->client == client) {
-                positions.push_back(world::get_cell(get_feet(*active)));
-            }
-        }
-        if (told.shown_version == places_version_ &&
+        std::vector<world::Cell> positions = std::move(positions_of[client]);
+        const world::Cell reach(kFurthestSeen, 0, kFurthestSeen);
+        const bool are_places_changed = std::ranges::any_of(positions, [&](world::Cell at) {
+            return has_place_changed(told.shown_version, at - reach,
+                                     at + reach + world::Cell(1, 0, 1));
+        });
+        if (!are_places_changed &&
             std::ranges::equal(told.positions, positions, has_barely_moved)) {
+            told.shown_version = places_version_;
             continue;
         }
         // Load the places within reach first.
-        const world::Cell reach(kFurthestSeen, 0, kFurthestSeen);
         for (const world::Cell at : positions) {
             static_cast<void>(places.load_area(at - reach, at + reach + world::Cell(1, 0, 1)));
         }

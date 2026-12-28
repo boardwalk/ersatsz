@@ -56,7 +56,7 @@ public:
 
 private:
     [[nodiscard]] bool put_place(const PlaceAdded& sited);
-    void update_places();
+    void update_places(const std::vector<world::Area>& changed);
     [[nodiscard]] bool replace_scripts(script::Version version);
 
     world::Level level_;

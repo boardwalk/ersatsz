@@ -136,6 +136,17 @@ template <typename Job> [[nodiscard]] auto start_task(Job job) -> Task<std::invo
 
 [[nodiscard]] std::size_t count_threads();
 
+// The most threads that share a loop.
+inline constexpr std::size_t kMaxLanes = 64;
+
+// Calls `job(index)` for every index below `count`, on this thread and the free ones.
+// `job` must not throw. A loop inside another runs on its own thread alone.
+void run_for_each(std::size_t count, const std::function<void(std::size_t index)>& job);
+
+// Returns this thread's lane: its number among those that run a loop, or 0 outside
+// one. No two threads share a lane, so memory kept for each lane needs no lock.
+[[nodiscard]] std::size_t get_lane() noexcept;
+
 // A kind of item. Declare it once, with a literal as its name.
 class Kind {
 public:

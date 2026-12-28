@@ -50,21 +50,24 @@ FollowerWorld::FollowerWorld(const WorldInfo& world)
     simulation_->use_granted_ids();
 }
 
-void FollowerWorld::update_places() {
+void FollowerWorld::update_places(const std::vector<world::Area>& changed) {
     if (level_.land) {
         level_.land->holes.clear();
         for (const auto& [id, placed] : places_.get_places()) {
             level_.land->holes.append_range(placed.made->outside.holes);
         }
     }
-    simulation_->reload_ground();
+    simulation_->reload_ground(changed);
 }
 
 bool FollowerWorld::put_place(const PlaceAdded& sited) {
     // Skip places that are already the same.
-    if (const places::KnownPlace* existing = places_.find(sited.id);
-        existing != nullptr && existing->placement == sited.placement) {
-        return true;
+    std::vector<world::Area> changed{sited.placement.area};
+    if (const places::KnownPlace* existing = places_.find(sited.id)) {
+        if (existing->placement == sited.placement) {
+            return true;
+        }
+        changed.push_back(existing->placement.area);
     }
     const std::shared_ptr<const places::Place> made =
         place_maker_.finish(simulation_->get_kinds()->version, sited.id, sited.placement);
@@ -72,7 +75,7 @@ bool FollowerWorld::put_place(const PlaceAdded& sited) {
         return false;
     }
     places_.put(made);
-    update_places();
+    update_places(changed);
     return true;
 }
 
@@ -106,15 +109,17 @@ bool FollowerWorld::replace_scripts(script::Version version) {
     for (const auto& [id, place] : places_.get_places()) {
         known.emplace_back(id, place.placement);
     }
+    std::vector<world::Area> changed;
     for (const auto& [id, placement] : known) {
         if (const auto made = place_maker_.finish(version, id, placement)) {
             places_.put(made);
         } else {
             static_cast<void>(places_.remove(id));
         }
+        changed.push_back(placement.area);
     }
     if (!known.empty()) {
-        update_places();
+        update_places(changed);
     }
     return true;
 }
@@ -164,8 +169,10 @@ bool FollowerWorld::apply_change(const Change& change) {
         place_maker_.start(simulation_->get_kinds()->version, coming->id, coming->placement);
     } else if (const auto* removed_place = std::get_if<PlaceRemoved>(&change)) {
         place_maker_.cancel(removed_place->id);
+        const places::KnownPlace* existing = places_.find(removed_place->id);
+        const world::Area area = existing != nullptr ? existing->placement.area : world::Area();
         if (places_.remove(removed_place->id)) {
-            update_places();
+            update_places({area});
         }
     }
     return true;
@@ -198,24 +205,28 @@ void FollowerWorld::keep_only(const std::vector<PartId>& parts) {
 bool FollowerWorld::copy_from(const FollowerWorld& other) {
     // Usually the places are the same already, and nothing is rebuilt.
     std::vector<sim::ObjectId> removed;
+    std::vector<world::Area> changed;
     for (const auto& [id, each] : places_.get_places()) {
         if (other.places_.find(id) == nullptr) {
             removed.push_back(id);
+            changed.push_back(each.placement.area);
         }
     }
-    bool changed = !removed.empty();
     for (const sim::ObjectId id : removed) {
         static_cast<void>(places_.remove(id));
     }
     for (const auto& [id, each] : other.places_.get_places()) {
         const places::KnownPlace* existing = places_.find(id);
         if (existing == nullptr || existing->made != each.made) {
+            if (existing != nullptr) {
+                changed.push_back(existing->placement.area);
+            }
             places_.put(each.made);
-            changed = true;
+            changed.push_back(each.placement.area);
         }
     }
-    if (changed) {
-        update_places();
+    if (!changed.empty()) {
+        update_places(changed);
     }
     simulation_->use_kinds(other.simulation_->get_kinds());
     simulation_->set_clock(other.simulation_->get_clock());

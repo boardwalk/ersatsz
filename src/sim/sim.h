@@ -140,8 +140,8 @@ public:
     [[nodiscard]] CharacterObjects remove_character(CharacterId id);
     void set_modes(CharacterId id, std::uint8_t modes);
 
-    // Call when placed pieces or the ground have changed.
-    void reload_ground();
+    // Call when placed pieces or the ground have changed over these areas.
+    void reload_ground(const std::vector<world::Area>& areas);
 
     void step(const Inputs& inputs, const Rules& rules = {});
 
@@ -155,6 +155,10 @@ public:
     // These take any object with a body: a character or a walking object.
     [[nodiscard]] bool has_character(ObjectId id) const;
     [[nodiscard]] CharacterView get_character(ObjectId id) const;
+    // Less work than get_character. Between ticks, it is over its partition's column.
+    [[nodiscard]] world::Position get_character_feet(ObjectId id) const;
+    [[nodiscard]] world::Sector get_character_column(ObjectId id) const;
+    [[nodiscard]] const std::vector<world::Portal>& get_portals_near(ObjectId id) const;
     [[nodiscard]] std::uint32_t count_falls(ObjectId id) const;
     [[nodiscard]] std::uint32_t count_travels(ObjectId id) const;
     [[nodiscard]] std::vector<ObjectInfo> get_objects() const;

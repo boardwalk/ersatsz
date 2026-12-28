@@ -14,6 +14,20 @@ if (mesh.is_ready()) { use(mesh.take()); }
 
 The program has one group of threads for this, one fewer than the machine has processors. Destroying a task cancels it. If it is already running, that waits for it to finish, so a task may read anything that outlives it.
 
+## A loop on several threads
+
+Work that is the same for many independent items, in the middle of a tick or a frame, runs as a loop:
+
+```cpp
+work::run_for_each(columns.size(), [&](std::size_t index) { take_turns(columns[index]); });
+```
+
+The calling thread and the free threads of the same group each take the next index until none is left, and the call returns when all are done. The job must not throw, and must only write to what belongs to its own item. Only one loop runs at a time, and a loop started inside another runs on its own thread.
+
+`work::get_lane()` is the number of the thread within the loop, below `work::kMaxLanes`, and 0 outside one. Memory that is kept for each lane needs no lock: the simulation keeps a script machine and the physics engine's scratch memory that way.
+
+Starting a loop wakes the other threads, which is not free, so the caller decides whether there is enough to share.
+
 ## A little in each frame
 
 Work that must be on the main thread, such as giving a mesh to the renderer, is split into items:

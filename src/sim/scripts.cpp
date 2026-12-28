@@ -7,6 +7,7 @@
 #include "lua.h"
 #include "lualib.h"
 #include "script/machine.h"
+#include "work/work.h"
 
 #include <algorithm>
 #include <array>
@@ -298,108 +299,141 @@ double read_decay_time(const script::Machine& machine) {
 // In metres, for a kind that has a `use` function but does not say.
 constexpr float kUseReach = 1.75F;
 
+struct ScriptLane;
+
+// The scripts of all kinds, loaded once for each thread that takes turns, because a
+// machine runs one script at a time. Scripts keep nothing, so any thread will do.
+struct ScriptLanes {
+    ScriptLanes(script::SharedScripts scripts_, std::vector<std::string> paths_);
+    ~ScriptLanes();
+    ScriptLanes(const ScriptLanes&) = delete;
+    ScriptLanes& operator=(const ScriptLanes&) = delete;
+    ScriptLanes(ScriptLanes&&) = delete;
+    ScriptLanes& operator=(ScriptLanes&&) = delete;
+
+    // Returns the machine of the calling thread, which is made when first needed.
+    [[nodiscard]] ScriptLane& get_own();
+
+    script::SharedScripts scripts;
+    // The script of each kind.
+    std::vector<std::string> paths;
+    std::array<std::unique_ptr<ScriptLane>, work::kMaxLanes> lanes;
+};
+
 class ScriptedKind final : public Kind {
 public:
-    ScriptedKind(std::shared_ptr<ScriptState> vm, Functions functions)
-        : vm_(std::move(vm)), functions_(std::move(functions)) {}
+    // `index` is its place in the lanes' lists of functions.
+    ScriptedKind(std::shared_ptr<ScriptLanes> lanes, std::size_t index);
 
     void step(Turn& turn) const override {
-        if (functions_.step) {
-            call(turn, *functions_.step, {});
+        ScriptState& vm = get_vm();
+        if (const Functions& functions = get_functions(); functions.step) {
+            call(vm, turn, *functions.step, {});
         }
     }
 
     [[nodiscard]] Answer<std::optional<float>> get_use_reach(const Values& values) const override {
-        if (!functions_.use) {
+        const Functions& functions = get_functions();
+        if (!functions.use) {
             return {};
         }
-        if (!functions_.get_use_reach) {
+        if (!functions.get_use_reach) {
             return {.result = kUseReach, .read_values = {}, .read_motion = {}};
         }
-        return ask<std::optional<float>>(*functions_.get_use_reach, values, read_use_reach);
+        return ask<std::optional<float>>(*functions.get_use_reach, values, read_use_reach);
     }
 
     [[nodiscard]] double get_decay_time(const Values& values) const override {
-        return functions_.get_decay_time
-                   ? ask<double>(*functions_.get_decay_time, values, read_decay_time).result
+        const Functions& functions = get_functions();
+        return functions.get_decay_time
+                   ? ask<double>(*functions.get_decay_time, values, read_decay_time).result
                    : kDecayTime;
     }
 
     void use(Turn& turn, ObjectId character, ObjectId with) const override {
-        if (functions_.use) {
-            call(turn, *functions_.use, {character, with});
+        ScriptState& vm = get_vm();
+        if (const Functions& functions = get_functions(); functions.use) {
+            call(vm, turn, *functions.use, {character, with});
         }
     }
 
     [[nodiscard]] Answer<std::optional<Look>> get_look(const Values& values) const override {
-        if (!functions_.get_look) {
+        const Functions& functions = get_functions();
+        if (!functions.get_look) {
             return {};
         }
-        return ask<std::optional<Look>>(*functions_.get_look, values, read_look);
+        return ask<std::optional<Look>>(*functions.get_look, values, read_look);
     }
 
     [[nodiscard]] Answer<std::vector<Animation>>
     get_animations(const Values& values, const Values& motion) const override {
-        if (!functions_.get_animations) {
+        const Functions& functions = get_functions();
+        if (!functions.get_animations) {
             return {};
         }
-        return ask<std::vector<Animation>>(*functions_.get_animations, values, read_animations,
+        return ask<std::vector<Animation>>(*functions.get_animations, values, read_animations,
                                            &motion);
     }
 
     [[nodiscard]] const RequestTypes& get_request_types() const override {
-        return functions_.requests;
+        return requests_;
     }
 
 private:
+    // These two are the calling thread's own.
+    [[nodiscard]] ScriptState& get_vm() const;
+    [[nodiscard]] const Functions& get_functions() const;
+
     // Without a turn, even during one, so the script can only read the values.
     // `read` takes the result off the stack.
     template <typename T, typename Read>
     [[nodiscard]] Answer<T> ask(int function, const Values& values, Read read,
                                 const Values* motion = nullptr) const {
-        lua_State* L = vm_->state;
+        const ScriptState& vm = get_vm();
+        lua_State* L = vm.state;
         ValueReader reader{.values = &values, .read_values = {}};
         ValueReader motion_reader{.values = motion, .read_values = {}};
-        *vm_->object_reader.reader = &reader;
-        *vm_->motion_reader.reader = motion != nullptr ? &motion_reader : nullptr;
+        *vm.object_reader.reader = &reader;
+        *vm.motion_reader.reader = motion != nullptr ? &motion_reader : nullptr;
         Turn* const outer = replace_turn(L, nullptr);
         lua_getref(L, function);
-        lua_getref(L, vm_->object_reader.ref);
-        lua_getref(L, vm_->motion_reader.ref);
-        vm_->machine.call(2, 1);
+        lua_getref(L, vm.object_reader.ref);
+        lua_getref(L, vm.motion_reader.ref);
+        vm.machine.call(2, 1);
         replace_turn(L, outer);
-        *vm_->object_reader.reader = nullptr;
-        *vm_->motion_reader.reader = nullptr;
+        *vm.object_reader.reader = nullptr;
+        *vm.motion_reader.reader = nullptr;
         return {
-            .result = read(vm_->machine),
+            .result = read(vm.machine),
             .read_values = std::move(reader.read_values),
             .read_motion = std::move(motion_reader.read_values),
         };
     }
 
     // Writes the value only when it changes, because there are many turns in a tick.
-    void update_turn_seconds(const Turn& turn) const {
-        if (vm_->turn_seconds == turn.get_seconds()) {
+    static void update_turn_seconds(ScriptState& vm, const Turn& turn) {
+        if (vm.turn_seconds == turn.get_seconds()) {
             return;
         }
-        vm_->turn_seconds = turn.get_seconds();
-        lua_State* L = vm_->state;
-        lua_getref(L, vm_->sim_ref);
+        vm.turn_seconds = turn.get_seconds();
+        lua_State* L = vm.state;
+        lua_getref(L, vm.sim_ref);
         lua_setreadonly(L, -1, 0);
-        lua_pushnumber(L, vm_->turn_seconds);
+        lua_pushnumber(L, vm.turn_seconds);
         lua_setfield(L, -2, "turn_seconds");
         lua_setreadonly(L, -1, 1);
         lua_pop(L, 1);
     }
 
-    void call(Turn& turn, int function, std::initializer_list<ObjectId> arguments) const {
-        lua_State* L = vm_->state;
-        update_turn_seconds(turn);
+    static void call(ScriptState& vm, Turn& turn, int function,
+                     std::initializer_list<ObjectId> arguments) {
+        lua_State* L = vm.state;
+        update_turn_seconds(vm, turn);
         // One turn can start another, by using an object.
         Turn* const outer = replace_turn(L, &turn);
         lua_getref(L, function);
         push_object(L, turn.get_self());
-        lua_getref(L, vm_->sim_ref);
+        lua_getref(L, vm.sim_ref);
         for (const ObjectId argument : arguments) {
             if (argument) {
                 push_object(L, argument);
@@ -407,12 +441,14 @@ private:
                 lua_pushnil(L);
             }
         }
-        vm_->machine.call(2 + static_cast<int>(arguments.size()), 0);
+        vm.machine.call(2 + static_cast<int>(arguments.size()), 0);
         replace_turn(L, outer);
     }
 
-    std::shared_ptr<ScriptState> vm_;
-    Functions functions_;
+    std::shared_ptr<ScriptLanes> lanes_;
+    std::size_t index_;
+    // The same in every lane.
+    RequestTypes requests_;
 };
 
 void add_functions(ScriptState& vm) {
@@ -501,6 +537,43 @@ Functions load_functions(const script::Machine& machine, const std::string& path
     }
     lua_pop(L, 2);
     return functions;
+}
+
+// One thread's machine, with the functions of every kind in the order of the paths.
+struct ScriptLane {
+    ScriptLane(const script::SharedScripts& scripts, const std::vector<std::string>& paths)
+        : vm(scripts) {
+        add_functions(vm);
+        for (const std::string& path : paths) {
+            functions.push_back(load_functions(vm.machine, path));
+        }
+    }
+
+    ScriptState vm;
+    std::vector<Functions> functions;
+};
+
+ScriptLanes::ScriptLanes(script::SharedScripts scripts_, std::vector<std::string> paths_)
+    : scripts(std::move(scripts_)), paths(std::move(paths_)) {}
+ScriptLanes::~ScriptLanes() = default;
+
+ScriptLane& ScriptLanes::get_own() {
+    std::unique_ptr<ScriptLane>& lane = lanes.at(work::get_lane());
+    if (!lane) {
+        lane = std::make_unique<ScriptLane>(scripts, paths);
+    }
+    return *lane;
+}
+
+ScriptedKind::ScriptedKind(std::shared_ptr<ScriptLanes> lanes, std::size_t index)
+    : lanes_(std::move(lanes)), index_(index), requests_(get_functions().requests) {}
+
+ScriptState& ScriptedKind::get_vm() const {
+    return lanes_->get_own().vm;
+}
+
+const Functions& ScriptedKind::get_functions() const {
+    return lanes_->get_own().functions[index_];
 }
 
 } // namespace
@@ -697,15 +770,18 @@ Kinds load_kinds(const script::SharedScripts& scripts, script::Version version) 
     constexpr std::string_view kFolder = "kinds/";
     Kinds kinds;
     kinds.version = version;
-    const std::shared_ptr<ScriptState> vm = std::make_shared<ScriptState>(scripts);
-    add_functions(*vm);
+    std::vector<std::string> paths;
     for (const std::string& path : *scripts | std::views::keys) {
         // The folders in it have what the kinds share.
         if (path.starts_with(kFolder) && path.rfind('/') + 1 == kFolder.size()) {
-            kinds.by_name.emplace(
-                path.substr(kFolder.size()),
-                std::make_unique<ScriptedKind>(vm, load_functions(vm->machine, path)));
+            paths.push_back(path);
         }
+    }
+    const auto lanes = std::make_shared<ScriptLanes>(scripts, paths);
+    for (const auto& [index, path] : std::views::enumerate(paths)) {
+        kinds.by_name.emplace(
+            path.substr(kFolder.size()),
+            std::make_unique<ScriptedKind>(lanes, static_cast<std::size_t>(index)));
     }
     if (kinds.by_name.empty()) {
         logging::log_warning(kLog, "there are no kinds of object, so objects will do nothing");

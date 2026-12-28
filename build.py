@@ -294,14 +294,14 @@ MODULES = [
     ),
     # --- The checks. `build.py check` runs all of them except land.
     Module("checks", folder="checks/common"),
-    define_check("sim", uses=("logging", "assets", "record", "script", "world", "land", "dungeon", "places", "physics", "sim")),
+    define_check("sim", uses=("logging", "work", "assets", "record", "script", "world", "land", "dungeon", "places", "physics", "sim")),
     # Runs the checks of the game's scripts, which are scripts too.
     define_check(
         "game",
-        uses=("assets", "record", "store", "script", "world", "land", "dungeon", "places", "physics", "sim", "bot"),
+        uses=("work", "assets", "record", "store", "script", "world", "land", "dungeon", "places", "physics", "sim", "bot"),
         libraries=("Luau",),
     ),
-    define_check("script", uses=("assets", "record", "script", "world", "land", "physics", "sim"), libraries=("Luau",)),
+    define_check("script", uses=("work", "assets", "record", "script", "world", "land", "physics", "sim"), libraries=("Luau",)),
     define_check(
         "dungeon",
         uses=("logging", "work", "assets", "record", "script", "world", "dungeon"),
@@ -311,7 +311,7 @@ MODULES = [
     define_check("net", uses=("net",)),
     define_check("logging", uses=("logging",)),
     define_check("files"),
-    define_check("fault", uses=("assets", "settings", "record", "script", "world", "land", "physics", "sim")),
+    define_check("fault", uses=("work", "assets", "settings", "record", "script", "world", "land", "physics", "sim")),
     define_check("fetch", uses=("assets", "seal", "fetch")),
     define_check("work", uses=("logging", "work")),
     define_check("settings", uses=("logging", "settings")),

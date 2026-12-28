@@ -224,7 +224,7 @@ void Server::start_following(Client& client) {
         }
     }
     client.sent_looks.clear();
-    started.looks = take_changed_looks(client);
+    started.looks = take_changed_looks(client, find_player_looks());
     client.link->to_client.emplace_back(std::move(started));
 }
 
@@ -250,24 +250,30 @@ void Server::run_tick() {
 }
 
 std::vector<std::vector<game::PartId>> Server::find_held_parts() const {
+    // Sorted once, so that the time does not grow with clients times players.
+    std::map<ClientId, std::vector<game::Entity>> characters_of;
+    for (const SeatedPlayer& each : players_) {
+        if (game_->get_simulation().has_character(each.entity)) {
+            characters_of[each.client].push_back(each.entity);
+        }
+    }
     std::vector<std::vector<game::Entity>> characters_by_client;
     for (const Client& client : clients_) {
         if (!client.following) {
             continue;
         }
-        std::vector<game::Entity>& characters = characters_by_client.emplace_back();
-        for (const SeatedPlayer& each : players_) {
-            if (each.client == client.id && game_->get_simulation().has_character(each.entity)) {
-                characters.push_back(each.entity);
-            }
-        }
+        const auto found = characters_of.find(client.id);
+        characters_by_client.push_back(found != characters_of.end() ? std::move(found->second)
+                                                                    : std::vector<game::Entity>());
     }
     return game_->find_parts_in_reach(characters_by_client);
 }
 
-TickUpdate Server::begin_update(const Client& client, const std::vector<game::PartId>& old_parts,
-                                const std::vector<game::PartId>& occupied) const {
+TickUpdate Server::begin_update(const Client& client,
+                                const std::vector<game::PartId>& old_parts) const {
     const game::Simulation& simulation = game_->get_simulation();
+    // Only looked up for a client with new parts, which few have in a tick.
+    std::optional<std::vector<game::PartId>> occupied;
     const std::vector<game::PartId>& parts = client.held_parts;
     TickUpdate update;
     update.dropped_parts =
@@ -297,7 +303,10 @@ TickUpdate Server::begin_update(const Client& client, const std::vector<game::Pa
         if (has_part(old_parts, part)) {
             continue;
         }
-        if (has_part(occupied, part)) {
+        if (!occupied) {
+            occupied = simulation.get_occupied_columns();
+        }
+        if (has_part(*occupied, part)) {
             insert_part(full_parts, part);
         } else {
             update.empty_parts.push_back(part);
@@ -313,11 +322,10 @@ TickUpdate Server::begin_update(const Client& client, const std::vector<game::Pa
 
 std::vector<TickUpdate> Server::begin_updates(const game::Inputs& inputs) {
     const game::Simulation& simulation = game_->get_simulation();
-    const std::vector<game::PartId> occupied = simulation.get_occupied_columns();
-    std::map<game::Entity, game::PartId> character_parts;
+    std::map<game::PartId, std::vector<game::Entity>> characters_in;
     for (const auto& [entity, input] : inputs) {
         if (simulation.has_character(entity)) {
-            character_parts[entity] = game::get_part(simulation, entity);
+            characters_in[game::get_part(simulation, entity)].push_back(entity);
         }
     }
     std::vector<std::vector<game::PartId>> held_parts = find_held_parts();
@@ -330,9 +338,13 @@ std::vector<TickUpdate> Server::begin_updates(const game::Inputs& inputs) {
         const std::vector<game::PartId> old_parts =
             std::exchange(client.held_parts, std::move(held_parts[next_held]));
         next_held += 1;
-        update = begin_update(client, old_parts, occupied);
-        for (const auto& [entity, part] : character_parts) {
-            if (has_part(client.held_parts, part)) {
+        update = begin_update(client, old_parts);
+        for (const game::PartId part : client.held_parts) {
+            const auto found = characters_in.find(part);
+            if (found == characters_in.end()) {
+                continue;
+            }
+            for (const game::Entity entity : found->second) {
                 update.inputs.emplace(entity, inputs.at(entity));
             }
         }
@@ -423,23 +435,39 @@ void Server::finish_update(const Client& client, TickUpdate& update) const {
     }
 }
 
-std::vector<CharacterLook> Server::take_changed_looks(Client& client) const {
+Server::PlayerLooks Server::find_player_looks() const {
     const game::Simulation& simulation = game_->get_simulation();
-    std::vector<CharacterLook> looks;
+    PlayerLooks looks;
+    for (const auto& [order, each] : std::views::enumerate(players_)) {
+        if (each.look && simulation.has_character(each.entity)) {
+            looks[game::get_part(simulation, each.entity)].push_back({
+                .order = static_cast<std::size_t>(order),
+                .look = {.character = each.entity, .look = *each.look},
+            });
+        }
+    }
+    return looks;
+}
+
+std::vector<CharacterLook> Server::take_changed_looks(Client& client, const PlayerLooks& looks) {
+    std::vector<PlayerLook> near;
+    for (const game::PartId part : client.held_parts) {
+        if (const auto found = looks.find(part); found != looks.end()) {
+            near.append_range(found->second);
+        }
+    }
+    std::ranges::sort(near, {}, &PlayerLook::order);
+    std::vector<CharacterLook> changed;
     std::map<game::Entity, game::Look> sent;
-    for (const SeatedPlayer& each : players_) {
-        if (!each.look || !simulation.has_character(each.entity) ||
-            !has_part(client.held_parts, game::get_part(simulation, each.entity))) {
-            continue;
+    for (const PlayerLook& each : near) {
+        const auto last_sent = client.sent_looks.find(each.look.character);
+        if (last_sent == client.sent_looks.end() || last_sent->second != each.look.look) {
+            changed.push_back(each.look);
         }
-        const auto last_sent = client.sent_looks.find(each.entity);
-        if (last_sent == client.sent_looks.end() || last_sent->second != *each.look) {
-            looks.push_back({.character = each.entity, .look = *each.look});
-        }
-        sent.emplace(each.entity, *each.look);
+        sent.emplace(each.look.character, each.look.look);
     }
     client.sent_looks = std::move(sent);
-    return looks;
+    return changed;
 }
 
 void Server::send_updates(std::vector<TickUpdate> updates, const game::Rules& rules) {
@@ -448,6 +476,7 @@ void Server::send_updates(std::vector<TickUpdate> updates, const game::Rules& ru
     const timing::Tick tick = simulation.get_tick();
     // Clients whose players are together hold the same parts.
     std::map<std::vector<game::PartId>, std::uint64_t> hashes;
+    const PlayerLooks looks = find_player_looks();
     for (auto&& [client, update] : std::views::zip(clients_, updates)) {
         if (!client.following) {
             continue;
@@ -461,7 +490,7 @@ void Server::send_updates(std::vector<TickUpdate> updates, const game::Rules& ru
                           : hashes.emplace(client.held_parts, simulation.hash(client.held_parts))
                                 .first->second;
         update.ticks_early = std::nullopt;
-        update.looks = take_changed_looks(client);
+        update.looks = take_changed_looks(client, looks);
         if (client.predicted) {
             update.ticks_early = static_cast<std::int64_t>(client.predicted->value) -
                                  static_cast<std::int64_t>(tick.value);

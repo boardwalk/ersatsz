@@ -49,6 +49,12 @@ constexpr double kSaveSeconds = 60.0;
 // Gives the host new scripts while it runs. The checks have their own.
 using ScriptSource = std::function<script::SharedScripts()>;
 
+// Awake columns that touch are in the same group.
+struct ColumnGroups {
+    std::map<PartId, std::size_t> group_of;
+    std::vector<std::vector<PartId>> columns;
+};
+
 // The state of the world besides its level.
 struct WorldState {
     std::unique_ptr<places::Places> places;
@@ -138,6 +144,10 @@ private:
         std::uint64_t ticks = 0;
         // The times it had travelled when its position was last checked, if it was.
         std::optional<std::uint32_t> checked_travels;
+        // The column it was over and the version of the places when the places near it
+        // were last loaded.
+        std::optional<PartId> places_column;
+        std::uint64_t places_version = 0;
     };
 
     // `accounts` holds the account each seat has logged in to.
@@ -245,7 +255,7 @@ private:
     // Sends each client the places that its players can see.
     void send_places();
     void send_places_to(session::ClientId client, ClientPlaces& told);
-    void update_ground();
+    void update_ground(const std::vector<world::Area>& changed);
     void handle_rule_messages();
     [[nodiscard]] ActivePlayer* find_named_player(const sim::Message& message,
                                                   std::string_view name);
@@ -275,6 +285,17 @@ private:
     PlaceMaker place_maker_;
     // Raised whenever there are more places, or one is made.
     std::uint64_t places_version_ = 0;
+    // The ground that each of the latest versions changed, or nothing for a change
+    // that may be anywhere. So a new place far away costs the other players nothing.
+    struct PlacesChange {
+        std::uint64_t version = 0;
+        std::optional<world::Area> area;
+    };
+    std::deque<PlacesChange> places_changes_;
+    void raise_places_version(std::optional<world::Area> area);
+    // Returns true if the places may have changed between two cells since a version.
+    [[nodiscard]] bool has_place_changed(std::uint64_t version, world::Cell low,
+                                         world::Cell high) const;
     struct FollowerPlaces {
         std::set<sim::ObjectId> wanted;
         std::map<sim::ObjectId, places::Placement> coming;
@@ -291,6 +312,9 @@ private:
         std::uint64_t shown_version = 0;
     };
     std::map<session::ClientId, ClientPlaces> client_places_;
+    // The groups of the awake columns, as they were when last asked for.
+    mutable std::vector<PartId> grouped_columns_;
+    mutable ColumnGroups column_groups_;
     std::uint64_t ticks_since_save_ = 0;
     physics::Runtime runtime_;
     std::map<std::string, LoginDelay, std::less<>> login_delays_;

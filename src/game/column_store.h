@@ -32,8 +32,7 @@ public:
     void save(store::Batch& batch, const std::vector<sim::ColumnContents>& in_simulation,
               bool lost);
 
-    // Call in every tick with the world time. Forgets at most one column, which may
-    // have to be read.
+    // Call in every tick. Forgets at most one column, which may have to be read.
     void forget_next(double now);
     // Only true for awake columns.
     [[nodiscard]] bool is_bare(world::Sector column) const;
@@ -55,6 +54,7 @@ private:
     // Both are world times, in seconds.
     double now_;
     std::map<world::Sector, double> forget_at_;
+    double earliest_forget_ = 0.0;
 };
 
 } // namespace game

@@ -223,6 +223,10 @@ public:
     void restore(const ObjectsState& state);
 
 private:
+    // With this many objects or more outside the fullest column, columns take their
+    // turns on several threads.
+    static constexpr std::size_t kThreadedObjects = 64;
+
     class ObjectTurn;
     struct Column {
         Values values;
