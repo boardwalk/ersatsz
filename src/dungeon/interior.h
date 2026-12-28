@@ -53,7 +53,8 @@ struct Interior {
     std::vector<std::array<world::Cell, 2>> doors;
 };
 
-// The type Outside describes these. Positions are in cells from the object.
+// The type Outside describes these. Positions are in cells from the object. `inside` has
+// no size if there are no rooms.
 struct OutsideParts {
     world::Box inside;
     std::vector<Part> parts;
@@ -66,7 +67,9 @@ struct OutsideParts {
 
 struct Design {
     OutsideParts outside;
-    // Nothing if it was not asked for, or no attempt worked out.
+    // False if the kind makes no rooms there.
+    bool has_rooms = false;
+    // Nothing if it was not asked for, has no rooms, or no attempt worked out.
     std::optional<Interior> interior;
 };
 

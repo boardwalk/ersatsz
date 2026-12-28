@@ -68,14 +68,15 @@ local dungeon: types.Kind<Dungeon> & grounds.Ground = {
 
     get_inside = function(place, outside)
         local made = (outside :: any) :: outsides.Outside
+        local inside = made.inside :: grounds.Box
         local level = find_plan(place.plan).generate({
             kind = place.plan,
-            size = made.inside.size,
+            size = inside.size,
             entrance = made.entrance_cell,
             make_chance = place.make_chance :: any,
         })
         if level and level.exit then
-            level.exit.to = made.exit - made.inside.low
+            level.exit.to = made.exit - inside.low
         end
         return level
     end,
@@ -89,6 +90,13 @@ local dungeon: types.Kind<Dungeon> & grounds.Ground = {
     end,
 
     step = function(self, sim)
+        -- The host says so when the ground was made again, in case it is not as it was.
+        for _, message in sim:get_messages(self) do
+            if message.what == "place_made" then
+                self.inside_from, self.inside_size, self.exit =
+                    message.inside_from, message.inside_size, message.exit
+            end
+        end
         local from, size, exit = self.inside_from, self.inside_size, self.exit
         local before = self.characters_inside
         local now: string? = nil

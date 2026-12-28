@@ -101,6 +101,7 @@ public:
         } else {
             std::vector<world::Box> hollows = roofed_hollows_;
             hollows.insert(hollows.end(), open_hollows_.begin(), open_hollows_.end());
+            hollows.insert(hollows.end(), standing.begin(), standing.end());
             solid = remove_hollows({block}, hollows);
         }
         const std::int32_t top_height = block.low.y + block.size.y;
@@ -223,7 +224,10 @@ void add_field(LevelBuilder& builder, const Request& request, const OutsideParts
     for (const Part& part : outside.parts) {
         standing.push_back(part.box);
     }
-    builder.fill_with_rock({.low = low, .size = high - low}, outside.inside, true, standing);
+    const bool has_rooms = outside.inside.size != world::Cell();
+    builder.fill_with_rock({.low = low, .size = high - low},
+                           has_rooms ? std::optional(outside.inside) : std::nullopt, true,
+                           standing);
 }
 
 GeneratedDungeon build(const Request& request, const Design& design, bool has_field) {
@@ -376,7 +380,7 @@ std::optional<GeneratedDungeon> Generator::make(const Request& request, const Gr
     if (!design) {
         return std::nullopt;
     }
-    if (whole && !design->interior) {
+    if (whole && design->has_rooms && !design->interior) {
         throw std::runtime_error("no attempt at the rooms works out");
     }
     return build(request, *design, false);
@@ -398,7 +402,7 @@ GeneratedDungeon Generator::make_alone(std::string_view kind, std::string_view p
     const LevelGround ground;
     const std::optional<Design> design = use_designer(
         [&](const Designer& designer) { return designer.make_design(request, ground, true); });
-    if (!design || !design->interior) {
+    if (!design || (design->has_rooms && !design->interior)) {
         throw std::runtime_error("no attempt at the rooms works out");
     }
     return build(request, *design, true);

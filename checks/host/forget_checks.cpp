@@ -7,8 +7,10 @@
 
 #include "common/check.h"
 #include "game/column_store.h"
+#include "game/commands.h"
 #include "game/host.h"
 #include "game/messages.h"
+#include "record/variant.h"
 #include "session/server.h"
 #include "sim/ids.h"
 #include "sim/object.h"
@@ -16,7 +18,9 @@
 #include "store/store.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <format>
 #include <limits>
 #include <map>
 #include <optional>
@@ -191,12 +195,46 @@ std::vector<Seen> get_sorted(const std::map<sim::ObjectId, Seen>& seen) {
 struct Visit {
     std::map<sim::ObjectId, Seen> seen;
     bool in_step = false;
+    // The way from just inside the first place to the character, a second and a half
+    // after it joined, in metres.
+    world::Vec3 from_inside;
 };
 
-// Opens the world, lets it run alone, and goes to the first place with the only
-// character.
+// The scripts of the small game, with the gate of its hall this far in, and the hall this
+// wide.
+script::SharedScripts make_scripts(int gate, int width = 16) {
+    script::Scripts scripts = *check::get_scripts();
+    std::string& hall = scripts.at("dungeon/hall");
+    const std::string_view gate_was = "local GATE = 24";
+    hall.replace(hall.find(gate_was), gate_was.size(), std::format("local GATE = {}", gate));
+    const std::string_view width_was = "local WIDTH, HEIGHT = 16, 10";
+    hall.replace(hall.find(width_was), width_was.size(),
+                 std::format("local WIDTH, HEIGHT = {}, 10", width));
+    return std::make_shared<const script::Scripts>(std::move(scripts));
+}
+
+// A visit ends at the end of the way out, just inside the hall, or by its north wall.
+enum class Goes : std::uint8_t { Out, Inside, Aside };
+constexpr world::Vec3 kAside(4.0F, 0.0F, -3.0F);
+
+world::Position get_destination(Goes goes, const world::Land& land,
+                                const places::Placement& placement) {
+    switch (goes) {
+    case Goes::Inside:
+        return get_place_inside(land, placement);
+    case Goes::Aside:
+        return world::add_offset(get_place_inside(land, placement), kAside);
+    case Goes::Out:
+        break;
+    }
+    return get_way_out(land, placement);
+}
+
+// Opens the world, lets it run alone, and goes to the first place with the only character:
+// out by its way out, or into its rooms. The host finds `reloaded` if it is told to reload.
 Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::filesystem::path& keep,
-                 int ticks_alone) {
+                 int ticks_alone, const script::SharedScripts& scripts = check::get_scripts(),
+                 Goes goes = Goes::Out, const script::SharedScripts& reloaded = nullptr) {
     std::optional<game::OpenedWorld> opened =
         game::open_world(*map, {.start = {}, .save_folder = keep, .block = 4, .levels = 11});
     if (!opened) {
@@ -205,7 +243,7 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
     make_admin(*opened->state.store, "ann");
     const world::Land land = opened->level.land.value_or(world::Land());
     session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
-                                           check::get_scripts(), false));
+                                           scripts, false, {}, [reloaded] { return reloaded; }));
     Follower follower(host);
     for (int tick = 0; tick < ticks_alone; ++tick) {
         host.run_tick();
@@ -225,17 +263,47 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
     };
     // The first place takes a second to appear. Its objects are near enough to the exit.
     run(90);
+    world::Vec3 from_inside;
     for (const session::HostMessage& each : sort_messages(host.get_link()).said) {
         if (const auto* shown = std::get_if<game::PlaceShown>(&each)) {
+            const world::Position inside = get_place_inside(land, shown->placement);
+            for (const sim::ObjectInfo& object : host.get_simulation().get_objects()) {
+                if (sim::is_character(object.id)) {
+                    from_inside = world::get_offset(inside, object.position);
+                }
+            }
             host.get_link()->to_host.emplace_back(game::MoveCharacter{
                 .seat = 1,
-                .feet = get_way_out(land, shown->placement),
+                .feet = get_destination(goes, land, shown->placement),
             });
             break;
         }
     }
     run(60);
-    return {.seen = find_all_objects(host.get_simulation()), .in_step = follower.is_in_step(host)};
+    if (reloaded) {
+        host.get_link()->to_host.emplace_back(game::Command{
+            .seat = 1,
+            .number = 1,
+            .value = record::make_variant_value(game::AdminCommand(game::ReloadScripts())),
+        });
+        run(150);
+    }
+    // Only what is on the ground of the first place, which is the oldest object. The
+    // planner may place another meanwhile, which depends on how fast it is.
+    std::map<sim::ObjectId, Seen> seen = find_all_objects(host.get_simulation());
+    if (!seen.empty()) {
+        const Seen corner = seen.begin()->second;
+        std::erase_if(seen, [&](const auto& each) {
+            const std::int32_t east = std::get<1>(each.second) - std::get<1>(corner);
+            const std::int32_t south = std::get<3>(each.second) - std::get<3>(corner);
+            return east < 0 || east > 288 || south < 0 || south > 160;
+        });
+    }
+    return {
+        .seen = std::move(seen),
+        .in_step = follower.is_in_step(host),
+        .from_inside = from_inside,
+    };
 }
 
 void check_coming_back(const std::shared_ptr<const land::MapLand>& map,
@@ -263,6 +331,51 @@ void check_coming_back(const std::shared_ptr<const land::MapLand>& map,
            "an hour later, the same things are in the same places, but new, except for the tower");
     expect(first.in_step && soon.in_step && later.in_step,
            "a follower gets what is made again, and matches the host");
+
+    // Other scripts move the gate of each hall three metres further in.
+    const Visit changed = make_visit(map, keep, 5, make_scripts(30));
+    std::vector<Seen> moved = get_sorted(later.seen);
+    for (Seen& each : moved) {
+        std::get<1>(each) += std::get<std::string>(each) == "gate" ? 6 : 0;
+    }
+    std::ranges::sort(moved);
+    const bool is_replaced = std::ranges::all_of(later.seen, [&](const auto& each) {
+        return changed.seen.contains(each.first) == (std::get<std::string>(each.second) == "tower");
+    });
+    expect(is_replaced && get_sorted(changed.seen) == moved && changed.in_step,
+           "a place that scripts now make differently has its objects replaced, and a "
+           "follower matches the host");
+    const Visit same = make_visit(map, keep, 5, make_scripts(30), Goes::Inside);
+    expect(same.seen == changed.seen && same.in_step,
+           "a place that is made as before keeps its objects");
+    const auto get_length = [](const world::Vec3& way) { return std::hypot(way.x, way.y, way.z); };
+    const Visit out = make_visit(map, keep, 5, make_scripts(36));
+    expect(get_length(out.from_inside) < 1.0F && out.in_step,
+           "whoever is in the rooms of a place that changed stays there, if that is still free");
+
+    // The same change while the world runs, with the character beside the place.
+    const Visit live = make_visit(map, keep, 5, make_scripts(36), Goes::Out, make_scripts(42));
+    std::vector<Seen> moved_live = get_sorted(out.seen);
+    for (Seen& each : moved_live) {
+        std::get<1>(each) += std::get<std::string>(each) == "gate" ? 6 : 0;
+    }
+    std::ranges::sort(moved_live);
+    const bool is_replaced_live = std::ranges::all_of(out.seen, [&](const auto& each) {
+        return live.seen.contains(each.first) == (std::get<std::string>(each.second) == "tower");
+    });
+    expect(is_replaced_live && get_sorted(live.seen) == moved_live && live.in_step,
+           "scripts that make a place differently can replace the others while the world "
+           "runs, and a follower matches the host");
+    const Visit calm = make_visit(map, keep, 5, make_scripts(42), Goes::Aside, make_scripts(42));
+    expect(calm.seen == live.seen && calm.in_step,
+           "reading the same scripts again leaves a place as it is");
+
+    // A hall half as wide has rock where the character stands by the wall.
+    const Visit narrow = make_visit(map, keep, 5, make_scripts(42, 8));
+    const float nudged = get_length(narrow.from_inside - kAside);
+    expect(nudged > 0.5F && nudged < 3.0F && std::abs(narrow.from_inside.z) < 2.0F &&
+               narrow.in_step,
+           "whoever is in rock after a place changed is put at the nearest free spot");
 }
 
 } // namespace

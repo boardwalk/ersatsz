@@ -36,7 +36,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 36;
+constexpr std::uint64_t kFormat = 37;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kObjectsKey = "world/objects";
@@ -44,6 +44,7 @@ constexpr std::string_view kTimeKey = "world/time";
 constexpr std::string_view kTickRateKey = "world/tick_rate";
 constexpr std::string_view kPlacePrefix = "place/";
 constexpr std::string_view kPlaceColumnPrefix = "column_place/";
+constexpr std::string_view kPlaceMadePrefix = "place_made/";
 constexpr std::string_view kPlayerPrefix = "player/";
 
 // Character numbers are also ids in the simulation, below those of objects.
@@ -356,9 +357,9 @@ Host::Host(world::Level level, std::optional<WorldState> world,
     : map_(std::move(map)), level_(std::move(level)), recipe_(std::move(recipe)),
       scripts_(std::move(scripts)), client_scripts_(choose_client_scripts(*scripts_)),
       script_source_(std::move(script_source)),
-      dungeons_(std::make_shared<const dungeon::Generator>(scripts_)), world_(std::move(world)),
-      bot_(bot), shared_places_(std::make_shared<SharedPlaces>(
-                     dungeons_, level_.land.value_or(world::Land{}))),
+      shared_places_(
+          std::make_shared<SharedPlaces>(0, scripts_, level_.land.value_or(world::Land{}))),
+      dungeons_(shared_places_->find_dungeons(0)), world_(std::move(world)), bot_(bot),
       place_maker_(shared_places_) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? game::make_land_ground(*level_.land)
@@ -466,6 +467,7 @@ void Host::finish_tick() {
     }
     finish_coming_places();
     load_places_near_players();
+    move_out_of_changed_places();
     fill_bare_columns();
     send_places();
     // Limits what is lost if the program crashes. The world only changes while
@@ -1069,6 +1071,28 @@ bool Host::is_clear_of_others(const ActivePlayer& active, const world::Position&
     });
 }
 
+std::uint32_t Host::get_scripts_version() const {
+    return simulation_->get_kinds()->version;
+}
+
+std::optional<std::uint64_t> Host::find_made_hash(places::PlaceId id) {
+    if (!world_) {
+        return std::nullopt;
+    }
+    WorldState& world = *world_;
+    if (const auto found = world.made.find(id); found != world.made.end()) {
+        return found->second;
+    }
+    std::uint64_t made = 0;
+    const std::optional<std::string> saved =
+        world.store ? world.store->get(make_key(kPlaceMadePrefix, id)) : std::nullopt;
+    if (!saved || !read_record(*saved, made)) {
+        return std::nullopt;
+    }
+    world.made.emplace(id, made);
+    return made;
+}
+
 void Host::move_player(ActivePlayer& active, const world::Position& feet) {
     take_out_of_world(active);
     active.out_of_world = false;
@@ -1096,6 +1120,9 @@ void Host::save() {
                 batch.put(make_place_column_key(column, id), std::string());
             }
         }
+    }
+    for (const places::PlaceId id : std::exchange(world_->unsaved_made, {})) {
+        batch.put(make_key(kPlaceMadePrefix, id), encode_record(world_->made.at(id)));
     }
     batch.put(std::string(kTimeKey), encode_record(make_saved_time(simulation_->get_world_time())));
     batch.put(std::string(kTickRateKey),

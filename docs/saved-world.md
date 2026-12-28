@@ -15,6 +15,7 @@ Numbers in keys have at least ten digits. Values are encoded as described below.
 | `world/forget_times` | The sleeping columns that are to be forgotten, each with the world time when. See Forgetting. |
 | `column/EAST/SOUTH` | The contents of a column of sectors, if it has any (`sim::ColumnContents`), and whether it was forgotten. Read when the column wakes. |
 | `place/ID` | What the ground of the dungeon with this id depends on (`places::Placement`): a copy of the values of its object, written together with it. Read when the place is first needed. |
+| `place_made/ID` | The hash of the place when the host last made its ground (`game::make_place_hash`). |
 | `column_place/EAST/SOUTH/ID` | Empty. Says that this place claims ground in that column, which is how places are found. |
 | `player/N` | Player N: what the host knows of them (`places::Player`), their `character` as an object, and the `held_objects` that it holds, including objects inside objects. |
 

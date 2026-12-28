@@ -67,7 +67,7 @@ bool FollowerWorld::put_place(const PlaceAdded& sited) {
         return true;
     }
     const std::shared_ptr<const places::Place> made =
-        place_maker_.finish(sited.id, sited.placement);
+        place_maker_.finish(simulation_->get_kinds()->version, sited.id, sited.placement);
     if (!made) {
         return false;
     }
@@ -78,6 +78,11 @@ bool FollowerWorld::put_place(const PlaceAdded& sited) {
 
 void FollowerWorld::add_scripts(std::uint32_t version, const script::SharedScripts& scripts) {
     coming_kinds_[version] = std::make_shared<sim::Kinds>(sim::load_kinds(scripts, version));
+    // The places are made again with them, in time for the switch.
+    place_maker_.get_places().add_scripts(version, scripts);
+    for (const auto& [id, place] : places_.get_places()) {
+        place_maker_.start(version, id, place.placement);
+    }
 }
 
 bool FollowerWorld::has_scripts_for(const Change& change) const {
@@ -97,6 +102,20 @@ bool FollowerWorld::replace_scripts(std::uint32_t version) {
     simulation_->use_kinds(coming->second);
     logging::log_info(kLog, "now using version {} of the host's scripts", version);
     coming_kinds_.erase(coming_kinds_.begin(), coming_kinds_.upper_bound(version));
+    std::vector<std::pair<places::PlaceId, places::Placement>> known;
+    for (const auto& [id, place] : places_.get_places()) {
+        known.emplace_back(id, place.placement);
+    }
+    for (const auto& [id, placement] : known) {
+        if (const auto made = place_maker_.finish(version, id, placement)) {
+            places_.put(made);
+        } else {
+            static_cast<void>(places_.remove(id));
+        }
+    }
+    if (!known.empty()) {
+        update_places();
+    }
     return true;
 }
 
@@ -142,7 +161,7 @@ bool FollowerWorld::apply_change(const Change& change) {
     } else if (const auto* place = std::get_if<PlaceAdded>(&change)) {
         return put_place(*place);
     } else if (const auto* coming = std::get_if<PlaceComing>(&change)) {
-        place_maker_.start(coming->id, coming->placement);
+        place_maker_.start(simulation_->get_kinds()->version, coming->id, coming->placement);
     } else if (const auto* removed_place = std::get_if<PlaceRemoved>(&change)) {
         place_maker_.cancel(removed_place->id);
         if (places_.remove(removed_place->id)) {

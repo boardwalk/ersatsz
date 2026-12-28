@@ -18,7 +18,7 @@ Every dungeon in the world is an object of the kind `dungeon`, and its value `pl
 - `dungeon::Generator` runs them. It is made from one set of scripts, and any thread can use it: it has a Lua state for each thread that uses it at the same time, and a dungeon may be made in any of them. So a script must not remember anything from one dungeon to the next.
 - `--scene made:PLAN:SEED` shows one by itself, on a level field (`Generator::make_alone`).
 - An error in a script ends the program, because a dungeon that is missing on one machine cannot be played.
-- The host reads them once, when it makes its world, so a change to them needs a restart, even if other scripts are replaced while it runs.
+- They can be replaced while a world runs, like the other scripts. Every dungeon near a player is then made again, and one that comes out different is put right ([world.md](world.md)).
 
 ## When a dungeon is made
 

@@ -4,35 +4,19 @@
 #include "logging/logging.h"
 #include "sim/scripts.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace game {
 
 namespace {
 
 const logging::Tag kLog("game.scripts");
-
-script::Scripts get_dungeon_scripts(script::Scripts scripts) {
-    std::erase_if(scripts, [](const auto& each) { return !each.first.starts_with("dungeon/"); });
-    return scripts;
-}
-
-// The places in the world were made with the dungeon scripts that the host began with, and
-// clients that join later must make the same ones.
-void keep_dungeon_scripts(script::Scripts& scripts, const script::Scripts& old) {
-    script::Scripts kept = get_dungeon_scripts(old);
-    if (get_dungeon_scripts(scripts) == kept) {
-        return;
-    }
-    logging::log_warning(kLog, "the scripts of dungeons have changed too, which needs a restart; "
-                               "until then, the old ones are used");
-    std::erase_if(scripts, [](const auto& each) { return each.first.starts_with("dungeon/"); });
-    scripts.merge(kept);
-}
 
 } // namespace
 
@@ -53,17 +37,24 @@ void Host::check_coming_scripts() {
 // Loads them at once, so that a mistake in one ends the program before anyone else has
 // them. The switch is a second later, so that clients have them by then.
 std::uint32_t Host::prepare_scripts(script::Scripts scripts) {
-    keep_dungeon_scripts(scripts, *scripts_);
     const auto all = std::make_shared<const script::Scripts>(std::move(scripts));
+    const std::uint32_t version = get_scripts_version() + 1;
+    shared_places_->add_scripts(version, all);
     ComingScripts coming{
         .scripts = all,
         .client_scripts = choose_client_scripts(*all),
-        .kinds = std::make_shared<sim::Kinds>(
-            sim::load_kinds(all, simulation_->get_kinds()->version + 1)),
-        .planner = planner_ ? std::make_unique<Planner>(*planner_world_, all, dungeons_) : nullptr,
+        .kinds = std::make_shared<sim::Kinds>(sim::load_kinds(all, version)),
+        .planner = planner_ ? std::make_unique<Planner>(*planner_world_, all,
+                                                        shared_places_->find_dungeons(version))
+                            : nullptr,
         .due = simulation_->get_tick() + simulation_->get_tick_rate().get_per_second(),
     };
-    const std::uint32_t version = coming.kinds->version;
+    // The places are made again with the new scripts, in time for the switch.
+    for (const auto& [id, place] : get_places()) {
+        if (place.made) {
+            place_maker_.start(version, id, place.placement);
+        }
+    }
     logging::log_info(kLog, "read {} new scripts, version {}, for tick {}", all->size(), version,
                       coming.due);
     coming_scripts_ = std::move(coming);
@@ -88,7 +79,23 @@ void Host::replace_scripts(ComingScripts coming) {
     const std::uint32_t version = coming.kinds->version;
     simulation_->use_kinds(std::move(coming.kinds));
     planner_ = std::move(coming.planner);
+    dungeons_ = shared_places_->find_dungeons(version);
+    seen_distances_.clear();
+    places_version_ += 1;
     report_change(ScriptsSwitched{.version = version}, std::nullopt);
+    // Each place whose ground is not what it was puts itself right (check_made_place).
+    std::vector<std::pair<places::PlaceId, places::Placement>> made;
+    for (const auto& [id, place] : get_places()) {
+        if (place.made) {
+            made.emplace_back(id, place.placement);
+        }
+    }
+    for (const auto& [id, placement] : made) {
+        static_cast<void>(make_place(id, placement));
+    }
+    if (!made.empty()) {
+        update_ground();
+    }
     logging::log_info(kLog, "now using version {} of the scripts", version);
 }
 

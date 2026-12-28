@@ -287,6 +287,24 @@ void check_made_envelopes() {
            "the rock outside that box has the same pieces for every seed");
 }
 
+// A kind of the small game that brings a block of stone, and no rooms.
+void check_place_without_rooms() {
+    const dungeon::GeneratedDungeon cairn =
+        check::get_dungeons()->make_alone("cairn", "cairn", 1, dungeon::kFirstDungeonBase);
+    const auto is_stone = [](const world::Piece& piece) {
+        return piece.surface == world::Surface::Stone && piece.size == Vec3(4.0F, 4.0F, 4.0F);
+    };
+    expect(std::ranges::count_if(cairn.level.pieces, is_stone) == 1 && cairn.level.spaces.empty() &&
+               cairn.level.objects.empty() && cairn.outside.inside.size == Cell() &&
+               cairn.outside.blocked.size() == 1,
+           "a place can be made without rooms");
+    expect(check::get_dungeons()->get_kinds().size() == 2 &&
+               check::get_dungeons()->find_kind_with("cairn") != nullptr &&
+               check::get_dungeons()->find_kind_with("hall") != nullptr &&
+               check::get_dungeons()->find_kind_with("gate") == nullptr,
+           "the kinds that bring ground are those whose scripts say so, each with its plans");
+}
+
 void check_made_dungeons() {
     MadeChecks found;
     for (std::uint64_t seed = 1; seed <= 16; ++seed) {
@@ -301,6 +319,7 @@ void check_made_dungeons() {
            "a dungeon's circuit begins at the start and ends where the way out leads");
     expect(found.way_out, "the way out leads to a place to stand on the field");
     check_made_envelopes();
+    check_place_without_rooms();
 
     const Cell shift = world::get_first_cell(Sector(60'000, -5, -40'000));
     bool repeats = true;

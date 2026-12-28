@@ -64,8 +64,8 @@ export type Object = {
 
 -- What stands outside, on the ground that the object claims. Making it must be quick.
 export type Outside = {
-    -- The box that the rooms are cut out of.
-    inside: Box,
+    -- The box that the rooms are cut out of, if it has any.
+    inside: Box?,
     parts: { Part },
     -- Air that is cut out of the land, open to the sky.
     holes: { Box },
@@ -107,8 +107,9 @@ export type Ground = {
     get_claim: (plan: string) -> Claim,
     -- Returns nil if the ground is unsuitable.
     get_outside: (place: Place, land: Land) -> Outside?,
-    -- Returns nil if no attempt works out. `outside` is what get_outside returned.
-    get_inside: (place: Place, outside: Outside) -> Level?,
+    -- Returns nil if no attempt works out. `outside` is what get_outside returned. Only
+    -- asked if that has a box for rooms.
+    get_inside: ((place: Place, outside: Outside) -> Level?)?,
     -- Returns each room design by itself, for tests.
     make_samples: (() -> { Level })?,
 }

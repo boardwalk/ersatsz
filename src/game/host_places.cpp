@@ -3,6 +3,7 @@
 
 #include "game/host.h"
 #include "game/object_messages.h"
+#include "logging/logging.h"
 
 #include <algorithm>
 #include <cmath>
@@ -26,14 +27,18 @@ constexpr std::int32_t kPlaceMargin = (sim::kGroundChunks + 2) * world::kChunkCe
 // that they do not flicker at the edge.
 constexpr std::int32_t kShowWholeWithin = 256 * world::kCellsPerMetre;
 constexpr std::int32_t kKeepWholeWithin = 384 * world::kCellsPerMetre;
-constexpr std::int32_t kShowWithin = 2000 * world::kCellsPerMetre;
-constexpr std::int32_t kKeepShownWithin = 2200 * world::kCellsPerMetre;
+// The outside is seen from this many times the height that its script claims, but no
+// further than the second number, which is how far places are looked for.
+constexpr std::int32_t kSeenFromHeights = 50;
+constexpr std::int32_t kFurthestSeen = 4000 * world::kCellsPerMetre;
 
 // The cells of a column and of `more` columns on each side.
 struct Square {
     world::Cell low;
     world::Cell high;
 };
+const logging::Tag kLog("game.places");
+
 Square get_square(PartId column, std::int32_t more = 0) {
     const std::int32_t across = world::kSectorCells;
     return {
@@ -154,7 +159,7 @@ void Host::load_places_near(const world::Position& at) {
     }
     for (const places::KnownPlace* place : places.find_in_area(soon.low, soon.high)) {
         if (is_waiting(place)) {
-            place_maker_.start(place->id, place->placement);
+            place_maker_.start(get_scripts_version(), place->id, place->placement);
         }
     }
     if (changed) {
@@ -198,13 +203,58 @@ bool Host::make_place(places::PlaceId id, const places::Placement& placement) {
     if (!world_) {
         return false;
     }
-    const std::shared_ptr<const places::Place> made = place_maker_.finish(id, placement);
+    const std::shared_ptr<const places::Place> made =
+        place_maker_.finish(get_scripts_version(), id, placement);
     if (made) {
         world_->places->put(made);
+        check_made_place(*made);
         return true;
     }
     world_->places->remove_invalid(id);
     return false;
+}
+
+// The scripts or the land may have changed since the ground of a place was last made. Then
+// the objects that it put there are out of date, and what is there may be in rock.
+void Host::check_made_place(const places::Place& place) {
+    const std::uint64_t now = make_place_hash(place);
+    const std::optional<std::uint64_t> before = find_made_hash(place.id);
+    if (!world_ || before == now) {
+        return;
+    }
+    WorldState& world = *world_;
+    world.made.insert_or_assign(place.id, now);
+    world.unsaved_made.insert(place.id);
+    if (!before) {
+        return;
+    }
+    logging::log_info(kLog, "the place {} is not what it was, so its objects are replaced",
+                      place.id);
+    // The columns get them again, and are told which ones are out of date.
+    for (const world::Sector column : places::get_columns(place.placement.area)) {
+        columns_->set_bare(column);
+    }
+    changed_places_.push_back(place.id);
+}
+
+// Players who are now inside something solid of a changed place are put at the nearest
+// free spot. The others stay where they are.
+void Host::move_out_of_changed_places() {
+    for (const places::PlaceId id : std::exchange(changed_places_, {})) {
+        const places::KnownPlace* known = world_ ? world_->places->find(id) : nullptr;
+        if (known == nullptr || !known->made) {
+            continue;
+        }
+        const places::Place& place = *known->made;
+        for (const std::unique_ptr<ActivePlayer>& active : players_) {
+            if (active->out_of_world) {
+                continue;
+            }
+            if (const auto free = places::find_free_position(place, get_feet(*active))) {
+                move_player(*active, *free);
+            }
+        }
+    }
 }
 
 // The ground of the new object appears after a second of ticks, so that everyone has made
@@ -231,7 +281,7 @@ places::PlaceId Host::add_place(const places::Placement& placement,
     }
     coming_places_.emplace(id,
                            simulation_->get_tick() + simulation_->get_tick_rate().get_per_second());
-    place_maker_.start(id, placement);
+    place_maker_.start(get_scripts_version(), id, placement);
     places_version_ += 1;
     return id;
 }
@@ -267,7 +317,19 @@ bool Host::fill_column(world::Sector column) {
         if (!is_placed(*place) || !place->made) {
             return false;
         }
-        for (PartitionMessage& each : make_place_messages(*place->made)) {
+        const std::uint64_t hash = find_made_hash(place->id).value_or(0);
+        messages.push_back(make_place_made_message(*place->made, hash, cells.low));
+        // Whatever lies in something solid of the place is put in the open.
+        for (const sim::ObjectInfo& object : simulation_->get_objects()) {
+            if (object.owner != 0 || sim::is_character(object.id) ||
+                get_column(object.position) != column) {
+                continue;
+            }
+            if (const auto free = places::find_free_position(*place->made, object.position)) {
+                messages.push_back(make_put_message(object, *free));
+            }
+        }
+        for (PartitionMessage& each : make_place_messages(*place->made, hash)) {
             if (get_column(each.at) == column) {
                 messages.push_back(std::move(each));
             }
@@ -331,7 +393,7 @@ void Host::send_places() {
             continue;
         }
         // Load the places within reach first.
-        const world::Cell reach(kKeepShownWithin, 0, kKeepShownWithin);
+        const world::Cell reach(kFurthestSeen, 0, kFurthestSeen);
         for (const world::Cell at : positions) {
             static_cast<void>(places.load_area(at - reach, at + reach + world::Cell(1, 0, 1)));
         }
@@ -339,6 +401,18 @@ void Host::send_places() {
         told.positions = std::move(positions);
         send_places_to(client, told);
     }
+}
+
+// In cells. The script is only asked once for each plan, until the scripts change.
+std::int32_t Host::get_seen_distance(const places::Placement& placement) {
+    const auto [found, is_new] =
+        seen_distances_.try_emplace(std::pair(placement.kind, placement.plan), 0);
+    if (is_new) {
+        const dungeon::Claim claim =
+            dungeons_->get_claim(placement.kind, placement.plan).value_or(dungeon::Claim());
+        found->second = std::min(claim.height * kSeenFromHeights, kFurthestSeen);
+    }
+    return found->second;
 }
 
 void Host::send_places_to(session::ClientId client, ClientPlaces& told) {
@@ -349,15 +423,16 @@ void Host::send_places_to(session::ClientId client, ClientPlaces& told) {
     // Remove the ones that are gone or too far away.
     std::erase_if(told.shown, [&](const auto& shown) {
         const places::KnownPlace* place = places.find(shown.first);
-        if (place != nullptr &&
-            get_distance(place->placement.area, told.positions) <= kKeepShownWithin) {
+        // Kept a tenth further out than where it appears.
+        if (place != nullptr && get_distance(place->placement.area, told.positions) * 10.0 <=
+                                    get_seen_distance(place->placement) * 11.0) {
             return false;
         }
         server_->send(client, PlaceHidden{.id = shown.first});
         return true;
     });
     std::map<places::PlaceId, const places::KnownPlace*> nearby;
-    const world::Cell reach(kKeepShownWithin, 0, kKeepShownWithin);
+    const world::Cell reach(kFurthestSeen, 0, kFurthestSeen);
     for (const world::Cell at : told.positions) {
         for (const places::KnownPlace* place :
              places.find_in_area(at - reach, at + reach + world::Cell(1, 0, 1))) {
@@ -372,7 +447,7 @@ void Host::send_places_to(session::ClientId client, ClientPlaces& told) {
         const bool was_shown = old != told.shown.end();
         const bool is_whole = distance <= kShowWholeWithin ||
                               (was_shown && old->second && distance <= kKeepWholeWithin);
-        if (was_shown ? old->second == is_whole : distance > kShowWithin) {
+        if (was_shown ? old->second == is_whole : distance > get_seen_distance(found->placement)) {
             continue;
         }
         server_->send(client, PlaceShown{

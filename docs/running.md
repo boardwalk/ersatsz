@@ -42,7 +42,7 @@ Lines reach the file a little later, except errors, which are written at once. A
 
 ## Changing scripts while a world runs
 
-Change the scripts of kinds or the planner in `assets`, and when all of them are in place:
+Change the scripts of kinds, dungeons or the planner in `assets`, and when all of them are in place:
 
 ```
 ersatsz-command localhost NAME '["reload_scripts", {}]'
@@ -51,7 +51,7 @@ ersatsz-command localhost NAME '["reload_scripts", {}]'
 The server reads all of its scripts at once. A second later it and everyone who has joined change to them at the same tick. The log says when. NAME is the account of an admin. A game that nobody can join cannot be told to do this, so host it on `127.0.0.1`. See [commands.md](commands.md).
 
 - A mistake in a script ends the program, as it always does.
-- The scripts of dungeons need a restart. The log warns if they have changed too.
+- The scripts that make ground are part of this. A place that they now make differently gets new objects, and whoever is now inside something solid is put at the nearest free spot. The log names each one.
 - Those of the interface are not part of this. Each game reloads its own when they change.
 
 ## Recordings

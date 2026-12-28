@@ -24,14 +24,45 @@ std::shared_ptr<const places::Place> make_or_log(places::PlaceId id, const Make&
 
 } // namespace
 
-std::shared_ptr<const places::Place>
-SharedPlaces::make_exterior(places::PlaceId id, const places::Placement& placement) const {
-    return make_or_log(
-        id, [&] { return places::make_placed_exterior(*dungeons_, land_, id, placement); });
+SharedPlaces::SharedPlaces(std::uint32_t version, const script::SharedScripts& scripts,
+                           world::Land land)
+    : land_(std::move(land)) {
+    add_scripts(version, scripts);
 }
 
-std::shared_ptr<const places::Place> SharedPlaces::make(places::PlaceId id,
+void SharedPlaces::add_scripts(std::uint32_t version, const script::SharedScripts& scripts) {
+    if (find_dungeons(version)) {
+        return;
+    }
+    // Reads the scripts, so it is made before the lock is taken.
+    const dungeon::SharedGenerator dungeons = std::make_shared<const dungeon::Generator>(scripts);
+    const std::scoped_lock lock(mutex_);
+    dungeons_.try_emplace(version, dungeons);
+}
+
+dungeon::SharedGenerator SharedPlaces::find_dungeons(std::uint32_t version) const {
+    const std::scoped_lock lock(mutex_);
+    const auto found = dungeons_.find(version);
+    return found == dungeons_.end() ? nullptr : found->second;
+}
+
+std::shared_ptr<const places::Place>
+SharedPlaces::make_exterior(std::uint32_t version, places::PlaceId id,
+                            const places::Placement& placement) const {
+    const dungeon::SharedGenerator dungeons = find_dungeons(version);
+    if (!dungeons) {
+        return nullptr;
+    }
+    return make_or_log(
+        id, [&] { return places::make_placed_exterior(*dungeons, land_, id, placement); });
+}
+
+std::shared_ptr<const places::Place> SharedPlaces::make(std::uint32_t version, places::PlaceId id,
                                                         const places::Placement& placement) {
+    const dungeon::SharedGenerator dungeons = find_dungeons(version);
+    if (!dungeons) {
+        return nullptr;
+    }
     std::shared_ptr<Entry> entry;
     {
         const std::scoped_lock lock(mutex_);
@@ -39,7 +70,7 @@ std::shared_ptr<const places::Place> SharedPlaces::make(places::PlaceId id,
         std::erase_if(entries_, [](const auto& each) {
             return each.second.use_count() == 1 && each.second->made.expired();
         });
-        std::shared_ptr<Entry>& known = entries_[id];
+        std::shared_ptr<Entry>& known = entries_[{version, id}];
         if (!known) {
             known = std::make_shared<Entry>();
         }
@@ -51,30 +82,33 @@ std::shared_ptr<const places::Place> SharedPlaces::make(places::PlaceId id,
         return made;
     }
     std::shared_ptr<const places::Place> made =
-        make_or_log(id, [&] { return places::make_place(*dungeons_, land_, id, placement); });
+        make_or_log(id, [&] { return places::make_place(*dungeons, land_, id, placement); });
     entry->placement = placement;
     entry->made = made;
     return made;
 }
 
-void PlaceMaker::start(places::PlaceId id, const places::Placement& placement) {
-    if (const auto job = jobs_.find(id); job != jobs_.end() && job->second.placement == placement) {
+void PlaceMaker::start(std::uint32_t version, places::PlaceId id,
+                       const places::Placement& placement) {
+    if (const auto job = jobs_.find(id); job != jobs_.end() && job->second.version == version &&
+                                         job->second.placement == placement) {
         return;
     }
     jobs_.insert_or_assign(
         id, Job{
+                .version = version,
                 .placement = placement,
-                .task = work::start_task([places = places_, id, placement = placement] {
-                    return places->make(id, placement);
+                .task = work::start_task([places = places_, version, id, placement = placement] {
+                    return places->make(version, id, placement);
                 }),
             });
 }
 
-std::shared_ptr<const places::Place> PlaceMaker::finish(places::PlaceId id,
+std::shared_ptr<const places::Place> PlaceMaker::finish(std::uint32_t version, places::PlaceId id,
                                                         const places::Placement& placement) {
     const auto job = jobs_.extract(id);
-    if (job.empty() || job.mapped().placement != placement) {
-        return places_->make(id, placement);
+    if (job.empty() || job.mapped().version != version || job.mapped().placement != placement) {
+        return places_->make(version, id, placement);
     }
     return job.mapped().task.take();
 }

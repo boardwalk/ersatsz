@@ -80,13 +80,46 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
     };
 }
 
-// For the objects inside. Each has the place's own object as its `dungeon`.
-[[nodiscard]] inline std::vector<PartitionMessage> make_place_messages(const places::Place& place) {
+// Asks the partition of a lying object to put it somewhere else.
+[[nodiscard]] inline PartitionMessage make_put_message(const sim::ObjectInfo& object,
+                                                       const world::Position& to) {
+    return {
+        .at = object.position,
+        .name = "put_object",
+        .values = {{"object", sim::ObjectRef{.id = object.id}}, {"to", to}},
+    };
+}
+
+// The part of a place's hash that a script can hold as a number.
+[[nodiscard]] inline double make_stamp(std::uint64_t hash) {
+    return static_cast<double>(hash >> 11U);
+}
+
+// For the objects of a place. Each has the place's own object as its `dungeon`, and
+// `making` says which making of the place it is from.
+[[nodiscard]] inline std::vector<PartitionMessage> make_place_messages(const places::Place& place,
+                                                                       std::uint64_t hash) {
     std::vector<PartitionMessage> messages = make_object_messages(place.dungeon);
     for (PartitionMessage& each : messages) {
         sim::set_value(each.values, "dungeon", sim::ObjectRef{.id = place.id});
+        sim::set_value(each.values, "making", make_stamp(hash));
     }
     return messages;
+}
+
+// Tells the partition at `in` which making of a place is the current one, so that it can
+// put right what is left of another. The values are those that the place gave its object.
+[[nodiscard]] inline PartitionMessage make_place_made_message(const places::Place& place,
+                                                              std::uint64_t hash, world::Cell in) {
+    sim::Values values;
+    for (const auto& [name, value] : place.outside.values) {
+        std::visit([&, &name = name](const auto& held) { sim::set_value(values, name, held); },
+                   value);
+    }
+    sim::set_value(values, "dungeon", sim::ObjectRef{.id = place.id});
+    sim::set_value(values, "making", make_stamp(hash));
+    sim::set_value(values, "entrance", place.outside.entrance);
+    return {.at = world::make_position(in), .name = "place_made", .values = std::move(values)};
 }
 
 } // namespace game

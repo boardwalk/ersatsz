@@ -36,7 +36,7 @@ A portal is an upright doorway in the air, 2 m wide and 3 m high. Whatever goes 
 ## Places
 
 - A place is the ground that an object brings with it. The game has one kind that does: a `dungeon`, with a cutting that leads down to its rooms and a tower that can be seen from far away. The planner makes such objects (`Host::add_place`).
-- A kind brings ground if its script has three more functions (the type `Ground` in `assets/types/dungeon.luau`). `get_claim` says how much ground a plan needs. `get_outside` gives what stands outside, and must be quick. `get_inside` gives the rooms, and may be slow. The engine knows nothing of towers or ways down: `assets/dungeon/outside.luau` makes those.
+- A kind brings ground if its script has more functions (the type `Ground` in `assets/types/dungeon.luau`). `get_claim` says how much ground a plan needs, and how high it stands. `get_outside` gives what stands outside, and must be quick. `get_inside` gives the rooms, and may be slow. A place needs no rooms: without a box for them, `get_inside` is not asked. The engine knows nothing of towers or ways down: `assets/dungeon/outside.luau` makes those.
 - The place is known by the object's id. The object lies on the ground at the lowest corner of what it claims, never moves and stays for good. Its plan, its seed and the size of its claim are among its values, with whatever `get_outside` returns for it, such as where its exit is.
 - The script measures the land through the functions it is given (`dungeon::Ground`): the height at a point, the lowest and highest of the surface over an area, and whether rock walls cross it. All positions are in cells from the object, so a script does not know where in the world it is.
 - `find_rooms` looks for level, unoccupied rectangles of land. `SpotSearch` does this for each plan that the planner asks for, with the size from `get_claim`, and adds what the planner needs to choose between them. `get_outside` then fits the place into the rectangle, or returns nothing if the ground there is unsuitable.
@@ -44,6 +44,12 @@ A portal is an upright doorway in the air, 2 m wide and 3 m high. Whatever goes 
 - The object may be asleep while its ground is needed, for a tower that is seen from afar for example. So the host keeps and saves a copy of the values that the ground depends on, the place's `Placement`: the kind, the plan, the rectangle and the seed. The way down, the tower and the dungeon are worked out from those each time.
 - The rectangle is claimed: whatever comes first has it, and nothing else is placed there. A script that puts anything outside its own claim stops the program. The corner of a claim is on a multiple of 8 cells, so that a script can line up its holes with the blocks of the land.
 - The object is there at once, and its ground a second later, when everyone has made it. Then the host tells the partitions of the objects inside.
+- **A place can change,** because other scripts make it differently, or the land under it is different. The host notices whenever it makes the ground of a place: it saves a hash of everything the scripts gave (`game::make_place_hash`), and compares. If the hash is the same, nothing happens, and whatever is there stays. If not:
+  - The objects that the place put there are replaced. Each has `making`, a number from that hash, so the partition's script can tell the old ones (`place_made` in `assets/kinds/partition.luau`). What they made goes with them.
+  - Players and lying objects that are now inside something solid of the place are put at the nearest free spot (`places::find_free_position`): in a room, or beside what stands in the open. Everything else is left where it is, so a small change is a nudge at most.
+  - The place's own object is told the values that `get_outside` now gives.
+- This happens when someone next comes near, so it covers a world opened with other scripts as well as scripts replaced while it runs.
+- A place is seen from 50 times the height that its script claims, up to 4 km: 2.1 km for a dungeon's tower. Within 256 m a client gets all of it.
 - Places are loaded when someone comes near or when they are asked for by id. Opening a world loads none. A loaded place has only its `Placement` until its dungeon is needed (see [dungeons.md](dungeons.md)).
 
 ## Trails

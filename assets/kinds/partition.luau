@@ -1,16 +1,26 @@
 -- The rule of each partition of the world. The host tells it which objects there are,
 -- and may tell it again. So an object that belongs to a dungeon is not made again while
--- it is here. The message is make_object, with the object's kind, its position `at`, and
--- its values.
+-- it is here. The messages are:
+-- * make_object: the object's kind, its position `at`, and its values. One of a dungeon
+--   has its `index` there, and `making`, a number for the making of the dungeon it is from.
+-- * place_made: the current making of a `dungeon`. Its objects from another making go,
+--   and the dungeon's own object is told the values that came along.
+-- * put_object: an `object` that lies in something solid, and a free position `to`.
 
 local types = require("@sim")
 
 -- The parts of a make_object message that are not values.
 local NOT_VALUES = { what = true, from = true, kind = true, at = true }
 
-local function is_here(self: types.Handle, sim: types.Sim, dungeon: types.Object?, index: number): boolean
+local function is_here(
+    self: types.Handle,
+    sim: types.Sim,
+    dungeon: types.Object?,
+    index: number,
+    making: types.Value?
+): boolean
     for _, object in sim:find_near(self, 0) do
-        if object.index == index and object.dungeon == dungeon then
+        if object.index == index and object.dungeon == dungeon and object.making == making then
             return true
         end
     end
@@ -40,7 +50,7 @@ local partition: types.Kind = {
             values: types.Values
         )
             local key = `{dungeon} {index}`
-            if index == nil or not made[key] and not is_here(self, sim, dungeon, index) then
+            if index == nil or not made[key] and not is_here(self, sim, dungeon, index, values.making) then
                 made[key] = true
                 values.dungeon, values.index = dungeon, index
                 sim:make(kind, at, values)
@@ -50,6 +60,20 @@ local partition: types.Kind = {
             local dungeon = message.dungeon
             if message.what == "make_object" then
                 make(message.kind, message.at, dungeon, message.index, get_values(message))
+            elseif message.what == "place_made" then
+                for _, object in sim:find_near(self, 0) do
+                    if object == dungeon then
+                        sim:send(object, "place_made", get_values(message))
+                    elseif object.dungeon == dungeon and object.making ~= message.making then
+                        sim:destroy(object)
+                    end
+                end
+            elseif message.what == "put_object" then
+                local object: types.Object? = message.object
+                -- The objects of a dungeon are replaced, not moved.
+                if object and object.kind and not object.owner and not object.dungeon then
+                    sim:give(object, message.to)
+                end
             end
         end
     end,

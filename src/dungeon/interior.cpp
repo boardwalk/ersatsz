@@ -125,7 +125,7 @@ public:
 
     [[nodiscard]] OutsideParts read_outside() const {
         return {
-            .inside = read_field("inside", &Reader::read_box),
+            .inside = read_field("inside", &Reader::read_optional_box),
             .parts = read_field("parts", &Reader::read_list<&Reader::read_part>),
             .holes = read_field("holes", &Reader::read_list<&Reader::read_box>),
             .blocked = read_field("blocked", &Reader::read_list<&Reader::read_box>),
@@ -229,6 +229,10 @@ private:
                 static_cast<std::int32_t>(read.z)};
     }
 
+    [[nodiscard]] world::Box read_optional_box() const {
+        return lua_isnil(L, -1) ? world::Box() : read_box();
+    }
+
     [[nodiscard]] world::Box read_box() const {
         return {
             .low = read_field("low", &Reader::read_cell),
@@ -325,10 +329,12 @@ void check_claim(const script::Machine& machine, const Request& request,
         return box.low.x >= 0 && box.low.z >= 0 && box.size.x >= 0 && box.size.z >= 0 &&
                box.low.x + box.size.x <= request.size.x && box.low.z + box.size.z <= request.size.z;
     };
-    const bool is_good =
-        is_within(outside.inside) && std::ranges::all_of(outside.holes, is_within) &&
-        std::ranges::all_of(outside.parts, is_within, &Part::box) && outside.inside.size.x > 0 &&
-        outside.inside.size.y > 0 && outside.inside.size.z > 0;
+    const world::Cell rooms = outside.inside.size;
+    const bool has_rooms = rooms.x > 0 && rooms.y > 0 && rooms.z > 0;
+    const bool is_good = is_within(outside.inside) &&
+                         std::ranges::all_of(outside.holes, is_within) &&
+                         std::ranges::all_of(outside.parts, is_within, &Part::box) &&
+                         (has_rooms || rooms == world::Cell());
     if (!is_good) {
         machine.stop(
             std::format("a {} puts something outside the ground that it claims", request.kind));
@@ -423,9 +429,14 @@ std::optional<Design> Designer::make_design(const Request& request, const Ground
     *land = nullptr;
     std::optional<Design> design;
     if (!lua_isnil(L, -1)) {
-        design = Design{.outside = Reader(machine_).read_outside(), .interior = std::nullopt};
+        design = Design{
+            .outside = Reader(machine_).read_outside(),
+            .has_rooms = false,
+            .interior = std::nullopt,
+        };
         check_claim(machine_, request, design->outside);
-        if (with_inside && push_function(request.kind, "get_inside")) {
+        design->has_rooms = design->outside.inside.size != world::Cell();
+        if (design->has_rooms && with_inside && push_function(request.kind, "get_inside")) {
             lua_pushvalue(L, place);
             lua_pushvalue(L, place + 2);
             machine_.call(2, 1);
@@ -538,8 +549,8 @@ export type Object = {
 
 -- What stands outside, on the ground that the object claims. Making it must be quick.
 export type Outside = {
-    -- The box that the rooms are cut out of.
-    inside: Box,
+    -- The box that the rooms are cut out of, if it has any.
+    inside: Box?,
     parts: { Part },
     -- Air that is cut out of the land, open to the sky.
     holes: { Box },
@@ -581,8 +592,9 @@ export type Ground = {
     get_claim: (plan: string) -> Claim,
     -- Returns nil if the ground is unsuitable.
     get_outside: (place: Place, land: Land) -> Outside?,
-    -- Returns nil if no attempt works out. `outside` is what get_outside returned.
-    get_inside: (place: Place, outside: Outside) -> Level?,
+    -- Returns nil if no attempt works out. `outside` is what get_outside returned. Only
+    -- asked if that has a box for rooms.
+    get_inside: ((place: Place, outside: Outside) -> Level?)?,
     -- Returns each room design by itself, for tests.
     make_samples: (() -> { Level })?,
 }

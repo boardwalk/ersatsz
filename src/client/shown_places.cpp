@@ -1,5 +1,6 @@
 #include "client/shown_places.h"
 
+#include "game/place_hash.h"
 #include "game/place_maker.h"
 
 #include <algorithm>
@@ -14,16 +15,23 @@ namespace {
 // Adding a place that came during play.
 const work::Kind kPlaceWork("client.place");
 
-// Works on any thread. Returns nothing if this build cannot make the dungeon.
-std::optional<MadePlace> make_shown(game::SharedPlaces& places, const game::PlaceShown& shown) {
+// Works on any thread. Returns nothing if this build cannot make the dungeon. Makes no
+// meshes for one with the hash `shown_hash`, which is what is drawn already.
+std::optional<MadePlace> make_shown(game::SharedPlaces& places, std::uint32_t version,
+                                    const game::PlaceShown& shown,
+                                    std::optional<std::uint64_t> shown_hash) {
     std::shared_ptr<const places::Place> place =
-        shown.is_complete ? places.make(shown.id, shown.placement)
-                          : places.make_exterior(shown.id, shown.placement);
+        shown.is_complete ? places.make(version, shown.id, shown.placement)
+                          : places.make_exterior(version, shown.id, shown.placement);
     if (!place) {
         return std::nullopt;
     }
-    view::PlaceMeshes meshes = view::make_place_meshes(place->dungeon);
-    return MadePlace{.place = std::move(place), .meshes = std::move(meshes)};
+    const std::uint64_t hash = game::make_place_hash(*place);
+    std::optional<view::PlaceMeshes> meshes;
+    if (hash != shown_hash) {
+        meshes = view::make_place_meshes(place->dungeon);
+    }
+    return MadePlace{.place = std::move(place), .hash = hash, .meshes = std::move(meshes)};
 }
 
 } // namespace
@@ -33,18 +41,41 @@ void ShownPlaces::set_base_level() {
     base_piece_count_ = state_.level_meshes.pieces.size();
 }
 
+void ShownPlaces::use_scripts(std::uint32_t version) {
+    if (version == scripts_version_) {
+        return;
+    }
+    scripts_version_ = version;
+    for (const auto& [id, shown] : places_) {
+        forget_pending_place(id);
+        game::PlaceShown again{
+            .id = id,
+            .placement = shown.place->placement,
+            .is_complete = shown.place->is_complete,
+        };
+        pending_places_.push_back({
+            .id = id,
+            .made = work::start_task(
+                [places = state_.made_places, version, again = std::move(again),
+                 hash = shown.hash] { return make_shown(*places, version, again, hash); }),
+        });
+    }
+}
+
 void ShownPlaces::add_place(const game::PlaceShown& place, std::vector<world::Box>& holes,
                             bool aside) {
     // Replace a pending place with the same id.
     forget_pending_place(place.id);
     if (!aside) {
-        insert_place(make_shown(*state_.made_places, place), holes);
+        insert_place(make_shown(*state_.made_places, scripts_version_, place, std::nullopt), holes);
         return;
     }
     pending_places_.push_back({
         .id = place.id,
         .made = work::start_task(
-            [places = state_.made_places, place = place] { return make_shown(*places, place); }),
+            [places = state_.made_places, version = scripts_version_, place = place] {
+                return make_shown(*places, version, place, std::nullopt);
+            }),
     });
 }
 
@@ -88,15 +119,17 @@ render::MeshId ShownPlaces::add_place_mesh(render::PackedMesh mesh_data) {
 
 // Replaces any place with the same id.
 void ShownPlaces::insert_place(std::optional<MadePlace> made, std::vector<world::Box>& holes) {
-    if (!made) {
+    if (!made || !made->meshes) {
         return;
     }
-    auto& [place, meshes] = *made;
+    std::shared_ptr<const places::Place>& place = made->place;
+    view::PlaceMeshes& meshes = *made->meshes;
     const places::PlaceId id = place->id;
     erase_place(id, holes);
     holes.append_range(place->outside.holes);
     ShownPlace shown{
         .place = std::move(place),
+        .hash = made->hash,
         .origin = meshes.origin,
         .pieces = {},
         .places = {},

@@ -33,9 +33,8 @@ bool MessageRestorer::restore(session::HostMessage& message) {
         }
         map_ = std::move(level->map);
         world->level = std::move(level->level);
-        world->places = std::make_shared<SharedPlaces>(
-            std::make_shared<const dungeon::Generator>(world->scripts),
-            world->level.land.value_or(world::Land{}));
+        world->places = std::make_shared<SharedPlaces>(world->scripts_version, world->scripts,
+                                                       world->level.land.value_or(world::Land{}));
     } else if (const auto* shown = std::get_if<PlaceShown>(&message)) {
         return places::is_valid(shown->placement);
     }

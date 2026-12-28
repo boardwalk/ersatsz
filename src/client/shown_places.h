@@ -22,7 +22,9 @@ namespace client {
 // A place with its dungeon, and the meshes to draw it with.
 struct MadePlace {
     std::shared_ptr<const places::Place> place;
-    view::PlaceMeshes meshes;
+    std::uint64_t hash = 0;
+    // Empty if it is the same as what was shown.
+    std::optional<view::PlaceMeshes> meshes;
 };
 
 // The places that the host has shown, added to the level and its meshes. The
@@ -33,6 +35,10 @@ public:
 
     // Call once the level is there, without any places.
     void set_base_level();
+
+    // Makes the places again with the scripts of another version, on another thread.
+    // Those that come out the same keep their meshes.
+    void use_scripts(std::uint32_t version);
 
     // Replaces any place with the same id. With `aside`, it is made on
     // another thread.
@@ -52,6 +58,7 @@ private:
 
     struct ShownPlace {
         std::shared_ptr<const places::Place> place;
+        std::uint64_t hash = 0;
         world::Cell origin;
         std::vector<render::MeshId> pieces;
         std::vector<render::MeshId> places;
@@ -64,6 +71,7 @@ private:
     void rebuild_level();
 
     StageState& state_;
+    std::uint32_t scripts_version_ = 0;
     std::deque<PendingPlace> pending_places_;
     // Work that was cancelled but has not finished.
     std::vector<work::Task<std::optional<MadePlace>>> abandoned_places_;

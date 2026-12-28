@@ -95,12 +95,18 @@ local tower: types.Kind<Tower> & grounds.Ground = {
     get_inside = function(place, outside)
         local level = hall.generate({ entrance = ENTRANCE, make_chance = place.make_chance :: any })
         if level and level.exit then
-            level.exit.to = outside.values.exit :: vector * 2 - outside.inside.low
+            level.exit.to = outside.values.exit :: vector * 2 - (outside.inside :: grounds.Box).low
         end
         return level
     end,
 
     step = function(self, sim)
+        for _, message in sim:get_messages(self) do
+            if message.what == "place_made" then
+                self.inside_from, self.inside_size, self.exit =
+                    message.inside_from, message.inside_size, message.exit
+            end
+        end
         -- Holds a value for each character that is inside.
         local values: any = self
         local reach = math.max(vector.magnitude(self.inside_from + self.inside_size), vector.magnitude(self.exit) + EXIT_RADIUS)

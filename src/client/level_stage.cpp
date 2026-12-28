@@ -113,6 +113,7 @@ public:
         messages_.erase(messages_.begin());
         state_.level_meshes = view::add_piece_meshes(renderer, state_.level);
         places_.set_base_level();
+        places_.use_scripts(world.scripts_version);
         if (replayed) {
             process_messages(false);
         } else {
@@ -279,6 +280,7 @@ public:
         update_other_characters();
         state_.looks.update(state_.connection->get_simulation());
         state_.lying_objects.update_tick(state_.connection->get_simulation(), state_.looks);
+        places_.use_scripts(state_.connection->get_simulation().get_kinds()->version);
         process_messages(true);
         update_collisions();
     }

@@ -1877,6 +1877,34 @@ void check_places() {
                outside.dungeon.open_space_count == 1 && outside.outside == first.outside,
            "a place seen from outside has the same ramp, tower and hole as the whole place");
 
+    // The tower is what is blocked last, and all but the hall of the rooms is rock.
+    const world::Box& tower = first.outside.blocked.back();
+    const world::Position in_tower = world::make_position(
+        {tower.low.x + (tower.size.x / 2), 204, tower.low.z + (tower.size.z / 2)});
+    const world::Position in_rock = world::make_position(first.outside.inside.low + Cell(3, 3, 3));
+    const auto is_in_piece = [&](const world::Position& at) {
+        const world::Position above = world::add_offset(at, {0.0F, 0.25F, 0.0F});
+        return std::ranges::any_of(first.dungeon.pieces, [&](const world::Piece& piece) {
+            return world::is_inside(piece, above);
+        });
+    };
+    const std::optional<world::Position> beside = places::find_free_position(first, in_tower);
+    const std::optional<world::Position> in_room = places::find_free_position(first, in_rock);
+    const auto get_distance = [](const world::Position& from, const world::Position& to) {
+        const Vec3 way = world::get_offset(from, to);
+        return std::hypot(way.x, way.y, way.z);
+    };
+    expect(is_in_piece(in_tower) && is_in_piece(in_rock) && beside && in_room &&
+               !is_in_piece(*beside) && !is_in_piece(*in_room) &&
+               get_distance(in_tower, *beside) < 5.0F &&
+               std::ranges::any_of(first.dungeon.spaces,
+                                   [&](const world::Space& space) {
+                                       return world::is_inside(space, *in_room, 0.01F);
+                                   }) &&
+               !places::find_free_position(first, first.outside.entrance),
+           "what is inside something solid of a place is given the nearest free spot: beside "
+           "a tower, or in a room, and what is in the open is left there");
+
     const std::vector<const places::Place::Group*> all =
         places.find_groups_in_area(a.low, a.low + a.size);
     const auto near_groups = static_cast<std::size_t>(std::ranges::count_if(
