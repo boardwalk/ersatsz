@@ -121,6 +121,7 @@ local function make_host_page(): { ui.Node }
         ),
         ui.row({
             gap = 8,
+            enter_first = true,
             ui.button({
                 "Host",
                 key = "go",
@@ -158,6 +159,7 @@ local function make_connect_page(): { ui.Node }
         ),
         ui.row({
             gap = 8,
+            enter_first = true,
             ui.button({ "Connect", key = "go", on_click = connect }),
             make_back_button(),
         }),

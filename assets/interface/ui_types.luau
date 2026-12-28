@@ -44,6 +44,7 @@ export type Node = {
     ground: Color?,
     gap: number?,
     pad: number?,
+    enter_first: boolean?,
     left: number?,
     top: number?,
     text: string,
@@ -62,6 +63,7 @@ export type Node = {
     key_step: number?,
     choices: { string }?,
     selected: number?,
+    click_only: boolean?,
     secret: boolean?,
     select_all: boolean?,
     on_click: ((Node) -> ())?,
@@ -106,6 +108,7 @@ export type GroupProps = {
     on_click: ((Node) -> ())?,
     gap: number?,
     pad: number?,
+    enter_first: boolean?,
     [number]: Node,
 }
 export type ListProps = {
@@ -209,6 +212,7 @@ export type MenuProps = {
     on_click: ((Node) -> ())?,
     choices: { string }?,
     selected: number?,
+    click_only: boolean?,
     size: number?,
     color: Color?,
     on_change: ((number, string) -> ())?,

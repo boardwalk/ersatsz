@@ -46,7 +46,7 @@ Every widget takes these:
 
 | Widget | Also takes | |
 |---|---|---|
-| `ui.row` | `gap = 4`, `pad = 0`, children | Side by side, centred on the row's height. |
+| `ui.row` | `gap = 4`, `pad = 0`, `enter_first`, children | Side by side, centred on the row's height. With `enter_first`, up and down go to its first widget, not to the nearest. |
 | `ui.column` | `gap = 4`, `pad = 0`, children | One under another. |
 | `ui.stack` | `pad = 0`, children | One over another, each at its own `left` and `top`. |
 | `ui.list` | `gap = 0`, `max_height`, rows | Scrolls. `height` high, or as high as its rows up to `max_height`. |
@@ -55,7 +55,7 @@ Every widget takes these:
 | `ui.button` | words | |
 | `ui.checkbox` | words, `checked`, `on_change(checked)` | |
 | `ui.slider` | `value`, `min = 0`, `max = 1`, `step = 0`, `key_step = step`, `on_change(value)`, `on_release(value)` | `on_change` runs while it moves and `on_release` when it is released. Values are multiples of `step`, or of `key_step` with the arrow keys and the D-pad. A step of 0 moves freely. |
-| `ui.menu` | `choices`, `selected`, `on_change(index, choice)` | One of several, stepped through with its arrows. |
+| `ui.menu` | `choices`, `selected`, `click_only`, `on_change(index, choice)` | One of several, stepped through with its arrows, or with left and right. With `click_only`, left and right go to the widgets beside it, and only a click or the action `select` steps. |
 | `ui.picker` | `choices`, `selected`, `on_change(index, choice)`, `on_enter()`, `on_end(step)` | One of several, all shown under one another. Up and down choose, and `on_enter` runs for right and the button that selects. `on_end` runs for up on the first choice (-1) and down on the last (1). |
 | `ui.field` | `text`, `secret`, `select_all`, `on_edit(text)`, `on_commit(text)` | A line to type in. Return, Tab or a click elsewhere commits it, and going back undoes it. `secret` shows stars. With `select_all`, typing replaces the text that was there. |
 
@@ -95,8 +95,8 @@ Its functions:
 `ui.handle_event` returns true if the interface took the event.
 
 - **Mouse.** The top window under the mouse takes its buttons and wheel. A button pressed there keeps the mouse until it is released. The left button clicks widgets, moves sliders, drags windows by their titles and scrolls lists by their bars. Anything else goes to the game.
-- **Typing.** A field with the focus takes the whole keyboard.
-- **Focus.** Otherwise the top modal window takes the keyboard and the gamepad. Tab and Shift+Tab go through its widgets in order. The arrow keys and the D-pad go to the nearest widget in that direction, or change the slider or menu that has the focus. The action `select` clicks. The focus is only shown once a key or gamepad button has moved it.
+- **Typing.** A field with the focus takes the whole keyboard, but not the gamepad: the D-pad moves on from it.
+- **Focus.** Otherwise the top modal window takes the keyboard and the gamepad. Tab and Shift+Tab go through its widgets in order. The arrow keys and the D-pad go to the nearest widget in that direction (left and right to one in the same row, if there is one), or change the slider or menu that has the focus. The action `select` clicks. The focus is only shown once a key or gamepad button has moved it.
 - With no modal window open, keys go to the game.
 
 When a window closes it releases the mouse and the focus, and a field in it commits its text.

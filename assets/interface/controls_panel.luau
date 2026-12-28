@@ -166,6 +166,7 @@ local function make_binding_row(which: number, bound: host.Bound): ui.Node
             row,
             ui.menu({
                 key = "way",
+                click_only = true,
                 choices = WAYS,
                 selected = table.find(WAY_NAMES, bound.way) or 1,
                 width = 130,

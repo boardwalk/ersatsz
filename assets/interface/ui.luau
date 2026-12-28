@@ -2,6 +2,7 @@
 -- to use it, and lists the widgets and what they take.
 
 local host = require("@host")
+local characters = require("@game/interface/characters")
 local types = require("@game/interface/ui_types")
 
 export type Color = types.Color
@@ -648,7 +649,7 @@ function ui.menu(props: MenuProps?): Node
     end
     node.handle_key = function(_: Node, e: host.Event): boolean
         local way = get_direction(e)
-        if way == 0 then
+        if way == 0 or node.click_only then
             return false
         end
         step_choice(way)
@@ -748,35 +749,6 @@ drawers.picker = function(node: Node)
     show_focus(node)
 end
 
--- Tells whether a position is inside a UTF-8 character. Positions are byte
--- counts from the start of the text.
-local function is_continuation(text: string, at: number): boolean
-    local byte = string.byte(text, at + 1)
-    return byte ~= nil and byte >= 0x80 and byte < 0xC0
-end
-
-local function find_previous(text: string, at: number): number
-    if at <= 0 then
-        return 0
-    end
-    at -= 1
-    while at > 0 and is_continuation(text, at) do
-        at -= 1
-    end
-    return at
-end
-
-local function find_next(text: string, at: number): number
-    if at >= #text then
-        return #text
-    end
-    at += 1
-    while at < #text and is_continuation(text, at) do
-        at += 1
-    end
-    return at
-end
-
 local set_focus: (Node?) -> ()
 local focus_next: (Node, number) -> ()
 local focus_first: (Window, (string | number)?) -> ()
@@ -839,16 +811,17 @@ function ui.field(props: FieldProps?): Node
         if e.kind == "text" then
             set_text(string.sub(text, 1, cursor) .. e.text .. string.sub(text, cursor + 1), cursor + #e.text)
         elseif e.kind ~= "key_down" then
-            return true
+            -- The D-pad moves the focus on.
+            return false
         elseif e.name == "backspace" and cursor > 0 then
-            local from = find_previous(text, cursor)
+            local from = characters.find_previous(text, cursor)
             set_text(string.sub(text, 1, from) .. string.sub(text, cursor + 1), from)
         elseif e.name == "delete" and cursor < #text then
-            set_text(string.sub(text, 1, cursor) .. string.sub(text, find_next(text, cursor) + 1), cursor)
+            set_text(string.sub(text, 1, cursor) .. string.sub(text, characters.find_next(text, cursor) + 1), cursor)
         elseif e.name == "left" then
-            state.cursor = find_previous(text, cursor)
+            state.cursor = characters.find_previous(text, cursor)
         elseif e.name == "right" then
-            state.cursor = find_next(text, cursor)
+            state.cursor = characters.find_next(text, cursor)
         elseif e.name == "home" then
             state.cursor = 0
         elseif e.name == "end" then
@@ -1330,7 +1303,9 @@ focus_next = function(node: Node, step: number)
     set_focus(nil)
 end
 
--- Picks the nearest by distance ahead plus twice the distance aside.
+-- Picks the nearest by distance ahead plus twice the distance aside. Left and right
+-- only leave a row if nothing more is in it that way.
+local LEAVING_ROW = 1e6
 local function move_focus_toward(win: Window, dx: number, dy: number)
     local list = collect_inputs(win.tree)
     local from = find_focus_in(win)
@@ -1345,11 +1320,16 @@ local function move_focus_toward(win: Window, dx: number, dy: number)
         local ahead = ax * dx + ay * dy
         local aside = math.abs(ax * dy - ay * dx)
         if node ~= from and ahead > 0 then
-            local score = ahead + 2 * aside
+            local leaves_row = dx ~= 0 and aside >= (from.h + node.h) / 2
+            local score = ahead + 2 * aside + (if leaves_row then LEAVING_ROW else 0)
             if score < best_score then
                 best, best_score = node, score
             end
         end
+    end
+    local row = if best then best.parent else nil
+    if row and row.enter_first and dy ~= 0 then
+        best = collect_inputs(row)[1]
     end
     if best then
         set_focus(best)

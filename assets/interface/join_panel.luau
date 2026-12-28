@@ -91,6 +91,7 @@ local function make_accounts_page(): { ui.Node }
         ui.list(rows),
         ui.row({
             gap = 8,
+            enter_first = true,
             ui.button({
                 "Use another account",
                 key = "other",
@@ -141,6 +142,7 @@ local function make_login_page(): { ui.Node }
         }),
         ui.row({
             gap = 8,
+            enter_first = true,
             ui.button({ "Log in", key = "go", disabled = current.busy, on_click = send_login }),
             make_back_button(),
         }),
@@ -172,6 +174,7 @@ local function make_characters_page(): { ui.Node }
         nodes,
         ui.row({
             gap = 8,
+            enter_first = true,
             ui.button({
                 "New character",
                 key = "new",
@@ -201,6 +204,7 @@ local function make_name_page(): { ui.Node }
         ),
         ui.row({
             gap = 8,
+            enter_first = true,
             ui.button({ "Create", key = "go", disabled = current.busy, on_click = create_character }),
             make_back_button(),
         }),

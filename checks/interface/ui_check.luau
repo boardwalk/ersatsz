@@ -420,6 +420,61 @@ local function check_widgets()
     ui.handle_event({ kind = "key_down", name = "tab", repeated = false, shift = true, ctrl = false, alt = false })
     expect(second.text == "too" and first.state.edit == "kept", "both fields keep their text when the focus goes back to the first")
     form:close()
+
+    local clicked = ""
+    local dialog = ui.window({
+        x = 0,
+        y = 0,
+        modal = true,
+        view = function()
+            local function make_button(key: string, width: number): ui.Node
+                return ui.button({ key, key = key, width = width, on_click = function()
+                    clicked = key
+                end })
+            end
+            return ui.column({
+                ui.field({ key = "address", width = 200 }),
+                ui.row({ enter_first = true, make_button("go", 40), make_button("back", 100) }),
+            })
+        end,
+    })
+    dialog:open()
+    dialog:focus_first()
+    ui.handle_event({ kind = "text", text = "here" })
+    ui.handle_event({ kind = "pad_down", name = "dpad_down" })
+    expect(dialog.tree.children[1].text == "here", "the D-pad leaves a field, which keeps its text")
+    ui.handle_event({ kind = "action", name = "select" })
+    expect(clicked == "go", "going down into a row with enter_first goes to its first widget")
+    ui.handle_event({ kind = "pad_down", name = "dpad_up" })
+    expect(dialog.tree.children[1].state.focused, "the D-pad goes back to the field")
+    dialog:close()
+
+    local way = 1
+    local binding = ui.window({
+        x = 0,
+        y = 0,
+        modal = true,
+        view = function()
+            return ui.column({ ui.row({
+                ui.button({ "Cross", key = "change", width = 200 }),
+                ui.menu({ key = "way", click_only = true, choices = { "a", "b" }, selected = way, on_change = function(i)
+                    way = i
+                end }),
+                ui.button({ "Remove", key = "remove" }),
+            }), ui.button({ "Done", width = 240, fill_across = false }) })
+        end,
+    })
+    binding:open()
+    binding:focus_first("way")
+    ui.handle_event({ kind = "action", name = "select" })
+    expect(way == 2, "selecting steps a menu with click_only")
+    ui.handle_event({ kind = "pad_down", name = "dpad_right" })
+    local row = binding.tree.children[1].children
+    expect(way == 2 and row[3].state.focused, "left and right move on from it")
+    binding:focus_first("change")
+    ui.handle_event({ kind = "pad_down", name = "dpad_right" })
+    expect(row[2].state.focused, "right stays in the row, even if a widget below is nearer")
+    binding:close()
 end
 
 check_rows_and_columns()
