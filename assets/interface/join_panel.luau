@@ -48,7 +48,7 @@ local function make_back_button(): ui.Node
         key = "back",
         disabled = current.busy,
         on_click = function()
-            host.request({ what = "back" })
+            host.request({ what = "go_back" })
         end,
     })
 end
@@ -59,7 +59,7 @@ local function make_field_row(words: string, field: ui.Node): ui.Node
 end
 
 local function send_login()
-    host.request({ what = "login", name = name, password = password, remember = remember })
+    host.request({ what = "log_in", name = name, password = password, remember = remember })
     password = ""
 end
 
@@ -85,7 +85,7 @@ local function make_accounts_page(): { ui.Node }
                 width = 300,
                 disabled = current.busy,
                 on_click = function()
-                    host.request({ what = "login_saved", name = each })
+                    host.request({ what = "use_saved_login", name = each })
                 end,
             })
         )
@@ -100,7 +100,7 @@ local function make_accounts_page(): { ui.Node }
                 key = "other",
                 disabled = current.busy,
                 on_click = function()
-                    host.request({ what = "login_page" })
+                    host.request({ what = "show_login_page" })
                 end,
             }),
             make_back_button(),
@@ -183,7 +183,7 @@ local function make_characters_page(): { ui.Node }
                 key = "new",
                 disabled = current.busy,
                 on_click = function()
-                    host.request({ what = "name_page" })
+                    host.request({ what = "show_name_page" })
                 end,
             }),
             make_back_button(),
@@ -256,7 +256,7 @@ window = ui.window({
     on_close = cancel_joining,
     on_back = function()
         if not current.busy then
-            host.request({ what = "back" })
+            host.request({ what = "go_back" })
         end
     end,
 })

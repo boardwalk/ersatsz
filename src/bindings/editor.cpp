@@ -255,7 +255,7 @@ bool Editor::handle_request(const interface::Request& asked, timing::Time now) {
         listening_.reset();
         return true;
     }
-    if (const auto* device = std::get_if<interface::ControlsDevice>(&asked)) {
+    if (const auto* device = std::get_if<interface::ShowDevice>(&asked)) {
         shown_ = device->device == "gamepad" ? DeviceKind::Gamepad : DeviceKind::Keyboard;
         listening_.reset();
         return true;
@@ -280,7 +280,7 @@ bool Editor::handle_request(const interface::Request& asked, timing::Time now) {
 }
 
 bool Editor::handle_control_request(const interface::Request& asked, timing::Time now) {
-    if (std::holds_alternative<interface::DoneControl>(asked)) {
+    if (std::holds_alternative<interface::StopEditing>(asked)) {
         editing_ = nullptr;
         listening_.reset();
     } else if (const auto* one = std::get_if<interface::Bind>(&asked)) {

@@ -113,13 +113,13 @@ void Joining::handle_request(const interface::Request& request) {
         return;
     }
     Joiner& joiner = *joiner_;
-    if (std::holds_alternative<interface::Back>(request)) {
+    if (std::holds_alternative<interface::GoBack>(request)) {
         close_page(joiner);
-    } else if (std::holds_alternative<interface::LoginPage>(request)) {
+    } else if (std::holds_alternative<interface::ShowLoginPage>(request)) {
         open_page(joiner, Page::Login);
-    } else if (const auto* saved = std::get_if<interface::LoginSaved>(&request)) {
+    } else if (const auto* saved = std::get_if<interface::UseSavedLogin>(&request)) {
         log_in_with_saved(joiner, saved->name);
-    } else if (const auto* login = std::get_if<interface::Login>(&request)) {
+    } else if (const auto* login = std::get_if<interface::LogIn>(&request)) {
         start_login(joiner, *login);
     } else if (!joiner.account.empty()) {
         handle_account_request(joiner, request);
@@ -454,7 +454,7 @@ void Joining::close_page(Joiner& joiner) {
 void Joining::handle_account_request(Joiner& joiner, const interface::Request& request) {
     if (const auto* existing = std::get_if<interface::Join>(&request)) {
         ask_to_join(joiner.device, joiner.seat, sim::CharacterId{existing->character}, {});
-    } else if (std::holds_alternative<interface::NamePage>(request)) {
+    } else if (std::holds_alternative<interface::ShowNamePage>(request)) {
         open_page(joiner, Page::Name);
     } else if (const auto* created = std::get_if<interface::JoinNew>(&request)) {
         ask_to_join(joiner.device, joiner.seat, std::nullopt, created->name);
@@ -497,7 +497,7 @@ void Joining::log_in_with_saved(const Joiner& joiner, std::string_view name) {
 
 // Making the proof is slow, so it runs on another thread. The password
 // itself is never sent.
-void Joining::start_login(Joiner& joiner, const interface::Login& login) const {
+void Joining::start_login(Joiner& joiner, const interface::LogIn& login) const {
     joiner.name = login.name;
     const std::optional<std::string> name = account::normalize_name(login.name);
     if (!name) {

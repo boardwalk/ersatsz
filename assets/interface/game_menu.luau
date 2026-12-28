@@ -45,7 +45,7 @@ local function make_view(): ui.Node
         table.insert(
             column,
             make_choice("Main menu", "main_menu", function()
-                host.request({ what = "main_menu" })
+                host.request({ what = "leave_game" })
             end)
         )
     end

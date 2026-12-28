@@ -129,7 +129,7 @@ private:
     void handle_refusal(const game::JoinRefused& refusal);
 
     void log_in_with_saved(const Joiner& joiner, std::string_view name);
-    void start_login(Joiner& joiner, const interface::Login& login) const;
+    void start_login(Joiner& joiner, const interface::LogIn& login) const;
     void send_login(session::Seat seat, const std::string& name, const account::Proof& proof,
                     bool saved, bool remember);
     void handle_login_answer(session::Seat seat, bool accepted, bool wait);

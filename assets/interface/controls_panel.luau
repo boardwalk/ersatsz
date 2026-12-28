@@ -105,7 +105,7 @@ local function make_list_page(controls: host.Controls): { ui.Node }
             width = 240,
             fill_across = false,
             on_change = function(index: number)
-                host.request({ what = "controls_device", device = if index == 2 then "gamepad" else "keyboard" })
+                host.request({ what = "show_device", device = if index == 2 then "gamepad" else "keyboard" })
             end,
         }),
         layout.make_view(list),
@@ -229,7 +229,7 @@ local function make_edit_page(edited: host.EditedControl): { ui.Node }
             "Done",
             key = "done",
             on_click = function()
-                host.request({ what = "done_control" })
+                host.request({ what = "stop_editing" })
             end,
         })
     )
@@ -275,7 +275,7 @@ local function go_back()
     elseif edited.asked ~= "" then
         host.request({ what = "stop_binding" })
     else
-        host.request({ what = "done_control" })
+        host.request({ what = "stop_editing" })
     end
 end
 

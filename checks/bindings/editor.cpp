@@ -81,7 +81,7 @@ public:
     Editing(const char* device, const char* layer, const char* name)
         : editor_({&kField, &kPaper, &kAlways, &kMenus}, kAlways, {&kOptions, &kUndo}) {
         ask(interface::ShowControls{});
-        ask(interface::ControlsDevice{.device = device});
+        ask(interface::ShowDevice{.device = device});
         ask(interface::EditControl{.layer = layer, .name = name});
     }
 
@@ -127,7 +127,7 @@ void check_shown_controls() {
             any = any || control.changed || control.shared;
         }
     }
-    pad.ask(interface::ControlsDevice{.device = "keyboard"});
+    pad.ask(interface::ShowDevice{.device = "keyboard"});
     expect(!any && !pad.describe_controls().groups.at(0).controls.at(5).shared,
            "a press and a hold do not conflict, nor do a layer and one that is sometimes over it");
 }
@@ -185,7 +185,7 @@ void check_binding_buttons() {
     pad.ask(interface::Unbind{.which = 1});
     expect(write_bindings(kUndo) == "pad:east | key:o" && pad.get_edited().bound.at(0).needed,
            "the last gamepad binding that goes back cannot be removed");
-    pad.ask(interface::ControlsDevice{.device = "keyboard"});
+    pad.ask(interface::ShowDevice{.device = "keyboard"});
     expect(pad.get_edited().bound.at(0).shared.empty(),
            "a layer that is sometimes over the top one conflicts with it");
 }
@@ -228,7 +228,7 @@ void check_other_devices() {
     expect(write_bindings(kSee) == "pad:right_stick | mouse:middle+motion",
            "looking can be bound to the mouse with a button held");
 
-    keys.ask(interface::ControlsDevice{.device = "gamepad"});
+    keys.ask(interface::ShowDevice{.device = "gamepad"});
     keys.ask(interface::SwapSticks{});
     expect(write_bindings(kRun) == "pad:right_stick | keys:i,j,k,l" &&
                write_bindings(kSee) == "pad:left_stick | mouse:middle+motion",
@@ -242,7 +242,7 @@ void check_other_devices() {
     keys.ask(interface::ResetControls{});
     expect(write_bindings(kSee) == "pad:right_stick | mouse:middle+motion",
            "a reset affects only the device shown");
-    keys.ask(interface::ControlsDevice{.device = "keyboard"});
+    keys.ask(interface::ShowDevice{.device = "keyboard"});
     keys.ask(interface::ResetControls{});
     expect(write_bindings(kSee) == "pad:right_stick | mouse:right+motion" &&
                write_bindings(kRun) == "pad:left_stick | keys:w,a,s,d",

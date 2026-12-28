@@ -130,7 +130,7 @@ local function make_host_page(): { ui.Node }
                 "Host",
                 key = "go",
                 on_click = function()
-                    host.request({ what = "host", address = where })
+                    host.request({ what = "host_server", address = where })
                 end,
             }),
             make_back_button(),

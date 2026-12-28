@@ -430,7 +430,8 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
            "a new player is asked which device to use");
     go_back();
     added = main.take_requests();
-    expect(get_only_request<interface::Back>(added) != nullptr, "adding a player can be cancelled");
+    expect(get_only_request<interface::GoBack>(added) != nullptr,
+           "adding a player can be cancelled");
     static_cast<void>(draw_frame(main, untimed));
     interface::Facts controls = untimed;
     controls.controls.emplace();
@@ -493,12 +494,12 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
            "main.luau lists the saved accounts for a player who is joining");
     expect(select(), "the window takes the gamepad button");
     std::vector<interface::Request> requests = main.take_requests();
-    expect(get_only_request<interface::LoginSaved>(requests) != nullptr &&
-               get_only_request<interface::LoginSaved>(requests)->name == "ann",
+    expect(get_only_request<interface::UseSavedLogin>(requests) != nullptr &&
+               get_only_request<interface::UseSavedLogin>(requests)->name == "ann",
            "the button chooses the first account, and logs in with it");
     go_back();
     requests = main.take_requests();
-    expect(get_only_request<interface::Back>(requests) != nullptr,
+    expect(get_only_request<interface::GoBack>(requests) != nullptr,
            "going back asks for the page before");
     drawn = at_page("login", "", false, "", "ann");
     key("tab");
@@ -510,7 +511,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     key("tab");
     static_cast<void>(select());
     requests = main.take_requests();
-    const auto* login = get_only_request<interface::Login>(requests);
+    const auto* login = get_only_request<interface::LogIn>(requests);
     expect(main.get_error().empty() && more == typed + 1 && login != nullptr &&
                login->name == "ann" && login->password == "hush!" && !login->remember,
            "logging in sends the name and password, draws the password as stars, and does not save "
@@ -531,7 +532,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     key("tab");
     static_cast<void>(select());
     requests = main.take_requests();
-    login = get_only_request<interface::Login>(requests);
+    login = get_only_request<interface::LogIn>(requests);
     expect(main.get_error().empty() && login != nullptr && login->password == "again" &&
                login->remember,
            "logging in with the box ticked saves the login");
@@ -556,7 +557,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     key("tab");
     static_cast<void>(select());
     requests = main.take_requests();
-    expect(get_only_request<interface::NamePage>(requests) != nullptr,
+    expect(get_only_request<interface::ShowNamePage>(requests) != nullptr,
            "a new character can be started from the characters page");
     drawn = at_page("name", "", false, "ann", "");
     type("Cy");
@@ -663,7 +664,7 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
     key("down");
     static_cast<void>(select());
     const std::vector<interface::Request> leaving = main.take_requests();
-    expect(get_only_request<interface::MainMenu>(leaving) != nullptr,
+    expect(get_only_request<interface::LeaveGame>(leaving) != nullptr,
            "the game's menu can go back to the main menu, if the game started there");
     toggle_menu();
     interface::Facts at_menu = untimed;

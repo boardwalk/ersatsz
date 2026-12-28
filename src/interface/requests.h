@@ -23,7 +23,7 @@ struct Quit {
 // Play and let others join. The address is a port, or an address of this
 // machine and a port.
 struct HostServer {
-    static constexpr std::string_view kWhat = "host";
+    static constexpr std::string_view kWhat = "host_server";
     std::string address;
 };
 struct Connect {
@@ -37,8 +37,8 @@ struct Cancel {
 
 // ---- In the game ----
 
-struct MainMenu {
-    static constexpr std::string_view kWhat = "main_menu";
+struct LeaveGame {
+    static constexpr std::string_view kWhat = "leave_game";
 };
 
 struct AddPlayer {
@@ -54,8 +54,8 @@ struct CloseControls {
     static constexpr std::string_view kWhat = "close_controls";
 };
 // "keyboard" or "gamepad".
-struct ControlsDevice {
-    static constexpr std::string_view kWhat = "controls_device";
+struct ShowDevice {
+    static constexpr std::string_view kWhat = "show_device";
     std::string device;
 };
 struct EditControl {
@@ -63,8 +63,8 @@ struct EditControl {
     std::string layer;
     std::string name;
 };
-struct DoneControl {
-    static constexpr std::string_view kWhat = "done_control";
+struct StopEditing {
+    static constexpr std::string_view kWhat = "stop_editing";
 };
 // The next button that is pressed replaces binding number `which`, starting at
 // 1. With 0 it is added.
@@ -112,17 +112,17 @@ struct CloseInventory {
 
 // ---- Logging in and choosing a character (interface::Joining) ----
 
-struct LoginPage {
-    static constexpr std::string_view kWhat = "login_page";
+struct ShowLoginPage {
+    static constexpr std::string_view kWhat = "show_login_page";
 };
 // Uses a login that is saved on this machine.
-struct LoginSaved {
-    static constexpr std::string_view kWhat = "login_saved";
+struct UseSavedLogin {
+    static constexpr std::string_view kWhat = "use_saved_login";
     std::string name;
 };
 // The password never leaves this program.
-struct Login {
-    static constexpr std::string_view kWhat = "login";
+struct LogIn {
+    static constexpr std::string_view kWhat = "log_in";
     std::string name;
     std::string password;
     bool remember = false;
@@ -132,16 +132,16 @@ struct Join {
     static constexpr std::string_view kWhat = "join";
     std::uint64_t character = 0;
 };
-struct NamePage {
-    static constexpr std::string_view kWhat = "name_page";
+struct ShowNamePage {
+    static constexpr std::string_view kWhat = "show_name_page";
 };
 // Makes a new character.
 struct JoinNew {
     static constexpr std::string_view kWhat = "join_new";
     std::string name;
 };
-struct Back {
-    static constexpr std::string_view kWhat = "back";
+struct GoBack {
+    static constexpr std::string_view kWhat = "go_back";
 };
 // Cancels joining.
 struct StayOut {
@@ -150,7 +150,7 @@ struct StayOut {
 
 template <typename Fields> void describe(Fields& /*fields*/, Play& /*asked*/) {}
 template <typename Fields> void describe(Fields& /*fields*/, Quit& /*asked*/) {}
-template <typename Fields> void describe(Fields& /*fields*/, MainMenu& /*asked*/) {}
+template <typename Fields> void describe(Fields& /*fields*/, LeaveGame& /*asked*/) {}
 template <typename Fields> void describe(Fields& fields, HostServer& asked) {
     fields("address", asked.address);
 }
@@ -166,11 +166,11 @@ template <typename Fields> void describe(Fields& fields, DropObject& asked) {
     fields("id", asked.id);
 }
 template <typename Fields> void describe(Fields& /*fields*/, CloseInventory& /*asked*/) {}
-template <typename Fields> void describe(Fields& /*fields*/, LoginPage& /*asked*/) {}
-template <typename Fields> void describe(Fields& fields, LoginSaved& asked) {
+template <typename Fields> void describe(Fields& /*fields*/, ShowLoginPage& /*asked*/) {}
+template <typename Fields> void describe(Fields& fields, UseSavedLogin& asked) {
     fields("name", asked.name);
 }
-template <typename Fields> void describe(Fields& fields, Login& asked) {
+template <typename Fields> void describe(Fields& fields, LogIn& asked) {
     fields("name", asked.name);
     fields("password", asked.password);
     fields("remember", asked.remember);
@@ -178,22 +178,22 @@ template <typename Fields> void describe(Fields& fields, Login& asked) {
 template <typename Fields> void describe(Fields& fields, Join& asked) {
     fields("character", asked.character);
 }
-template <typename Fields> void describe(Fields& /*fields*/, NamePage& /*asked*/) {}
+template <typename Fields> void describe(Fields& /*fields*/, ShowNamePage& /*asked*/) {}
 template <typename Fields> void describe(Fields& fields, JoinNew& asked) {
     fields("name", asked.name);
 }
-template <typename Fields> void describe(Fields& /*fields*/, Back& /*asked*/) {}
+template <typename Fields> void describe(Fields& /*fields*/, GoBack& /*asked*/) {}
 template <typename Fields> void describe(Fields& /*fields*/, StayOut& /*asked*/) {}
 template <typename Fields> void describe(Fields& /*fields*/, ShowControls& /*asked*/) {}
 template <typename Fields> void describe(Fields& /*fields*/, CloseControls& /*asked*/) {}
-template <typename Fields> void describe(Fields& fields, ControlsDevice& asked) {
+template <typename Fields> void describe(Fields& fields, ShowDevice& asked) {
     fields("device", asked.device);
 }
 template <typename Fields> void describe(Fields& fields, EditControl& asked) {
     fields("layer", asked.layer);
     fields("name", asked.name);
 }
-template <typename Fields> void describe(Fields& /*fields*/, DoneControl& /*asked*/) {}
+template <typename Fields> void describe(Fields& /*fields*/, StopEditing& /*asked*/) {}
 template <typename Fields> void describe(Fields& fields, Bind& asked) {
     fields("which", asked.which);
 }
@@ -209,10 +209,10 @@ template <typename Fields> void describe(Fields& /*fields*/, ResetControl& /*ask
 template <typename Fields> void describe(Fields& /*fields*/, ResetControls& /*asked*/) {}
 template <typename Fields> void describe(Fields& /*fields*/, SwapSticks& /*asked*/) {}
 
-using Request = std::variant<Play, Quit, MainMenu, HostServer, Connect, Cancel, AddPlayer,
-                             LoginPage, LoginSaved, Login, Join, NamePage, JoinNew, Back, StayOut,
-                             ShowControls, CloseControls, ControlsDevice, EditControl, DoneControl,
-                             Bind, StopBinding, SetWay, Unbind, ResetControl, ResetControls,
-                             SwapSticks, UseObject, DropObject, CloseInventory>;
+using Request = std::variant<Play, Quit, LeaveGame, HostServer, Connect, Cancel, AddPlayer,
+                             ShowLoginPage, UseSavedLogin, LogIn, Join, ShowNamePage, JoinNew,
+                             GoBack, StayOut, ShowControls, CloseControls, ShowDevice, EditControl,
+                             StopEditing, Bind, StopBinding, SetWay, Unbind, ResetControl,
+                             ResetControls, SwapSticks, UseObject, DropObject, CloseInventory>;
 
 } // namespace interface

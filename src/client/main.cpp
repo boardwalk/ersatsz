@@ -462,7 +462,7 @@ void take_program_requests(std::vector<interface::Request>& requests,
                            client::WindowRequests& program_requests) {
     std::erase_if(requests, [&](const interface::Request& each) {
         const bool quit = std::holds_alternative<interface::Quit>(each);
-        const bool leave = std::holds_alternative<interface::MainMenu>(each);
+        const bool leave = std::holds_alternative<interface::LeaveGame>(each);
         program_requests.quit = program_requests.quit || quit;
         program_requests.leave = program_requests.leave || leave;
         return quit || leave;

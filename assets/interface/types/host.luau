@@ -113,24 +113,24 @@ export type Facts = {
 export type Request =
     | { what: "play" }
     | { what: "quit" }
-    | { what: "main_menu" }
-    | { what: "host", address: string }
+    | { what: "leave_game" }
+    | { what: "host_server", address: string }
     | { what: "connect", address: string }
     | { what: "cancel" }
     | { what: "add_player" }
-    | { what: "login_page" }
-    | { what: "login_saved", name: string }
-    | { what: "login", name: string, password: string, remember: boolean }
+    | { what: "show_login_page" }
+    | { what: "use_saved_login", name: string }
+    | { what: "log_in", name: string, password: string, remember: boolean }
     | { what: "join", character: number }
-    | { what: "name_page" }
+    | { what: "show_name_page" }
     | { what: "join_new", name: string }
-    | { what: "back" }
+    | { what: "go_back" }
     | { what: "stay_out" }
     | { what: "show_controls" }
     | { what: "close_controls" }
-    | { what: "controls_device", device: string }
+    | { what: "show_device", device: string }
     | { what: "edit_control", layer: string, name: string }
-    | { what: "done_control" }
+    | { what: "stop_editing" }
     | { what: "bind", which: number }
     | { what: "stop_binding" }
     | { what: "set_way", which: number, way: string }
