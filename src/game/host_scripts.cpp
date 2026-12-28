@@ -27,7 +27,7 @@ script::SharedScripts Host::choose_client_scripts(script::Scripts scripts) {
 }
 
 void Host::check_coming_scripts() {
-    if (coming_scripts_ && coming_scripts_->due <= simulation_->get_tick()) {
+    if (coming_scripts_ && coming_scripts_->due <= simulation_->get_world_time()) {
         ComingScripts due = *std::move(coming_scripts_);
         coming_scripts_.reset();
         replace_scripts(std::move(due));
@@ -47,7 +47,7 @@ script::Version Host::prepare_scripts(script::Scripts scripts) {
         .planner = planner_ ? std::make_unique<Planner>(*planner_world_, all,
                                                         shared_places_->find_dungeons(version))
                             : nullptr,
-        .due = simulation_->get_tick() + simulation_->get_tick_rate().get_per_second(),
+        .due = simulation_->get_world_time() + kSecondsOfNotice,
     };
     // The places are made again with the new scripts, in time for the switch.
     for (const auto& [id, place] : get_places()) {
@@ -55,8 +55,7 @@ script::Version Host::prepare_scripts(script::Scripts scripts) {
             place_maker_.start(version, id, place.placement);
         }
     }
-    logging::log_info(kLog, "read {} new scripts, version {}, for tick {}", all->size(), version,
-                      coming.due);
+    logging::log_info(kLog, "read {} new scripts, version {}", all->size(), version);
     coming_scripts_ = std::move(coming);
     for (const auto& [client, places] : client_places_) {
         send_coming_scripts(client);

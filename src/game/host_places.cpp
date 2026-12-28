@@ -272,7 +272,7 @@ void Host::move_lost_players() {
     }
 }
 
-// The ground of the new object appears after a second of ticks, so that everyone has made
+// The ground of the new object appears after a second, so that everyone has made
 // its dungeon by then and nobody has to wait.
 sim::ObjectId Host::add_place(const places::Placement& placement, const dungeon::Outside& outside) {
     if (!world_ || !level_.land || !simulation_->get_kinds()->by_name.contains(placement.kind)) {
@@ -293,8 +293,7 @@ sim::ObjectId Host::add_place(const places::Placement& placement, const dungeon:
     for (const world::Sector each : places::get_columns(placement.area)) {
         columns_->set_bare(each);
     }
-    coming_places_.emplace(id,
-                           simulation_->get_tick() + simulation_->get_tick_rate().get_per_second());
+    coming_places_.emplace(id, simulation_->get_world_time() + kSecondsOfNotice);
     place_maker_.start(get_scripts_version(), id, placement);
     places_version_ += 1;
     return id;
@@ -307,8 +306,8 @@ bool Host::is_placed(const places::KnownPlace& place) const {
 
 void Host::finish_coming_places() {
     std::vector<sim::ObjectId> due;
-    for (const auto& [id, due_tick] : coming_places_) {
-        if (due_tick <= simulation_->get_tick()) {
+    for (const auto& [id, due_time] : coming_places_) {
+        if (due_time <= simulation_->get_world_time()) {
             due.push_back(id);
         }
     }

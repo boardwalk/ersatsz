@@ -156,7 +156,7 @@ private:
         std::map<timing::Tick, game::Input> upcoming_inputs;
         timing::Tick last_input_tick;
         game::Input last_input;
-        std::uint64_t ticks_repeated = 0;
+        double last_input_time = 0.0; // the world time when it was used, in seconds
         std::optional<game::Look> look;
     };
 

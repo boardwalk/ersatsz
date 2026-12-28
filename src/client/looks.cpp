@@ -48,7 +48,8 @@ void Looks::update(const sim::Simulation& simulation) {
     kinds_ = simulation.get_kinds();
     std::map<sim::ObjectId, Movement> movements;
     const timing::TickRate tick_rate = simulation.get_tick_rate();
-    const double last_turn = simulation.get_world_time() - tick_rate.get_seconds();
+    const double world_time = simulation.get_world_time();
+    const double last_turn = world_time - tick_rate.get_seconds();
     for (const sim::ObjectInfo& object : simulation.get_objects()) {
         const auto kind = kinds_->by_name.find(object.kind);
         const sim::Values* values = simulation.get_values(object.id);
@@ -63,13 +64,17 @@ void Looks::update(const sim::Simulation& simulation) {
                     .speed =
                         measure_speed(is_known ? std::optional(before->second.feet) : std::nullopt,
                                       body, static_cast<float>(tick_rate.get_seconds())),
-                    .air_ticks =
-                        body.on_ground ? 0 : (is_known ? before->second.air_ticks : 0U) + 1,
+                    .in_air_since =
+                        body.on_ground
+                            ? std::nullopt
+                            : std::optional((is_known ? before->second.in_air_since : std::nullopt)
+                                                .value_or(last_turn)),
                 };
                 movements.emplace(object.id, now);
                 static_cast<void>(kinds_->animations.ask(
                     object.id, *kind->second, *values,
-                    describe_motion(body, now.speed, tick_rate.convert_to_seconds(now.air_ticks),
+                    describe_motion(body, now.speed,
+                                    world_time - now.in_air_since.value_or(world_time),
                                     last_turn)));
             }
         }

@@ -360,14 +360,14 @@ game::Input Server::take_input(SeatedPlayer& player, timing::Tick tick) const {
         player.last_input_tick = player.upcoming_inputs.begin()->first;
         player.upcoming_inputs.erase(player.upcoming_inputs.begin());
     }
+    const double now = game_->get_simulation().get_world_time();
     if (found) {
         player.last_input = game::predict_input(input);
-        player.ticks_repeated = 0;
+        player.last_input_time = now;
         return input;
     }
     constexpr double kMaxSecondsRepeated = 0.5;
-    if (player.ticks_repeated < convert_to_ticks(kMaxSecondsRepeated)) {
-        player.ticks_repeated += 1;
+    if (now - player.last_input_time <= kMaxSecondsRepeated) {
         return player.last_input;
     }
     return {};

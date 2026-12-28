@@ -225,13 +225,15 @@ private:
     // were forgotten.
     void fill_bare_columns();
     [[nodiscard]] bool fill_column(world::Sector column);
-    // Loaded and sent to all clients, but not used before the tick `due`.
+    // A place's ground and new scripts are used this long after they are asked for.
+    static constexpr double kSecondsOfNotice = 1.0;
+    // Loaded and sent to all clients, but not used before the world time `due`.
     struct ComingScripts {
         script::SharedScripts scripts;
         script::SharedScripts client_scripts;
         sim::SharedKinds kinds;
         std::unique_ptr<Planner> planner;
-        timing::Tick due;
+        double due = 0.0;
     };
     [[nodiscard]] static script::SharedScripts choose_client_scripts(script::Scripts scripts);
     [[nodiscard]] ClockSet make_clock_change() const;
@@ -268,8 +270,8 @@ private:
     std::map<std::pair<std::string, std::string>, std::int32_t> seen_distances_;
     // The places found changed since the last tick.
     std::vector<sim::ObjectId> changed_places_;
-    // Places whose ground comes at a later tick, with that tick.
-    std::map<sim::ObjectId, timing::Tick> coming_places_;
+    // Places whose ground comes later, with the world time when it does.
+    std::map<sim::ObjectId, double> coming_places_;
     PlaceMaker place_maker_;
     // Raised whenever there are more places, or one is made.
     std::uint64_t places_version_ = 0;
