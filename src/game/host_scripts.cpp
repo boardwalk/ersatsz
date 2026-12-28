@@ -84,7 +84,7 @@ void Host::replace_scripts(ComingScripts coming) {
     places_version_ += 1;
     report_change(ScriptsSwitched{.version = version}, std::nullopt);
     // Each place whose ground is not what it was puts itself right (check_made_place).
-    std::vector<std::pair<places::PlaceId, places::Placement>> made;
+    std::vector<std::pair<sim::ObjectId, places::Placement>> made;
     for (const auto& [id, place] : get_places()) {
         if (place.made) {
             made.emplace_back(id, place.placement);

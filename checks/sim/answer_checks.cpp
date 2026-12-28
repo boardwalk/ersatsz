@@ -55,26 +55,26 @@ bool check_answers() {
     const Counter kind;
     const Counter other;
     sim::Answers<std::optional<float>> reaches(&sim::Kind::get_use_reach);
-    expect(reaches.ask(7, kind, {{"far", 2.0}}) == 2.0F &&
-               reaches.ask(7, kind, {{"far", 2.0}, {"health", 1.0}}) == 2.0F &&
+    expect(reaches.ask({7}, kind, {{"far", 2.0}}) == 2.0F &&
+               reaches.ask({7}, kind, {{"far", 2.0}, {"health", 1.0}}) == 2.0F &&
                kind.get_times() == 1,
            "a kind is asked again when a value that it did not read changes");
-    expect(reaches.ask(7, kind, {{"far", 3.0}}) == 3.0F && !reaches.ask(7, kind, {}) &&
+    expect(reaches.ask({7}, kind, {{"far", 3.0}}) == 3.0F && !reaches.ask({7}, kind, {}) &&
                kind.get_times() == 3,
            "a kind is not asked again when a value that it read changes");
-    static_cast<void>(reaches.ask(7, other, {}));
+    static_cast<void>(reaches.ask({7}, other, {}));
     expect(other.get_times() == 1, "an object of another kind gets the answer of an old one");
     reaches.forget_unasked();
-    expect(reaches.find(7) != nullptr, "an answer is forgotten too soon");
+    expect(reaches.find({7}) != nullptr, "an answer is forgotten too soon");
     reaches.forget_unasked();
-    expect(reaches.find(7) == nullptr, "an answer is never forgotten");
+    expect(reaches.find({7}) == nullptr, "an answer is never forgotten");
     const Counter mover;
     sim::Answers<std::vector<sim::Animation>, sim::Values> animations(&sim::Kind::get_animations);
-    static_cast<void>(animations.ask(7, mover, {}, {{"rise", 0.0}, {"speed", 1.0}}));
-    static_cast<void>(animations.ask(7, mover, {}, {{"rise", 5.0}, {"speed", 1.0}}));
+    static_cast<void>(animations.ask({7}, mover, {}, {{"rise", 0.0}, {"speed", 1.0}}));
+    static_cast<void>(animations.ask({7}, mover, {}, {{"rise", 5.0}, {"speed", 1.0}}));
     expect(mover.get_times() == 1,
            "a kind is asked again when a motion that it did not read changes");
-    static_cast<void>(animations.ask(7, mover, {}, {{"rise", 5.0}, {"speed", 2.0}}));
+    static_cast<void>(animations.ask({7}, mover, {}, {{"rise", 5.0}, {"speed", 2.0}}));
     expect(mover.get_times() == 2, "a kind is not asked again when a motion that it read changes");
     // A script tells which values it read by reading them.
     const sim::Kinds kinds = check::load_kinds();

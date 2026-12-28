@@ -57,8 +57,8 @@ public:
                                                                  std::int32_t reach) const = 0;
         [[nodiscard]] virtual double get_world_time() const = 0;
         // Adds the object that brings the place. `outside` has values for it.
-        virtual places::PlaceId add_place(const places::Placement& placement,
-                                          const dungeon::Outside& outside) = 0;
+        virtual sim::ObjectId add_place(const places::Placement& placement,
+                                        const dungeon::Outside& outside) = 0;
     };
 
     Planner(WorldAccess& access, script::SharedScripts scripts, dungeon::SharedGenerator dungeons);
@@ -104,7 +104,7 @@ private:
     void continue_turn();
     void resume(int values);
     void end_turn(double wait);
-    std::optional<places::PlaceId> fill_spot(SpotState& held);
+    std::optional<sim::ObjectId> fill_spot(SpotState& held);
     [[nodiscard]] world::Position get_middle(const places::KnownPlace& place) const;
 
     WorldAccess& access_;

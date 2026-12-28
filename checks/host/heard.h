@@ -22,11 +22,11 @@ struct Heard {
     std::vector<game::CharacterList> lists;
     std::size_t placed = 0;
     // The places shown and hidden.
-    std::vector<places::PlaceId> places;
-    std::vector<places::PlaceId> gone;
+    std::vector<sim::ObjectId> places;
+    std::vector<sim::ObjectId> gone;
     Placements told_places;
     // True for a place that was last shown whole.
-    std::map<places::PlaceId, bool> whole;
+    std::map<sim::ObjectId, bool> whole;
     std::size_t worlds = 0;
     int logged_in = 0;
     std::vector<session::SeatCleared> left;

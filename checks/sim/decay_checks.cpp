@@ -18,7 +18,7 @@ namespace simcheck {
 
 namespace {
 
-constexpr sim::CharacterId kWho = 1;
+constexpr sim::CharacterId kWho{1};
 constexpr std::uint64_t kSecond = timing::TickRate::kDefault;
 constexpr std::uint64_t kMinute = 60 * kSecond;
 
@@ -53,8 +53,7 @@ public:
     }
     void drop() {
         for (const sim::ObjectInfo& held : simulation_.get_held_objects(kWho)) {
-            static_cast<void>(
-                simulation_.send_request(kWho, "drop", {{"object", sim::ObjectRef{held.id}}}));
+            static_cast<void>(simulation_.send_request(kWho, "drop", {{"object", held.id}}));
         }
         step(4);
     }
@@ -64,7 +63,7 @@ public:
     }
     [[nodiscard]] bool is_lying(std::string_view kind) const {
         return std::ranges::any_of(simulation_.get_objects(), [&](const sim::ObjectInfo& each) {
-            return each.kind == kind && each.owner == 0;
+            return each.kind == kind && !each.owner;
         });
     }
 

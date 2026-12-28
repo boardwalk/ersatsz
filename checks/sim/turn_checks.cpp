@@ -24,7 +24,7 @@ namespace simcheck {
 
 namespace {
 
-constexpr sim::CharacterId kWho = 1;
+constexpr sim::CharacterId kWho{1};
 
 // Zero if there is no number.
 double get_number(const sim::Value* carried) {
@@ -124,7 +124,7 @@ bool check_character_object(const std::vector<world::Piece>& floor, const world:
     const sim::Object meddler{
         .id = sim::IdAllocator::kFirstId + 5,
         .kind = "meddler",
-        .owner = 0,
+        .owner = {},
         .position = beside,
         .values = {},
         .velocity = {},
@@ -154,7 +154,7 @@ bool check_character_object(const std::vector<world::Piece>& floor, const world:
     const auto found = std::ranges::find(all, kWho, &sim::ObjectInfo::id);
     const world::Position feet = simulation.get_character(kWho).feet;
     const bool is_object = found != all.end() && found->kind == sim::kCharacterKind &&
-                           found->owner == 0 && world::get_offset(at, feet).z > 0.1F &&
+                           !found->owner && world::get_offset(at, feet).z > 0.1F &&
                            std::abs(world::get_offset(found->position, feet).z) < 0.001F;
     const bool stays =
         simulation.has_character(kWho) && faces_south(simulation.get_value(meddler.id, "seen"));
@@ -182,12 +182,12 @@ bool check_character_object(const std::vector<world::Piece>& floor, const world:
 bool check_refused_requests(const std::vector<world::Piece>& floor, const world::Position& at) {
     sim::Simulation simulation(floor, {}, {}, check::load_kinds());
     simulation.add_character(kWho, at);
-    const sim::Value object = sim::ObjectRef{.id = 5000};
+    const sim::Value object = sim::ObjectId{5000};
     const std::vector<std::pair<std::string, sim::Values>> wrong = {
         {"give", {{"object", object}}},
         {"drop", {}},
         {"drop", {{"object", 5.0}}},
-        {"drop", {{"object", sim::ObjectRef{}}}},
+        {"drop", {{"object", sim::ObjectId{}}}},
         {"drop", {{"thing", object}}},
         {"drop", {{"from", object}, {"object", object}}},
         {"drop", {{"object", object}, {"object", object}}},

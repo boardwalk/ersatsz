@@ -13,7 +13,7 @@
 namespace sim {
 
 struct SolidBox {
-    ObjectId id = 0;
+    ObjectId id;
     world::Position corner;
     world::Vec3 size;
 

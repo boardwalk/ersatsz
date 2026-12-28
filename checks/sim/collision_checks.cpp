@@ -18,7 +18,7 @@ namespace simcheck {
 
 namespace {
 
-constexpr sim::CharacterId kWho = 1;
+constexpr sim::CharacterId kWho{1};
 
 using Kind = sim::CollisionShape::Kind;
 
@@ -65,7 +65,7 @@ bool check_collisions(const std::vector<world::Piece>& floor, const world::Posit
     const sim::Object gate_object{
         .id = sim::IdAllocator::kFirstId + 5,
         .kind = "gate",
-        .owner = 0,
+        .owner = {},
         .position = world::normalize(world::add_offset(at, gate_offset)),
         .values = {{"box", gate_size}},
         .velocity = {},
@@ -90,8 +90,7 @@ bool check_collisions(const std::vector<world::Piece>& floor, const world::Posit
     for (int tick = 0; tick < 50; ++tick) {
         simulation.step({});
     }
-    static_cast<void>(
-        simulation.send_request(kWho, "drop", {{"object", sim::ObjectRef{.id = ball.id}}}));
+    static_cast<void>(simulation.send_request(kWho, "drop", {{"object", ball.id}}));
     simulation.step({});
     bool good = true;
     const auto expect = [&](bool right, const char* wrong) {
@@ -136,7 +135,7 @@ bool check_low_body(const std::vector<world::Piece>& floor, const world::Positio
     const sim::Object low{
         .id = sim::IdAllocator::kFirstId + 5,
         .kind = "parcel",
-        .owner = 0,
+        .owner = {},
         .position = place,
         .values =
             {
@@ -170,7 +169,7 @@ bool check_low_body(const std::vector<world::Piece>& floor, const world::Positio
 }
 
 bool check_pile(const std::vector<world::Piece>& floor, const world::Position& at) {
-    constexpr sim::CharacterId kOther = 2;
+    constexpr sim::CharacterId kOther{2};
     constexpr world::Vec3 kDown(0.0F, -0.25F, 0.0F);
     sim::Simulation simulation(floor, {}, {}, check::load_kinds());
     // Each lies across the feet of the other.

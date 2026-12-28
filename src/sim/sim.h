@@ -74,7 +74,7 @@ struct Snapshot {
     std::uint64_t tick = 0;
     ObjectsState objects;
     struct Character {
-        CharacterId id = 0;
+        CharacterId id;
         world::Sector column;
         std::vector<std::string> held_controls; // in the tick before
         record::Bytes body;                     // the physics engine's state of it

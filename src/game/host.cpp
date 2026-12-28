@@ -48,7 +48,7 @@ constexpr std::string_view kPlaceMadePrefix = "place_made/";
 constexpr std::string_view kPlayerPrefix = "player/";
 
 // Character numbers are also ids in the simulation, below those of objects.
-constexpr std::uint64_t kMaxCharacterNumber = sim::IdAllocator::kFirstId - 1;
+constexpr std::uint64_t kMaxCharacterNumber = sim::IdAllocator::kFirstId.value - 1;
 constexpr std::size_t kMaxSeats = 8;
 
 // Positions from other machines may be invalid.
@@ -63,6 +63,10 @@ bool is_in_world(const world::Position& at) {
 
 std::string make_key(std::string_view kind, std::uint64_t number) {
     return std::format("{}{:010}", kind, number);
+}
+
+std::string make_key(std::string_view kind, sim::ObjectId id) {
+    return make_key(kind, id.value);
 }
 
 // A player's record in the store: what the host knows of them, and their
@@ -134,7 +138,7 @@ std::string make_place_column_key(world::Sector column) {
     return std::format("{}{}/{}/", kPlaceColumnPrefix, column.x, column.z);
 }
 
-std::string make_place_column_key(world::Sector column, places::PlaceId id) {
+std::string make_place_column_key(world::Sector column, sim::ObjectId id) {
     return make_key(make_place_column_key(column), id);
 }
 
@@ -142,14 +146,15 @@ class StoredPlaces final : public places::PlaceStorage {
 public:
     explicit StoredPlaces(store::Store& store) : store_(store) {}
 
-    [[nodiscard]] std::vector<places::PlaceId> get_ids(world::Sector column) override {
+    [[nodiscard]] std::vector<sim::ObjectId> get_ids(world::Sector column) override {
         const std::string prefix = make_place_column_key(column);
-        std::vector<places::PlaceId> ids;
+        std::vector<sim::ObjectId> ids;
         store_.scan(prefix, [&](std::string_view key, std::string_view) {
             const std::string_view digits = key.substr(prefix.size());
-            places::PlaceId id = 0;
-            const auto read = std::from_chars(digits.data(), digits.data() + digits.size(), id);
-            if (read.ec == std::errc() && id != 0) {
+            sim::ObjectId id;
+            const auto read =
+                std::from_chars(digits.data(), digits.data() + digits.size(), id.value);
+            if (read.ec == std::errc() && id) {
                 ids.push_back(id);
             }
             return true;
@@ -157,7 +162,7 @@ public:
         return ids;
     }
 
-    [[nodiscard]] std::optional<places::Placement> load(places::PlaceId id) override {
+    [[nodiscard]] std::optional<places::Placement> load(sim::ObjectId id) override {
         const std::optional<std::string> bytes = store_.get(make_key(kPlacePrefix, id));
         places::Placement placement;
         if (!bytes || !read_record(*bytes, placement)) {
@@ -221,7 +226,7 @@ bool read_player(const WorldState& state, std::uint64_t number,
     }
     SavedPlayer saved;
     if (!read_record(*bytes, saved) || !places::is_valid(saved.player) ||
-        saved.player.number != number || saved.character.character.id != number ||
+        saved.player.number != number || saved.character.character.id.value != number ||
         !is_in_world(saved.character.character.position)) {
         logging::log_error(kLog, "could not read the saved player {}", number);
         return false;
@@ -340,8 +345,8 @@ public:
     [[nodiscard]] double get_world_time() const override {
         return host_.simulation_->get_world_time();
     }
-    places::PlaceId add_place(const places::Placement& placement,
-                              const dungeon::Outside& outside) override {
+    sim::ObjectId add_place(const places::Placement& placement,
+                            const dungeon::Outside& outside) override {
         return host_.add_place(placement, outside);
     }
 
@@ -921,10 +926,10 @@ void Host::join_player(session::ClientId client, const Join& request) {
     active->seat = request.seat;
     // The character's number is its id in the simulation, so it owns what it
     // holds.
-    active->character = number;
+    active->character = {number};
     active->player.number = number;
     active->player.name = name;
-    active->kept.character = sim::make_character(number, {});
+    active->kept.character = sim::make_character(active->character, {});
     ActivePlayer& joined = *players_.emplace_back(std::move(active));
     if (saved) {
         joined.player = std::move(saved->player);
@@ -1075,7 +1080,7 @@ std::uint32_t Host::get_scripts_version() const {
     return simulation_->get_kinds()->version;
 }
 
-std::optional<std::uint64_t> Host::find_made_hash(places::PlaceId id) {
+std::optional<std::uint64_t> Host::find_made_hash(sim::ObjectId id) {
     if (!world_) {
         return std::nullopt;
     }
@@ -1113,7 +1118,7 @@ void Host::save() {
     }
     store::Batch batch;
     batch.put(std::string(kFormatKey), encode_record(kFormat));
-    for (const places::PlaceId id : std::exchange(world_->unsaved_places, {})) {
+    for (const sim::ObjectId id : std::exchange(world_->unsaved_places, {})) {
         if (const places::KnownPlace* place = world_->places->find(id)) {
             batch.put(make_key(kPlacePrefix, id), encode_record(place->placement));
             for (const world::Sector column : places::get_columns(place->placement.area)) {
@@ -1121,7 +1126,7 @@ void Host::save() {
             }
         }
     }
-    for (const places::PlaceId id : std::exchange(world_->unsaved_made, {})) {
+    for (const sim::ObjectId id : std::exchange(world_->unsaved_made, {})) {
         batch.put(make_key(kPlaceMadePrefix, id), encode_record(world_->made.at(id)));
     }
     batch.put(std::string(kTimeKey), encode_record(make_saved_time(simulation_->get_world_time())));
@@ -1164,14 +1169,13 @@ void Host::handle_rule_messages() {
 
 Host::ActivePlayer* Host::find_named_player(const sim::Message& message, std::string_view name) {
     const sim::Value* value = sim::find_value(message.values, name);
-    const sim::ObjectRef* character =
-        value != nullptr ? std::get_if<sim::ObjectRef>(value) : nullptr;
+    const sim::ObjectId* character = value != nullptr ? std::get_if<sim::ObjectId>(value) : nullptr;
     if (character == nullptr) {
         return nullptr;
     }
     const auto found =
         std::ranges::find_if(players_, [&](const std::unique_ptr<ActivePlayer>& each) {
-            return each->character == character->id && !each->out_of_world;
+            return each->character == *character && !each->out_of_world;
         });
     return found != players_.end() ? found->get() : nullptr;
 }

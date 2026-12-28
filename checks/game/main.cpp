@@ -88,9 +88,9 @@ sim::Value get_value(lua_State* L, int index) {
             return position;
         }
         lua_getfield(L, table, "object");
-        const auto id = static_cast<sim::ObjectId>(luaL_checknumber(L, -1));
+        const sim::ObjectId id{static_cast<std::uint64_t>(luaL_checknumber(L, -1))};
         lua_pop(L, 2);
-        return sim::ObjectRef{.id = id};
+        return id;
     }
     default:
         luaL_error(L, "a value cannot be a %s", luaL_typename(L, index));
@@ -106,8 +106,8 @@ void push_value(lua_State* L, const sim::Value& value) {
         lua_pushlstring(L, text->data(), text->size());
     } else if (const auto* vector = std::get_if<world::Vec3>(&value)) {
         push_vector(L, *vector);
-    } else if (const auto* object = std::get_if<sim::ObjectRef>(&value)) {
-        lua_pushnumber(L, static_cast<double>(object->id));
+    } else if (const auto* object = std::get_if<sim::ObjectId>(&value)) {
+        lua_pushnumber(L, static_cast<double>(object->value));
     } else if (const auto* position = std::get_if<world::Position>(&value)) {
         push_vector(L, get_offset(*position));
     } else {
@@ -125,7 +125,7 @@ struct World {
 
     sim::Simulation simulation;
     sim::Inputs inputs;
-    sim::CharacterId last_character = 0;
+    sim::CharacterId last_character;
 };
 
 // The world that a method was called on. The calling script holds it in a table.
@@ -134,18 +134,18 @@ World& get_world(lua_State* L) {
 }
 
 sim::CharacterId get_character(lua_State* L, int index) {
-    const auto id = static_cast<sim::CharacterId>(luaL_checknumber(L, index));
+    const sim::CharacterId id{static_cast<std::uint64_t>(luaL_checknumber(L, index))};
     if (!get_world(L).simulation.has_character(id)) {
-        luaL_error(L, "there is no character %d", static_cast<int>(id));
+        luaL_error(L, "there is no character %d", static_cast<int>(id.value));
     }
     return id;
 }
 
 int add_character(lua_State* L) {
     World& world = get_world(L);
-    world.last_character += 1;
+    world.last_character = world.last_character + 1;
     world.simulation.add_character(world.last_character, get_position(get_vector(L, 2)));
-    lua_pushnumber(L, static_cast<double>(world.last_character));
+    lua_pushnumber(L, static_cast<double>(world.last_character.value));
     return 1;
 }
 
@@ -240,12 +240,12 @@ int add_object(lua_State* L) {
 
 void push_object(lua_State* L, const sim::Simulation& simulation, const sim::ObjectInfo& object) {
     lua_newtable(L);
-    lua_pushnumber(L, static_cast<double>(object.id));
+    lua_pushnumber(L, static_cast<double>(object.id.value));
     lua_setfield(L, -2, "id");
     lua_pushlstring(L, object.kind.data(), object.kind.size());
     lua_setfield(L, -2, "kind");
-    if (object.owner != 0) {
-        lua_pushnumber(L, static_cast<double>(object.owner));
+    if (object.owner) {
+        lua_pushnumber(L, static_cast<double>(object.owner.value));
         lua_setfield(L, -2, "owner");
     }
     push_vector(L, get_offset(object.position));

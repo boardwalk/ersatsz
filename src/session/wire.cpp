@@ -59,7 +59,7 @@ std::string build_wire_dictionary() {
     // The most frequent messages go last, where they compress best. The inputs
     // have the names of the controls.
     TickUpdate update;
-    update.inputs[1] = game::make_sample_input();
+    update.inputs[{1}] = game::make_sample_input();
     all += encode_message(HostMessage(update));
     all += encode_message(ClientMessage(Input{.seat = 1, .input = game::make_sample_input()}));
     all += encode_message(ClientMessage(LookUpdate{}));

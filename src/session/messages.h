@@ -49,7 +49,7 @@ struct FollowProgress {
 struct SeatAssigned {
     static constexpr std::string_view kName = "seat_assigned";
     Seat seat = 0;
-    game::Entity entity = 0;
+    game::Entity entity;
 };
 struct SeatCleared {
     static constexpr std::string_view kName = "seat_cleared";
@@ -57,7 +57,7 @@ struct SeatCleared {
 };
 
 struct CharacterLook {
-    game::Entity character = 0;
+    game::Entity character;
     game::Look look;
 };
 

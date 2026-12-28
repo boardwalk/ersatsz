@@ -87,7 +87,7 @@ std::size_t count_held_by(const sim::Snapshot& snapshot, sim::ObjectId holder) {
 }
 
 // The first character of each run. Any others have the numbers after it.
-constexpr sim::CharacterId kWho = 1;
+constexpr sim::CharacterId kWho{1};
 
 sim::Simulation make_simulation(const Setup& setup) {
     sim::Simulation simulation(setup.level.pieces, setup.ground, setup.nearby, check::load_kinds());
@@ -95,7 +95,8 @@ sim::Simulation make_simulation(const Setup& setup) {
     simulation.add_character(kWho, setup.level.start);
     sim::CharacterId next = kWho;
     for (const world::Position& start : setup.others.starts) {
-        simulation.add_character(++next, start);
+        next = next + 1;
+        simulation.add_character(next, start);
     }
     return simulation;
 }
@@ -103,8 +104,8 @@ sim::Simulation make_simulation(const Setup& setup) {
 sim::Inputs give_all_input(const Setup& setup, const sim::Input& input) {
     sim::Inputs inputs;
     inputs[kWho] = input;
-    for (sim::CharacterId who = kWho + 1; who <= kWho + setup.others.starts.size(); ++who) {
-        inputs[who] = setup.others.stand ? sim::Input{} : input;
+    for (std::size_t other = 1; other <= setup.others.starts.size(); ++other) {
+        inputs[kWho + other] = setup.others.stand ? sim::Input{} : input;
     }
     return inputs;
 }
@@ -611,7 +612,7 @@ bool check_ids() {
     for (int i = 0; i < 1000; ++i) {
         good = given.insert(one.take()).second && given.insert(two.take()).second && good;
     }
-    good = !given.contains(0) && good;
+    good = !given.contains({}) && good;
     // The first pool gives back its unused ids, and a new pool gets them.
     const std::vector<sim::IdRange> left = one.take_all();
     all.release(left);

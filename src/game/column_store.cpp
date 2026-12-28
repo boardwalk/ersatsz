@@ -82,7 +82,7 @@ double remove_forgotten(std::vector<sim::Object>& objects, double now) {
     const auto find_top = [&](sim::ObjectId id) {
         for (std::size_t steps = 0; steps < owners.size(); ++steps) {
             const auto owner = owners.find(id);
-            if (owner == owners.end() || owner->second == 0) {
+            if (owner == owners.end() || !owner->second) {
                 break;
             }
             id = owner->second;

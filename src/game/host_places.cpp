@@ -110,23 +110,23 @@ std::vector<Change> Host::collect_follower_changes(session::ClientId client,
         changes.emplace_back(make_clock_change());
         changes.emplace_back(ScriptsSwitched{.version = simulation_->get_kinds()->version});
     }
-    for (const places::PlaceId id : told.followed) {
+    for (const sim::ObjectId id : told.followed) {
         if (!wanted.contains(id)) {
             changes.emplace_back(PlaceRemoved{.id = id});
             told.announced.erase(id);
         }
     }
-    for (const places::PlaceId id : told.announced) {
+    for (const sim::ObjectId id : told.announced) {
         if (!coming.contains(id) && !wanted.contains(id)) {
             changes.emplace_back(PlaceRemoved{.id = id});
         }
     }
-    for (const places::PlaceId id : wanted) {
+    for (const sim::ObjectId id : wanted) {
         if (!told.followed.contains(id)) {
             changes.emplace_back(PlaceAdded{.id = id, .placement = get_places().at(id).placement});
         }
     }
-    std::set<places::PlaceId> announced;
+    std::set<sim::ObjectId> announced;
     for (const auto& [id, placement] : coming) {
         announced.insert(id);
         if (!told.announced.contains(id)) {
@@ -175,8 +175,8 @@ void Host::load_places_near_players() {
     }
 }
 
-const std::map<places::PlaceId, places::KnownPlace>& Host::get_places() const {
-    static const std::map<places::PlaceId, places::KnownPlace> kNone;
+const std::map<sim::ObjectId, places::KnownPlace>& Host::get_places() const {
+    static const std::map<sim::ObjectId, places::KnownPlace> kNone;
     return world_ ? world_->places->get_places() : kNone;
 }
 
@@ -199,7 +199,7 @@ void Host::update_ground() {
 
 // Waits for the dungeon if it is not ready. If it cannot be made, removes the place
 // and returns false.
-bool Host::make_place(places::PlaceId id, const places::Placement& placement) {
+bool Host::make_place(sim::ObjectId id, const places::Placement& placement) {
     if (!world_) {
         return false;
     }
@@ -240,7 +240,7 @@ void Host::check_made_place(const places::Place& place) {
 // Puts players at the nearest free spot who are lost where a place has changed, or where
 // they have just arrived: by joining, landing, a portal, or going to a remembered position.
 void Host::move_lost_players() {
-    const std::vector<places::PlaceId> changed = std::exchange(changed_places_, {});
+    const std::vector<sim::ObjectId> changed = std::exchange(changed_places_, {});
     if (!world_ || !level_.land) {
         return;
     }
@@ -274,13 +274,12 @@ void Host::move_lost_players() {
 
 // The ground of the new object appears after a second of ticks, so that everyone has made
 // its dungeon by then and nobody has to wait.
-places::PlaceId Host::add_place(const places::Placement& placement,
-                                const dungeon::Outside& outside) {
+sim::ObjectId Host::add_place(const places::Placement& placement, const dungeon::Outside& outside) {
     if (!world_ || !level_.land || !simulation_->get_kinds()->by_name.contains(placement.kind)) {
-        return 0;
+        return {};
     }
     WorldState& world = *world_;
-    const places::PlaceId id = simulation_->take_object_id();
+    const sim::ObjectId id = simulation_->take_object_id();
     const sim::Object object =
         make_place_object(id, placement, places::get_origin(*level_.land, placement.area), outside);
     const PartId column = get_column(object.position);
@@ -307,13 +306,13 @@ bool Host::is_placed(const places::KnownPlace& place) const {
 }
 
 void Host::finish_coming_places() {
-    std::vector<places::PlaceId> due;
+    std::vector<sim::ObjectId> due;
     for (const auto& [id, due_tick] : coming_places_) {
         if (due_tick <= simulation_->get_tick()) {
             due.push_back(id);
         }
     }
-    std::ranges::for_each(due, [this](places::PlaceId id) { finish_place(id); });
+    std::ranges::for_each(due, [this](sim::ObjectId id) { finish_place(id); });
     if (!due.empty()) {
         save();
     }
@@ -337,7 +336,7 @@ bool Host::fill_column(world::Sector column) {
         messages.push_back(make_place_made_message(*place->made, hash, cells.low));
         // Whatever lies there and is lost is put at a free spot.
         for (const sim::ObjectInfo& object : simulation_->get_objects()) {
-            if (object.owner != 0 || sim::is_character(object.id) ||
+            if (object.owner || sim::is_character(object.id) ||
                 get_column(object.position) != column) {
                 continue;
             }
@@ -377,7 +376,7 @@ void Host::fill_bare_columns() {
 }
 
 // The objects inside come from fill_bare_columns.
-void Host::finish_place(places::PlaceId id) {
+void Host::finish_place(sim::ObjectId id) {
     if (!world_) {
         return;
     }
@@ -447,7 +446,7 @@ void Host::send_places_to(session::ClientId client, ClientPlaces& told) {
         server_->send(client, PlaceHidden{.id = shown.first});
         return true;
     });
-    std::map<places::PlaceId, const places::KnownPlace*> nearby;
+    std::map<sim::ObjectId, const places::KnownPlace*> nearby;
     const world::Cell reach(kFurthestSeen, 0, kFurthestSeen);
     for (const world::Cell at : told.positions) {
         for (const places::KnownPlace* place :

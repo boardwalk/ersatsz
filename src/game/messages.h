@@ -157,7 +157,7 @@ struct Welcome {
     Seat seat = 0;
     std::uint64_t number = 0;
     std::string name;
-    Entity character = 0;
+    Entity character;
     world::Position start;
     world::Position feet;
 };
@@ -177,13 +177,13 @@ struct JoinRefused {
 // sent again when a player gets closer.
 struct PlaceShown {
     static constexpr std::string_view kName = "place_shown";
-    places::PlaceId id = 0;
+    sim::ObjectId id;
     places::Placement placement;
     bool is_complete = true;
 };
 struct PlaceHidden {
     static constexpr std::string_view kName = "place_hidden";
-    places::PlaceId id = 0;
+    sim::ObjectId id;
 };
 
 } // namespace game

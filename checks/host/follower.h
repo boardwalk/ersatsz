@@ -22,7 +22,7 @@
 
 namespace hostcheck {
 
-using Placements = std::map<places::PlaceId, places::Placement>;
+using Placements = std::map<sim::ObjectId, places::Placement>;
 
 [[nodiscard]] inline dungeon::Outside make_outside(const world::Land& land,
                                                    const places::Placement& placement) {
@@ -195,7 +195,7 @@ struct Follower {
     bool good = true;
     int ticks = 0;
     // The tick at which it was told of each place that may come.
-    std::map<places::PlaceId, int> announced_at;
+    std::map<sim::ObjectId, int> announced_at;
     // The characters it was told the input of, and those it was told the look
     // of.
     std::set<sim::CharacterId> asked_of;

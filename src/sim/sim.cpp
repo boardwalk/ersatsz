@@ -51,7 +51,7 @@ world::Sector get_column(world::Sector sector) {
 }
 
 struct Character {
-    CharacterId id = 0;
+    CharacterId id;
     JPH::Ref<JPH::CharacterVirtual> body;
     // The controls that its player held in the tick before.
     std::vector<std::string> held_controls;
@@ -67,7 +67,7 @@ struct Character {
 
 // The state in Snapshot::Character, not copied.
 struct CharacterState {
-    CharacterId id = 0;
+    CharacterId id;
     world::Sector column;
     const std::vector<std::string>* held_controls = nullptr;
     const JPH::CharacterVirtual* body = nullptr;
@@ -75,7 +75,7 @@ struct CharacterState {
 
 // A character on its way to another partition.
 struct CharacterTransfer {
-    CharacterId id = 0;
+    CharacterId id;
     std::vector<std::string> held_controls;
     record::Bytes body;
     world::Position position;
@@ -85,7 +85,7 @@ struct CharacterTransfer {
 
 // A character as it was when the tick began.
 struct CharacterMotion {
-    CharacterId id = 0;
+    CharacterId id;
     world::Position feet;
     world::Vec3 velocity;
     std::optional<Capsule> capsule; // in place of the upright one
@@ -268,7 +268,7 @@ public:
                 queries_.find_body_hit(body_ball, from, way, nearby_bodies_, ignored)) {
             return PathHit{.distance = hit->fraction * length, .object = hit->body};
         }
-        return stop ? std::optional(PathHit{.distance = length, .object = 0}) : std::nullopt;
+        return stop ? std::optional(PathHit{.distance = length, .object = {}}) : std::nullopt;
     }
 
     // Asks the physics engine for every body it has, so that nothing can be
@@ -290,7 +290,7 @@ public:
             // Columns next to each other share their ground and objects.
             if (std::ranges::none_of(before, [&](const CollisionShape& each) {
                     return each.kind == shape.kind && each.id == shape.id &&
-                           (shape.id != 0 || each.shape == shape.shape);
+                           (shape.id || each.shape == shape.shape);
                 })) {
                 found.shapes.push_back(shape);
             }
@@ -553,7 +553,7 @@ private:
     [[nodiscard]] std::pair<CollisionShape::Kind, ObjectId> describe_body(JPH::BodyID body) const {
         const auto solid = std::ranges::find(solid_bodies_, body);
         if (solid == solid_bodies_.end()) {
-            return {CollisionShape::Kind::Ground, 0};
+            return {CollisionShape::Kind::Ground, ObjectId()};
         }
         const auto index = static_cast<std::size_t>(solid - solid_bodies_.begin());
         return {CollisionShape::Kind::Object, solid_boxes_[index].id};
@@ -1331,8 +1331,8 @@ std::vector<ObjectInfo> Simulation::get_held_objects(ObjectId holder) const {
 
 std::optional<ObjectId> Simulation::find_usable_object(CharacterId id) const {
     const Value* usable = get_value(id, "usable");
-    const ObjectRef* object = usable != nullptr ? std::get_if<ObjectRef>(usable) : nullptr;
-    return object != nullptr ? std::optional(object->id) : std::nullopt;
+    const ObjectId* object = usable != nullptr ? std::get_if<ObjectId>(usable) : nullptr;
+    return object != nullptr ? std::optional(*object) : std::nullopt;
 }
 
 std::vector<world::Portal> Simulation::get_portals() const {

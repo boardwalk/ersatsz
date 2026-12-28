@@ -22,8 +22,8 @@ namespace simcheck {
 
 namespace {
 
-constexpr sim::CharacterId kWho = 1;
-constexpr sim::CharacterId kOther = 2;
+constexpr sim::CharacterId kWho{1};
+constexpr sim::CharacterId kOther{2};
 
 // Level ground, with the line between two columns 4 m east of the middle.
 constexpr world::Cell kBase(4096 - 12, 40, -1900);
@@ -66,8 +66,7 @@ void use_nearest_objects(sim::Simulation& simulation) {
 }
 
 void drop(sim::Simulation& simulation, sim::CharacterId who, sim::ObjectId object) {
-    static_cast<void>(
-        simulation.send_request(who, "drop", {{"object", sim::ObjectRef{.id = object}}}));
+    static_cast<void>(simulation.send_request(who, "drop", {{"object", object}}));
     run_ticks(simulation, 2);
 }
 
@@ -90,7 +89,7 @@ void check_ownership(Expect& expect) {
     simulation.add_character(kWho, get_middle());
     simulation.add_character(kOther, get_middle());
     run_ticks(simulation, 4);
-    expect(is_only_with(simulation, 0), "a character took an object without using it");
+    expect(is_only_with(simulation, {}), "a character took an object without using it");
     use_nearest_objects(simulation);
     expect(is_only_with(simulation, kWho),
            "two characters used one object in the same tick, and the first is not the only one "
@@ -107,7 +106,7 @@ void check_ownership(Expect& expect) {
            "the objects a character holds did not leave the simulation with it");
     // Another's object and a duplicate must both be ignored.
     sim::Object others = held.front();
-    others.id += 1;
+    others.id = others.id + 1;
     others.owner = kOther;
     held.push_back(others);
     held.push_back(held.front());
@@ -118,7 +117,7 @@ void check_ownership(Expect& expect) {
     drop(simulation, kOther, held.front().id);
     expect(is_only_with(simulation, kWho), "a character put down what another one holds");
     drop(simulation, kWho, held.front().id);
-    expect(is_only_with(simulation, 0), "an object put on the ground does not exist");
+    expect(is_only_with(simulation, {}), "an object put on the ground does not exist");
     static_cast<void>(simulation.remove_character(kWho));
     use_nearest_objects(simulation);
     expect(is_only_with(simulation, kOther), "an object put down cannot be picked up again");
@@ -145,7 +144,7 @@ void check_putting_down(Expect& expect) {
     expect(is_only_with(simulation, kWho), "an object was put down where there is no ground");
     drop_from({6.0F, 5.0F, 0.0F});
     const world::Vec3 off = world::get_offset(get_middle(), get_balls(simulation).front().position);
-    expect(is_only_with(simulation, 0) && std::abs(off.y) < 0.05F && std::abs(off.x - 6.0F) < 0.2F,
+    expect(is_only_with(simulation, {}) && std::abs(off.y) < 0.05F && std::abs(off.x - 6.0F) < 0.2F,
            "an object put down in the air, in the next column, is not on the ground below");
 }
 
@@ -187,7 +186,7 @@ void check_resting_columns(Expect& expect) {
         following.load_column(column);
     }
     run_ticks(following, 2);
-    expect(is_only_with(following, 0), "a simulation does not have the object that it was given");
+    expect(is_only_with(following, {}), "a simulation does not have the object that it was given");
 }
 
 } // namespace

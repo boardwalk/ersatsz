@@ -13,7 +13,7 @@ namespace {
 const logging::Tag kLog("game.places");
 
 template <typename Make>
-std::shared_ptr<const places::Place> make_or_log(places::PlaceId id, const Make& make) {
+std::shared_ptr<const places::Place> make_or_log(sim::ObjectId id, const Make& make) {
     try {
         return std::make_shared<const places::Place>(make());
     } catch (const std::exception& error) {
@@ -47,7 +47,7 @@ dungeon::SharedGenerator SharedPlaces::find_dungeons(std::uint32_t version) cons
 }
 
 std::shared_ptr<const places::Place>
-SharedPlaces::make_exterior(std::uint32_t version, places::PlaceId id,
+SharedPlaces::make_exterior(std::uint32_t version, sim::ObjectId id,
                             const places::Placement& placement) const {
     const dungeon::SharedGenerator dungeons = find_dungeons(version);
     if (!dungeons) {
@@ -57,7 +57,7 @@ SharedPlaces::make_exterior(std::uint32_t version, places::PlaceId id,
         id, [&] { return places::make_placed_exterior(*dungeons, land_, id, placement); });
 }
 
-std::shared_ptr<const places::Place> SharedPlaces::make(std::uint32_t version, places::PlaceId id,
+std::shared_ptr<const places::Place> SharedPlaces::make(std::uint32_t version, sim::ObjectId id,
                                                         const places::Placement& placement) {
     const dungeon::SharedGenerator dungeons = find_dungeons(version);
     if (!dungeons) {
@@ -88,7 +88,7 @@ std::shared_ptr<const places::Place> SharedPlaces::make(std::uint32_t version, p
     return made;
 }
 
-void PlaceMaker::start(std::uint32_t version, places::PlaceId id,
+void PlaceMaker::start(std::uint32_t version, sim::ObjectId id,
                        const places::Placement& placement) {
     if (const auto job = jobs_.find(id); job != jobs_.end() && job->second.version == version &&
                                          job->second.placement == placement) {
@@ -104,7 +104,7 @@ void PlaceMaker::start(std::uint32_t version, places::PlaceId id,
             });
 }
 
-std::shared_ptr<const places::Place> PlaceMaker::finish(std::uint32_t version, places::PlaceId id,
+std::shared_ptr<const places::Place> PlaceMaker::finish(std::uint32_t version, sim::ObjectId id,
                                                         const places::Placement& placement) {
     const auto job = jobs_.extract(id);
     if (job.empty() || job.mapped().version != version || job.mapped().placement != placement) {
@@ -113,7 +113,7 @@ std::shared_ptr<const places::Place> PlaceMaker::finish(std::uint32_t version, p
     return job.mapped().task.take();
 }
 
-void PlaceMaker::cancel(places::PlaceId id) {
+void PlaceMaker::cancel(sim::ObjectId id) {
     jobs_.erase(id);
 }
 

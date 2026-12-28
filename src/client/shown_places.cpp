@@ -79,7 +79,7 @@ void ShownPlaces::add_place(const game::PlaceShown& place, std::vector<world::Bo
     });
 }
 
-void ShownPlaces::remove_place(places::PlaceId id, std::vector<world::Box>& holes) {
+void ShownPlaces::remove_place(sim::ObjectId id, std::vector<world::Box>& holes) {
     forget_pending_place(id);
     erase_place(id, holes);
 }
@@ -94,7 +94,7 @@ void ShownPlaces::finish_pending_places(std::vector<world::Box>& holes, bool all
 }
 
 // Lets the unfinished work run out by itself.
-void ShownPlaces::forget_pending_place(places::PlaceId id) {
+void ShownPlaces::forget_pending_place(sim::ObjectId id) {
     for (auto each = pending_places_.begin(); each != pending_places_.end();) {
         if (each->id == id) {
             abandoned_places_.push_back(std::move(each->made));
@@ -124,7 +124,7 @@ void ShownPlaces::insert_place(std::optional<MadePlace> made, std::vector<world:
     }
     std::shared_ptr<const places::Place>& place = made->place;
     view::PlaceMeshes& meshes = *made->meshes;
-    const places::PlaceId id = place->id;
+    const sim::ObjectId id = place->id;
     erase_place(id, holes);
     holes.append_range(place->outside.holes);
     ShownPlace shown{
@@ -144,7 +144,7 @@ void ShownPlaces::insert_place(std::optional<MadePlace> made, std::vector<world:
     rebuild_level();
 }
 
-void ShownPlaces::erase_place(places::PlaceId id, std::vector<world::Box>& holes) {
+void ShownPlaces::erase_place(sim::ObjectId id, std::vector<world::Box>& holes) {
     const auto found = places_.find(id);
     if (found == places_.end()) {
         return;

@@ -45,7 +45,7 @@ sim::Object make_object(std::uint64_t number, std::uint64_t owner, sim::Value de
     sim::Object object{
         .id = kFirst + number,
         .kind = "crate",
-        .owner = owner != 0 ? kFirst + owner : 0,
+        .owner = owner != 0 ? kFirst + owner : sim::ObjectId(),
         .position = {.sector = kColumn, .offset = {}},
         .values = {},
         .velocity = {},
@@ -58,7 +58,7 @@ std::vector<std::uint64_t> get_numbers(const sim::ColumnContents& contents) {
     std::vector<std::uint64_t> numbers;
     numbers.reserve(contents.objects.size());
     for (const sim::Object& each : contents.objects) {
-        numbers.push_back(each.id - kFirst);
+        numbers.push_back(each.id.value - kFirst.value);
     }
     return numbers;
 }
@@ -174,7 +174,7 @@ using Seen = std::tuple<std::string, std::int32_t, std::int32_t, std::int32_t>;
 std::map<sim::ObjectId, Seen> find_all_objects(const sim::Simulation& simulation) {
     std::map<sim::ObjectId, Seen> seen;
     for (const sim::ObjectInfo& each : simulation.get_objects()) {
-        if (!sim::is_character(each.id) && each.owner == 0) {
+        if (!sim::is_character(each.id) && !each.owner) {
             const world::Cell at = world::get_cell(each.position);
             seen.emplace(each.id, Seen(each.kind, at.x, at.y, at.z));
         }

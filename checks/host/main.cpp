@@ -120,7 +120,7 @@ bool is_ball_held_by(const sim::Simulation& simulation, sim::CharacterId who) {
 bool is_ball_on_ground(const sim::Simulation& simulation) {
     const std::vector<sim::ObjectInfo> all = simulation.get_objects();
     const auto ball = std::ranges::find(all, "ball", &sim::ObjectInfo::kind);
-    return count_balls(all) == 1 && ball->owner == 0;
+    return count_balls(all) == 1 && !ball->owner;
 }
 
 // Presses `use` on every other tick.
@@ -298,10 +298,10 @@ Rung use_from_afar(const session::LagOptions& setup) {
     const auto found = [&](std::string_view kind) {
         const std::vector<sim::ObjectInfo> all = host.get_simulation().get_objects();
         const auto at = std::ranges::find(all, kind, &sim::ObjectInfo::kind);
-        return at != all.end() ? at->id : 0;
+        return at != all.end() ? at->id : sim::ObjectId();
     };
     const sim::ObjectId bell = found("bell");
-    if (far.welcomes.size() != 1 || bell == 0 || far.ahead.get_simulation() == nullptr) {
+    if (far.welcomes.size() != 1 || !bell || far.ahead.get_simulation() == nullptr) {
         return {};
     }
     const sim::CharacterId who = far.welcomes.front().character;
@@ -344,7 +344,7 @@ Rung use_from_afar(const session::LagOptions& setup) {
     far.lag.get_link()->to_host.emplace_back(game::AskCharacter{
         .seat = 1,
         .name = "drop",
-        .values = {{"object", sim::ObjectRef{.id = found("ball")}}},
+        .values = {{"object", found("ball")}},
     });
     turns(30);
     rung.put_down = is_ball_on_ground(host.get_simulation());
@@ -584,10 +584,11 @@ void check_messages_as_bytes() {
            "a simulation that gets only bytes matches the host on every tick");
     session::MessageReader reading("");
     // Only sent in a world, so the dungeon does not cover it.
-    const session::HostMessage gone = game::PlaceHidden{.id = 4};
+    const session::HostMessage gone = game::PlaceHidden{.id = {4}};
     const std::optional<session::HostMessage> back = reading.decode(session::encode_message(gone));
     expect(back && std::holds_alternative<game::PlaceHidden>(*back) &&
-               std::get<game::PlaceHidden>(*back).id == 4 && !reading.decode("not a record") &&
+               std::get<game::PlaceHidden>(*back).id == sim::ObjectId{4} &&
+               !reading.decode("not a record") &&
                !session::decode_client_message(session::encode_message(gone)) &&
                session::encode_message(session::HostMessage(game::WorldInfo{})).empty(),
            "bytes that are not a request or a message are refused");
@@ -1167,7 +1168,7 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
 std::vector<std::string> describe_objects(const sim::Simulation& simulation) {
     std::vector<std::string> objects;
     for (const sim::ObjectInfo& object : simulation.get_objects()) {
-        if (object.owner == 0 && !sim::is_character(object.id)) {
+        if (!object.owner && !sim::is_character(object.id)) {
             objects.push_back(std::format("{} {} ", object.id, object.kind));
         }
     }
@@ -1194,7 +1195,7 @@ std::vector<std::string> describe_saved_objects(const store::Store& store) {
 // Changes a player's record: its character has fallen three times and holds a ball.
 void keep_held(store::Store& store, sim::CharacterId holder) {
     const sim::Object ball = {
-        .id = sim::ObjectId{1} << 62U,
+        .id = {std::uint64_t{1} << 62U},
         .kind = "ball",
         .owner = holder,
         .position = {},
@@ -1232,7 +1233,7 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
                           const game::WorldSetup& setup, game::OpenedWorld again,
                           const std::vector<std::string>& left_objects,
                           const world::Position& left_at) {
-    constexpr sim::CharacterId kHolder = 2;
+    constexpr sim::CharacterId kHolder{2};
     keep_held(*again.state.store, kHolder);
     {
         session::Server host(game::create_host(std::move(again.level), std::move(again.state), map,
@@ -1248,7 +1249,7 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
                    kept.at(1).seconds_played >= 6,
                "the account's characters are listed by name, and none is in use");
         const Heard back =
-            send_request(host, game::Join{.seat = 1, .character = kHolder, .name = {}});
+            send_request(host, game::Join{.seat = 1, .character = kHolder.value, .name = {}});
         expect(back.welcomes.size() == 1 &&
                    measure_distance(
                        left_at,
@@ -1278,9 +1279,10 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
     const bool same = describe_saved_objects(*once_more->state.store) == left_objects;
     session::Server host(game::create_host(std::move(once_more->level), std::move(once_more->state),
                                            map, check::get_scripts(), false));
-    const bool in = log_in(host, 1, "ann") &&
-                    send_request(host, game::Join{.seat = 1, .character = kHolder, .name = {}})
-                            .welcomes.size() == 1;
+    const bool in =
+        log_in(host, 1, "ann") &&
+        send_request(host, game::Join{.seat = 1, .character = kHolder.value, .name = {}})
+                .welcomes.size() == 1;
     expect(same && in && host.get_simulation().get_held_objects(kHolder).size() == 1 &&
                has_kept_falls(host.get_simulation(), kHolder),
            "a character is saved with what it holds, and other objects by their columns");
@@ -1311,7 +1313,7 @@ void check_recipes() {
 void check_place_validation(const world::Land& land, const places::Placement& placed) {
     const auto refused = [&land](const places::Placement& placement) {
         try {
-            static_cast<void>(places::make_place(*check::get_dungeons(), land, 1, placement));
+            static_cast<void>(places::make_place(*check::get_dungeons(), land, {1}, placement));
         } catch (const std::exception&) {
             return true;
         }
@@ -1339,7 +1341,7 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
         .levels = 11,
     };
     world::Position left_at;
-    std::vector<places::PlaceId> placed;
+    std::vector<sim::ObjectId> placed;
     {
         std::optional<game::OpenedWorld> opened = game::open_world(*map, setup);
         expect(opened.has_value(), "a world is created where there is none");
@@ -1457,7 +1459,7 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
            "a world that is open cannot be opened by another host");
     const std::vector<std::string> left_objects = describe_saved_objects(*again->state.store);
     expect(std::ranges::all_of(placed,
-                               [&](places::PlaceId id) {
+                               [&](sim::ObjectId id) {
                                    return std::ranges::count(left_objects,
                                                              std::format("{} tower ", id)) == 1;
                                }),

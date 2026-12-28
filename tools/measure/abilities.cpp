@@ -24,7 +24,7 @@ namespace {
 
 // The usual rate, which every simulation here has.
 constexpr auto kTickSeconds = static_cast<float>(timing::TickRate().get_seconds());
-constexpr sim::CharacterId kRunner = 1;
+constexpr sim::CharacterId kRunner{1};
 constexpr world::Cell kOrigin = {40, 80, 40};
 constexpr std::int32_t kLaneWidth = 6; // cells
 constexpr std::int32_t kRunUp = 12;    // cells

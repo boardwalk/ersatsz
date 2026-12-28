@@ -16,18 +16,11 @@
 #include <variant>
 #include <vector>
 
-// Objects, and the interface between them and the rules of their kinds.
-// docs/simulation.md explains objects and turns.
+// Objects, and the interface between them and the rules of their kinds (docs/simulation.md).
 namespace sim {
 
-struct ObjectRef {
-    ObjectId id = 0;
-
-    bool operator==(const ObjectRef&) const = default;
-};
-
-using Value = std::variant<std::monostate, bool, double, std::string, world::Vec3, ObjectRef,
-                           world::Position>;
+using Value =
+    std::variant<std::monostate, bool, double, std::string, world::Vec3, ObjectId, world::Position>;
 
 using Values = std::vector<std::pair<std::string, Value>>;
 [[nodiscard]] const Value* find_value(const Values& values, std::string_view name);
@@ -36,7 +29,7 @@ void set_value(Values& values, std::string_view name, Value value);
 
 // `from` is zero for messages from the host or a partition, and for requests.
 struct Message {
-    ObjectId from = 0;
+    ObjectId from;
     std::string name;
     Values values;
     bool is_request = false;
@@ -54,9 +47,9 @@ using RequestTypes =
 
 // `owner` is zero for objects that lie in the world, and a held one is with it.
 struct ObjectInfo {
-    ObjectId id = 0;
+    ObjectId id;
     std::string_view kind;
-    ObjectId owner = 0;
+    ObjectId owner;
     world::Position position;
     world::Vec3 velocity;
 };
@@ -121,8 +114,7 @@ public:
     virtual void send_to_world(std::string name, Values values) = 0;
 };
 
-// A box. `middle` is from the object's position. With a body, x is the way it
-// faces.
+// A box. `middle` is from the object's position. With a body, x is the way it faces.
 struct LookPart {
     world::Vec3 size;
     world::Vec3 middle;

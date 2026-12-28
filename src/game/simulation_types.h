@@ -86,7 +86,7 @@ struct CharacterAdded {
 // The host may keep the character and what it holds, to add it again.
 struct CharacterRemoved {
     static constexpr std::string_view kName = "character_removed";
-    sim::CharacterId character = 0;
+    sim::CharacterId character;
 };
 // More contents for a column: those stored of one that wakes at the next tick, or a new
 // object that the host brings.
@@ -106,7 +106,7 @@ struct PartitionMessage {
 // A player's request, for their character's next turn.
 struct RequestMade {
     static constexpr std::string_view kName = "request_made";
-    sim::CharacterId character = 0;
+    sim::CharacterId character;
     std::string name;
     sim::Values values;
 };
@@ -114,18 +114,18 @@ struct RequestMade {
 // background. It changes nothing yet.
 struct PlaceComing {
     static constexpr std::string_view kName = "place_coming";
-    places::PlaceId id = 0;
+    sim::ObjectId id;
     places::Placement placement;
 };
 // Followers only have the places over the parts they hold.
 struct PlaceAdded {
     static constexpr std::string_view kName = "place_added";
-    places::PlaceId id = 0;
+    sim::ObjectId id;
     places::Placement placement;
 };
 struct PlaceRemoved {
     static constexpr std::string_view kName = "place_removed";
-    places::PlaceId id = 0;
+    sim::ObjectId id;
 };
 // More ids for the objects created over a column.
 struct IdsGranted {
@@ -152,7 +152,7 @@ struct ClockSet {
 // Replaces all of the character's modes.
 struct ModesSet {
     static constexpr std::string_view kName = "modes_set";
-    sim::CharacterId character = 0;
+    sim::CharacterId character;
     std::uint8_t modes = 0;
 };
 using Change = std::variant<CharacterAdded, CharacterRemoved, ContentsAdded, PartitionMessage,

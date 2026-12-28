@@ -67,9 +67,9 @@ public:
     [[nodiscard]] double get_world_time() const override {
         return 0.0;
     }
-    places::PlaceId add_place(const places::Placement& placement,
-                              const dungeon::Outside& /*outside*/) override {
-        next_id_ += 1;
+    sim::ObjectId add_place(const places::Placement& placement,
+                            const dungeon::Outside& /*outside*/) override {
+        next_id_ = next_id_ + 1;
         places_.add(next_id_, placement);
         return next_id_;
     }
@@ -77,7 +77,7 @@ public:
 private:
     const world::Land& land_;
     places::Places places_;
-    places::PlaceId next_id_ = 0;
+    sim::ObjectId next_id_;
     places::Player player_;
     world::Position at_;
 };
@@ -257,19 +257,19 @@ void check_place_range(const std::shared_ptr<const land::MapLand>& map) {
                                            check::get_scripts(), false));
     Follower follower(host);
     Placements shown;
-    std::map<places::PlaceId, bool> whole;
+    std::map<sim::ObjectId, bool> whole;
     // Counts the times that each place was sent.
-    std::map<places::PlaceId, int> times_told;
+    std::map<sim::ObjectId, int> times_told;
     const auto told = [&](const Heard& now) {
         for (const auto& [id, placement] : now.told_places) {
             shown[id] = placement;
             whole[id] = now.whole.at(id);
         }
-        for (const places::PlaceId id : now.gone) {
+        for (const sim::ObjectId id : now.gone) {
             shown.erase(id);
             whole.erase(id);
         }
-        for (const places::PlaceId id : now.places) {
+        for (const sim::ObjectId id : now.places) {
             times_told[id] += 1;
         }
         return now;
@@ -281,7 +281,7 @@ void check_place_range(const std::shared_ptr<const land::MapLand>& map) {
         return;
     }
     const sim::CharacterId who = joined.welcomes.front().character;
-    const places::PlaceId first_id = shown.begin()->first;
+    const sim::ObjectId first_id = shown.begin()->first;
     const world::Box first_area = shown.begin()->second.area;
     const places::Placement first = shown.begin()->second;
     // The distance to a place, seen from above, in metres.

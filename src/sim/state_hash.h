@@ -90,8 +90,8 @@ public:
         }
     }
 
-    void add(const ObjectRef& object) {
-        add(object.id);
+    void add(const ObjectId& object) {
+        add(object.value);
     }
 
     void add(std::monostate /*nothing*/) {}

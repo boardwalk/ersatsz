@@ -48,11 +48,11 @@ public:
     // every one instead of stopping when the frame is out of time.
     void finish_pending_places(std::vector<world::Box>& holes, bool all);
 
-    void remove_place(places::PlaceId id, std::vector<world::Box>& holes);
+    void remove_place(sim::ObjectId id, std::vector<world::Box>& holes);
 
 private:
     struct PendingPlace {
-        places::PlaceId id = 0;
+        sim::ObjectId id;
         work::Task<std::optional<MadePlace>> made;
     };
 
@@ -64,10 +64,10 @@ private:
         std::vector<render::MeshId> places;
     };
 
-    void forget_pending_place(places::PlaceId id);
+    void forget_pending_place(sim::ObjectId id);
     [[nodiscard]] render::MeshId add_place_mesh(render::PackedMesh mesh_data);
     void insert_place(std::optional<MadePlace> made, std::vector<world::Box>& holes);
-    void erase_place(places::PlaceId id, std::vector<world::Box>& holes);
+    void erase_place(sim::ObjectId id, std::vector<world::Box>& holes);
     void rebuild_level();
 
     StageState& state_;
@@ -78,7 +78,7 @@ private:
     // The level without any places, and the number of meshes it has.
     world::Level base_level_;
     std::size_t base_piece_count_ = 0;
-    std::map<places::PlaceId, ShownPlace> places_;
+    std::map<sim::ObjectId, ShownPlace> places_;
     std::vector<render::MeshId> spare_meshes_;
 };
 

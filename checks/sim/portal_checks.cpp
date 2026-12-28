@@ -19,7 +19,7 @@ namespace simcheck {
 
 namespace {
 
-constexpr sim::CharacterId kWho = 1;
+constexpr sim::CharacterId kWho{1};
 
 // A character walks east to a portal 3 m ahead, which leads 8 m south of the
 // start and turns whatever goes through from east to south.

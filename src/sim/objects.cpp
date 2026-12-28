@@ -36,7 +36,8 @@ public:
     ObjectTurn(Objects& objects, world::Sector column, const Object* self,
                const world::Position* place)
         : objects_(objects), column_(column), self_object_(self),
-          self_(self != nullptr ? self->id : 0), place_(place), asked_(objects.turns_.size()) {
+          self_(self != nullptr ? self->id : ObjectId()), place_(place),
+          asked_(objects.turns_.size()) {
         objects_.turns_.push_back({.column = column, .requests = {}});
     }
 
@@ -77,9 +78,9 @@ public:
                 }
             }
         }
-        if (id == 0) {
+        if (!id) {
             const auto column = objects_.columns_.find(column_);
-            return self_ == 0 && column != objects_.columns_.end()
+            return !self_ && column != objects_.columns_.end()
                        ? find_value(column->second.values, name)
                        : nullptr;
         }
@@ -131,7 +132,7 @@ public:
 
     [[nodiscard]] const std::vector<Message>& get_messages() const override {
         static const std::vector<Message> none;
-        if (self_ == 0) {
+        if (!self_) {
             const auto inbox = objects_.partition_inboxes_.find(column_);
             return inbox == objects_.partition_inboxes_.end() ? none : inbox->second;
         }
@@ -186,15 +187,15 @@ public:
 
     ObjectId make(std::string_view kind, const Destination& destination, Values values) override {
         if (!objects_.kinds_->by_name.contains(kind)) {
-            return 0;
+            return {};
         }
         const ObjectId id = objects_.columns_[column_].ids.take();
-        if (id != 0) {
+        if (id) {
             const world::Position* place = std::get_if<world::Position>(&destination);
             get_changes().emplace_back(Object{
                 .id = id,
                 .kind = std::string(kind),
-                .owner = place != nullptr ? 0 : std::get<ObjectId>(destination),
+                .owner = place != nullptr ? ObjectId() : std::get<ObjectId>(destination),
                 .position = place != nullptr ? world::normalize(*place) : world::Position(),
                 .values = std::move(values),
                 .velocity = {},
@@ -223,8 +224,7 @@ public:
 private:
     // The turn's own body, or null if it has none.
     [[nodiscard]] Body* find_body() const {
-        return objects_.bodies_ != nullptr && self_ != 0 ? objects_.bodies_->find_body(self_)
-                                                         : nullptr;
+        return objects_.bodies_ != nullptr && self_ ? objects_.bodies_->find_body(self_) : nullptr;
     }
 
     // Returns nothing in a partition's turn.
@@ -379,7 +379,7 @@ ObjectId Objects::find_top_holder(ObjectId id) const {
         }
         id = holder->second;
     }
-    return 0;
+    return {};
 }
 
 bool Objects::is_over(ObjectId id, world::Sector column) const {
@@ -488,7 +488,7 @@ void Objects::restore_column(ColumnObjects saved) {
     }
     restored.ids.restore(std::move(saved.ids));
     for (Object& each : saved.objects) {
-        if (each.owner == 0) {
+        if (!each.owner) {
             each.position = world::normalize(each.position);
             if (get_column(each.position) != saved.column) {
                 continue;
@@ -528,14 +528,14 @@ void Objects::load_column(ColumnContents contents) {
         }
     }
     const auto belongs_here = [&](const Object* each) {
-        for (std::size_t steps = 0; steps <= new_objects.size() && each->owner != 0; ++steps) {
+        for (std::size_t steps = 0; steps <= new_objects.size() && each->owner; ++steps) {
             const auto owner = new_objects.find(each->owner);
             if (owner == new_objects.end()) {
                 return false;
             }
             each = owner->second;
         }
-        return each->owner == 0 && get_column(world::normalize(each->position)) == contents.column;
+        return !each->owner && get_column(world::normalize(each->position)) == contents.column;
     };
     std::vector<ObjectId> to_add;
     for (const auto& [id, each] : new_objects) {
@@ -551,7 +551,7 @@ void Objects::load_column(ColumnContents contents) {
         const auto found = std::ranges::lower_bound(to_add, each.id);
         if (found != to_add.end() && *found == each.id) {
             to_add.erase(found);
-            each.position = each.owner == 0 ? world::normalize(each.position) : world::Position();
+            each.position = !each.owner ? world::normalize(each.position) : world::Position();
             insert(std::move(each));
         }
     }
@@ -560,7 +560,7 @@ void Objects::load_column(ColumnContents contents) {
 void Objects::send_to_partition(const world::Position& position, std::string name, Values values) {
     column_messages_.push_back({
         .column = get_column(world::normalize(position)),
-        .message = {.from = 0, .name = std::move(name), .values = std::move(values)},
+        .message = {.from = {}, .name = std::move(name), .values = std::move(values)},
     });
 }
 
@@ -573,7 +573,7 @@ bool Objects::send_request(ObjectId id, std::string name, Values values) {
     object_messages_.push_back({
         .to = id,
         .message =
-            {.from = 0, .name = std::move(name), .values = std::move(values), .is_request = true},
+            {.from = {}, .name = std::move(name), .values = std::move(values), .is_request = true},
     });
     return true;
 }
@@ -622,7 +622,7 @@ Object make_character(ObjectId id, const world::Position& position) {
     return {
         .id = id,
         .kind = std::string(kCharacterKind),
-        .owner = 0,
+        .owner = {},
         .position = world::normalize(position),
         .values = {},
         .velocity = {},
@@ -636,7 +636,7 @@ void Objects::add_character(CharacterObjects added) {
         return;
     }
     character.kind = kCharacterKind;
-    character.owner = 0;
+    character.owner = {};
     character.position = world::normalize(character.position);
     character.velocity = {};
     insert(std::move(character));
@@ -717,7 +717,7 @@ const Object* Objects::find_character(ObjectId id) const {
 
 const world::Position* Objects::find_position(const Object& object) const {
     const Object* current = &object;
-    while (current->owner != 0) {
+    while (current->owner) {
         current = this->find_object(current->owner);
         if (current == nullptr) {
             return nullptr;
@@ -732,7 +732,7 @@ bool Objects::is_present(ObjectId id) const {
 }
 
 bool Objects::has_inside(ObjectId holder, ObjectId id) const {
-    for (const Object* current = find_object(id); current != nullptr && current->owner != 0;
+    for (const Object* current = find_object(id); current != nullptr && current->owner;
          current = find_object(current->owner)) {
         if (current->owner == holder) {
             return true;
@@ -748,7 +748,7 @@ bool Objects::is_awake_beside(world::Sector column, world::Sector other) const {
 
 void Objects::insert(Object object) {
     std::vector<Object>* objects = nullptr;
-    if (object.owner != 0) {
+    if (object.owner) {
         holders_[object.id] = object.owner;
         objects = &held_[object.owner];
     } else {
@@ -773,7 +773,7 @@ Object Objects::take(ObjectId id) {
     const auto found = std::ranges::lower_bound(*objects, id, {}, &Object::id);
     Object object = std::move(*found);
     objects->erase(found);
-    if (object.owner != 0 && objects->empty()) {
+    if (object.owner && objects->empty()) {
         held_.erase(object.owner);
     }
     return object;
@@ -830,7 +830,7 @@ bool Objects::can_apply(const TurnRequests& turn) const {
     };
     const auto can_run = [&](const auto& step) {
         if (const SetValue* change = std::get_if<SetValue>(&step)) {
-            return change->id == 0 || can_change(change->id);
+            return !change->id || can_change(change->id);
         }
         if (const Give* give = std::get_if<Give>(&step)) {
             return can_move(give->id) && can_give(*give);
@@ -840,7 +840,7 @@ bool Objects::can_apply(const TurnRequests& turn) const {
         }
         if (const Object* object = std::get_if<Object>(&step)) {
             const bool allowed =
-                object->owner != 0 ? can_hold(object->owner) : is_near(object->position);
+                object->owner ? can_hold(object->owner) : is_near(object->position);
             created.push_back(object->id);
             return allowed;
         }
@@ -856,7 +856,7 @@ void Objects::give(const Give& given) {
     }
     Object object = take(given.id);
     if (const world::Position* position = std::get_if<world::Position>(&given.destination)) {
-        object.owner = 0;
+        object.owner = {};
         object.position = world::normalize(*position);
         const Kind* kind = find_kind(object);
         const double stays = kind != nullptr ? kind->get_decay_time(object.values) : kDecayTime;
@@ -874,7 +874,7 @@ void Objects::give(const Give& given) {
 void Objects::apply(TurnRequests turn) {
     for (auto& step : turn.requests) {
         if (SetValue* change = std::get_if<SetValue>(&step)) {
-            if (change->id == 0) {
+            if (!change->id) {
                 set_value(columns_[turn.column].values, change->name, std::move(change->value));
             } else if (Object* found = find_object(change->id)) {
                 set_value(found->values, change->name, std::move(change->value));

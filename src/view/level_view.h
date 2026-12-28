@@ -3,6 +3,7 @@
 #include "land/land.h"
 #include "render/renderer.h"
 #include "render/scene.h"
+#include "sim/ids.h"
 #include "work/work.h"
 #include "world/level.h"
 #include "world/position.h"
@@ -48,7 +49,7 @@ struct LevelMeshes {
         std::vector<render::MeshId> meshes;
         std::vector<render::MeshId> place_meshes;
         world::Cell origin;
-        std::optional<std::uint64_t> place = std::nullopt; // its id
+        std::optional<sim::ObjectId> place = std::nullopt; // its id
         float shown = 1.0F;
     };
     std::vector<PieceGroup> pieces;

@@ -41,7 +41,7 @@ world::Position interpolate_position(const world::Position& previous, const worl
 void LyingObjects::update_tick(const sim::Simulation& simulation, const Looks& looks) {
     std::map<sim::ObjectId, Object> objects;
     for (const sim::ObjectInfo& object : simulation.get_objects()) {
-        if (object.owner != 0 || simulation.has_character(object.id) ||
+        if (object.owner || simulation.has_character(object.id) ||
             looks.find_look(object.id) == nullptr) {
             continue;
         }

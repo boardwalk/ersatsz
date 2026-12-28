@@ -28,12 +28,12 @@ public:
 
     // Both return null if the place cannot be made there. This one waits if another
     // thread is making the same one.
-    [[nodiscard]] std::shared_ptr<const places::Place>
-    make(std::uint32_t version, places::PlaceId id, const places::Placement& placement);
+    [[nodiscard]] std::shared_ptr<const places::Place> make(std::uint32_t version, sim::ObjectId id,
+                                                            const places::Placement& placement);
 
     // Without the dungeon's inside. Each call makes a new one.
     [[nodiscard]] std::shared_ptr<const places::Place>
-    make_exterior(std::uint32_t version, places::PlaceId id,
+    make_exterior(std::uint32_t version, sim::ObjectId id,
                   const places::Placement& placement) const;
 
 private:
@@ -47,7 +47,7 @@ private:
     // Held only to find an entry or a generator, and never while a dungeon is made.
     mutable std::mutex mutex_;
     std::map<std::uint32_t, dungeon::SharedGenerator> dungeons_;
-    std::map<std::pair<std::uint32_t, places::PlaceId>, std::shared_ptr<Entry>> entries_;
+    std::map<std::pair<std::uint32_t, sim::ObjectId>, std::shared_ptr<Entry>> entries_;
 };
 
 // Makes places in the background, before they are needed.
@@ -60,14 +60,14 @@ public:
     }
 
     // Does nothing if that dungeon has been started already.
-    void start(std::uint32_t version, places::PlaceId id, const places::Placement& placement);
+    void start(std::uint32_t version, sim::ObjectId id, const places::Placement& placement);
 
     // Waits if it is not ready, and makes it now if it was not started. Returns
     // null if the dungeon cannot be made there.
     [[nodiscard]] std::shared_ptr<const places::Place>
-    finish(std::uint32_t version, places::PlaceId id, const places::Placement& placement);
+    finish(std::uint32_t version, sim::ObjectId id, const places::Placement& placement);
 
-    void cancel(places::PlaceId id);
+    void cancel(sim::ObjectId id);
 
 private:
     std::shared_ptr<SharedPlaces> places_;
@@ -76,7 +76,7 @@ private:
         places::Placement placement;
         work::Task<std::shared_ptr<const places::Place>> task;
     };
-    std::map<places::PlaceId, Job> jobs_;
+    std::map<sim::ObjectId, Job> jobs_;
 };
 
 } // namespace game

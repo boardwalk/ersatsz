@@ -401,7 +401,7 @@ private:
         push_object(L, turn.get_self());
         lua_getref(L, vm_->sim_ref);
         for (const ObjectId argument : arguments) {
-            if (argument != 0) {
+            if (argument) {
                 push_object(L, argument);
             } else {
                 lua_pushnil(L);

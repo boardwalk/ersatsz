@@ -109,10 +109,10 @@ SharedShapes::make_character_settings(CharacterId id) const {
         new JPH::CharacterVirtualSettings(*character_settings);
     // Jolt's ids have 32 bits. Objects use the upper half, and players the
     // lower.
-    const std::uint64_t folded = (id ^ (id >> 32U)) * 0x9E3779B1U;
+    const std::uint64_t folded = (id.value ^ (id.value >> 32U)) * 0x9E3779B1U;
     settings->mID = JPH::CharacterID(
         !is_character(id) ? 0x80000000U | static_cast<std::uint32_t>((folded >> 16U) & 0x7FFFFFFFU)
-                          : static_cast<std::uint32_t>(id));
+                          : static_cast<std::uint32_t>(id.value));
     return settings;
 }
 

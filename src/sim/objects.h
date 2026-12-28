@@ -24,9 +24,9 @@ struct Surroundings;
 // `owner` is zero if it lies in the world. A held object has no position of
 // its own.
 struct Object {
-    ObjectId id = 0;
+    ObjectId id;
     std::string kind;
-    ObjectId owner = 0;
+    ObjectId owner;
     world::Position position;
     Values values;
     world::Vec3 velocity;
@@ -48,7 +48,7 @@ struct ColumnState {
 
 // Messages that have not been read yet.
 struct ObjectMessage {
-    ObjectId to = 0;
+    ObjectId to;
     Message message;
 };
 struct ColumnMessage {
@@ -113,7 +113,7 @@ inline constexpr std::string_view kPartitionKind = "partition";
 
 // Only the host adds and removes a player's character, and chooses its id.
 [[nodiscard]] constexpr bool is_character(ObjectId id) {
-    return id != 0 && id < IdAllocator::kFirstId;
+    return id && id < IdAllocator::kFirstId;
 }
 
 [[nodiscard]] Object make_character(ObjectId id, const world::Position& position);
@@ -239,16 +239,16 @@ private:
         std::vector<const Message*> column_messages;
     };
     struct SetValue {
-        ObjectId id = 0;
+        ObjectId id;
         std::string name;
         Value value;
     };
     struct Give {
-        ObjectId id = 0;
+        ObjectId id;
         Destination destination;
     };
     struct Destroy {
-        ObjectId id = 0;
+        ObjectId id;
     };
     struct WorldMessage {
         Message message;

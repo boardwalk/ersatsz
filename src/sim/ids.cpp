@@ -10,9 +10,11 @@ ObjectId IdPool::take() {
         ranges_.erase(ranges_.begin());
     }
     if (ranges_.empty()) {
-        return 0;
+        return {};
     }
-    return ranges_.front().first++;
+    const ObjectId taken = ranges_.front().first;
+    ranges_.front().first = taken + 1;
+    return taken;
 }
 
 std::uint64_t IdPool::count_left() const {

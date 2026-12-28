@@ -61,7 +61,7 @@ public:
 
 struct PathHit {
     float distance = 0.0F;
-    ObjectId object = 0; // zero for the ground, walls, doors and portals
+    ObjectId object; // zero for the ground, walls, doors and portals
 };
 
 // Everything solid around an object, as it was when the tick began.

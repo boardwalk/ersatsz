@@ -132,7 +132,7 @@ private:
     struct SeatedPlayer {
         ClientId client = 0;
         Seat seat = 0;
-        game::Entity entity = 0;
+        game::Entity entity;
         game::Input input;
         // Its inputs name their tick, so they wait in upcoming_inputs.
         bool names_ticks = false;

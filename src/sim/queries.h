@@ -53,7 +53,7 @@ public:
 
     struct BodyHit {
         float fraction = 1.0F;
-        ObjectId body = 0;
+        ObjectId body;
     };
     // Finds the first of `bodies` that a shape hits along an offset, except `ignored`.
     [[nodiscard]] std::optional<BodyHit>

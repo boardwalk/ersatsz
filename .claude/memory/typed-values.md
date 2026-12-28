@@ -1,0 +1,21 @@
+---
+name: typed-values
+description: "2026-12-27/28: the user's pass for well-typed values: ids and a few others get real types, units do not; the agreed list, what is done, and what the work taught"
+metadata:
+  type: project
+---
+
+**The user, 2026-12-27:** after sites became objects, "make sure that we're using well-typed values where it makes sense. Things like never storing object IDs in plain integers." And: "I don't want to go too far and give everything a unit."
+
+**Agreed list** ("Let's do your recommended list"), one type per commit:
+1. Object id: `sim::ObjectId` is a struct with `value`, done 2026-12-28. A place's id is the same type, so `places::PlaceId` is gone, and so is the wrapper `sim::ObjectRef`: a value holds an `ObjectId` directly.
+2. Character id and the player's saved number: one type, distinct from any object's id.
+3. Client and seat.
+4. Scripts version.
+5. Flat rectangles (claims, blocked ground, holes), which are 3D boxes with an ignored height today.
+
+**Not in it** (the user did not pick them): tick numbers, a list of objects as a value (the dungeon keeps who is inside as a string of ids), ids as numbers in interface scripts. Lengths, seconds, seeds, hashes and counts stay plain.
+
+**How to apply:** the style is a struct with `value`, defaulted comparison, and `encode`/`decode` so that it is saved and sent as its number: nothing saved changes. Ids test as false when zero, and `id + count` gives an id. The interface keeps plain numbers, converted at its edge.
+
+**Learned:** `std::vector<ObjectId>{1}` is one empty id, not the id 1: braces with a number pick the size constructor once the element is no longer a number. Search for that pattern after each such change. `sim.cpp` is exactly at its line ceiling, so check its length after every edit there.

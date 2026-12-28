@@ -21,7 +21,7 @@ namespace {
 
 // The usual rate, which every simulation here has.
 constexpr auto kTickSeconds = static_cast<float>(timing::TickRate().get_seconds());
-constexpr sim::CharacterId kWho = 1;
+constexpr sim::CharacterId kWho{1};
 
 // In metres.
 constexpr float kArrive = 0.2F;

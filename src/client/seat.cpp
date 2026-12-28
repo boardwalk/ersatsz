@@ -41,8 +41,8 @@ std::string format_value(const sim::Value& value) {
     if (const auto* metres = std::get_if<world::Vec3>(&value)) {
         return std::format("{:.2f}, {:.2f}, {:.2f}", metres->x, metres->y, metres->z);
     }
-    if (const auto* object = std::get_if<sim::ObjectRef>(&value)) {
-        return std::format("object {}", object->id);
+    if (const auto* object = std::get_if<sim::ObjectId>(&value)) {
+        return std::format("object {}", *object);
     }
     if (const auto* place = std::get_if<world::Position>(&value)) {
         return std::format("sector ({}, {}, {}) + ({:.1f}, {:.1f}, {:.1f})", place->sector.x,
@@ -240,7 +240,7 @@ interface::Inventory Seat::get_inventory() const {
             continue;
         }
         interface::HeldObject& held = inventory.objects.emplace_back();
-        held.id = object.id;
+        held.id = object.id.value;
         held.kind = object.kind;
         for (const auto& [name, value] : object.values) {
             held.carrying.push_back({.name = name, .value = format_value(value)});
@@ -623,7 +623,7 @@ std::vector<render::Instance> Seat::create_other_characters(const world::Positio
             instances.append_range(other->create_instances_for_others(view));
         }
     }
-    const sim::ObjectId usable = find_usable_object().value_or(0);
+    const sim::ObjectId usable = find_usable_object().value_or({});
     for (const StageState::OtherCharacter& other : state_.other_characters) {
         std::vector<render::Instance> parts =
             create_look_instances(state_, other.id, view, other.drawn.feet, other.drawn.facing);
@@ -893,7 +893,7 @@ void Seat::update_fades(float seconds) {
 // apart.
 std::vector<render::Instance> Seat::create_object_instances(const world::Position& view) const {
     std::vector<render::Instance> instances;
-    const sim::ObjectId usable = find_usable_object().value_or(0);
+    const sim::ObjectId usable = find_usable_object().value_or({});
     for (const auto& [id, object] : state_.lying_objects.get_all()) {
         std::vector<render::Instance> parts = create_look_instances(state_, id, view, object.drawn);
         if (object.drawn != object.previously_drawn) {
@@ -1061,7 +1061,7 @@ void Seat::use_held_object(sim::ObjectId object) {
     connection_->ask(game::AskCharacter{
         .seat = seat_,
         .name = "use",
-        .values = {{"object", sim::ObjectRef{.id = object}}},
+        .values = {{"object", object}},
     });
 }
 
@@ -1069,7 +1069,7 @@ void Seat::drop_object(sim::ObjectId object) {
     connection_->ask(game::AskCharacter{
         .seat = seat_,
         .name = "drop",
-        .values = {{"object", sim::ObjectRef{.id = object}}},
+        .values = {{"object", object}},
     });
 }
 

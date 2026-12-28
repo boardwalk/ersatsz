@@ -148,14 +148,14 @@ struct Planner::ScriptApi {
 
     static int check_has_entered(lua_State* L) {
         const Player player = get_player(L, 1);
-        const auto place = get_value<places::PlaceId>(L, 2, kPlaceTag, "a place");
-        const std::vector<places::PlaceId>& been = player.saved->places_entered;
+        const auto place = get_value<sim::ObjectId>(L, 2, kPlaceTag, "a place");
+        const std::vector<sim::ObjectId>& been = player.saved->places_entered;
         lua_pushboolean(L, std::ranges::find(been, place) != been.end() ? 1 : 0);
         return 1;
     }
 
     static int get_place_field(lua_State* L) {
-        const auto id = get_value<places::PlaceId>(L, 1, kPlaceTag, "a place");
+        const auto id = get_value<sim::ObjectId>(L, 1, kPlaceTag, "a place");
         const std::string_view name = luaL_checkstring(L, 2);
         const Planner& planner = get_planner(L);
         const places::KnownPlace* place = planner.access_.get_places().find_or_load(id);
@@ -214,7 +214,7 @@ struct Planner::ScriptApi {
         places::Places& places = planner.access_.get_places();
         const Square area = make_square(world::get_cell(at), convert_to_cells(metres));
         static_cast<void>(places.load_area(area.low, area.high));
-        std::vector<std::pair<double, places::PlaceId>> found;
+        std::vector<std::pair<double, sim::ObjectId>> found;
         for (const places::KnownPlace* place : places.find_in_area(area.low, area.high)) {
             if (const double distance = get_distance(at, planner.get_middle(*place));
                 distance <= metres) {
@@ -303,7 +303,7 @@ struct Planner::ScriptApi {
     static int fill_spot(lua_State* L) {
         Planner& planner = get_planner(L);
         SpotState& held = *get_value<std::shared_ptr<SpotState>>(L, 2, kSpotTag, "a spot");
-        const std::optional<places::PlaceId> id = planner.fill_spot(held);
+        const std::optional<sim::ObjectId> id = planner.fill_spot(held);
         if (id) {
             push(L, kPlaceTag, *id);
         } else {
@@ -454,7 +454,7 @@ world::Position Planner::get_middle(const places::KnownPlace& place) const {
                                                world::kStepsPerCell));
 }
 
-std::optional<places::PlaceId> Planner::fill_spot(SpotState& held) {
+std::optional<sim::ObjectId> Planner::fill_spot(SpotState& held) {
     const world::Box& area = held.spot.room.area;
     const places::Placement placement = make_placement(held.spot);
     const world::Cell margin(places::kMinGap, 0, places::kMinGap);
@@ -467,7 +467,7 @@ std::optional<places::PlaceId> Planner::fill_spot(SpotState& held) {
     if (!held.outside) {
         return std::nullopt;
     }
-    const places::PlaceId id = access_.add_place(placement, *held.outside);
+    const sim::ObjectId id = access_.add_place(placement, *held.outside);
     logging::log_info(kLog, "placed the {} {} with the plan {}, on ground in view for {:.0f} s",
                       placement.kind, id, placement.plan, held.spot.noticed_seconds);
     if (turn_) {

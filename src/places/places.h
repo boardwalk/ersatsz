@@ -2,6 +2,7 @@
 
 #include "dungeon/generator.h"
 #include "places/trail.h"
+#include "sim/ids.h"
 #include "world/level.h"
 #include "world/position.h"
 
@@ -16,9 +17,6 @@
 
 // The places in the world, and the players. docs/world.md explains them.
 namespace places {
-
-// The id of the object that brings the place, which is never reused.
-using PlaceId = std::uint64_t;
 
 // A copy of the object's values that the ground depends on, which never change.
 struct Placement {
@@ -35,7 +33,7 @@ struct Placement {
 [[nodiscard]] bool is_valid(const Placement& placement);
 
 struct Place {
-    PlaceId id = 0;
+    sim::ObjectId id;
     Placement placement;
     dungeon::Outside outside;
     // If false, the dungeon has only what can be seen from outside.
@@ -59,9 +57,9 @@ struct Place {
                                                            const world::Land& land,
                                                            const Placement& placement);
 [[nodiscard]] Place make_place(const dungeon::Generator& dungeons, const world::Land& land,
-                               PlaceId id, const Placement& placement);
+                               sim::ObjectId id, const Placement& placement);
 [[nodiscard]] Place make_placed_exterior(const dungeon::Generator& dungeons,
-                                         const world::Land& land, PlaceId id,
+                                         const world::Land& land, sim::ObjectId id,
                                          const Placement& placement);
 
 // Returns the nearest free position, if `at` is lost on the ground that the place claims:
@@ -87,13 +85,13 @@ public:
     PlaceStorage(PlaceStorage&&) = delete;
     PlaceStorage& operator=(PlaceStorage&&) = delete;
 
-    [[nodiscard]] virtual std::vector<PlaceId> get_ids(world::Sector column) = 0;
-    [[nodiscard]] virtual std::optional<Placement> load(PlaceId id) = 0;
+    [[nodiscard]] virtual std::vector<sim::ObjectId> get_ids(world::Sector column) = 0;
+    [[nodiscard]] virtual std::optional<Placement> load(sim::ObjectId id) = 0;
 };
 
 // A place that is in the world. Its dungeon is only made when it is needed.
 struct KnownPlace {
-    PlaceId id = 0;
+    sim::ObjectId id;
     Placement placement;
     std::shared_ptr<const Place> made; // or null
 };
@@ -104,25 +102,25 @@ public:
         storage_ = &storage;
     }
 
-    void add(PlaceId id, const Placement& placement);
+    void add(sim::ObjectId id, const Placement& placement);
     // Replaces any place with the same id.
     void put(const std::shared_ptr<const Place>& made);
-    bool remove(PlaceId id);
+    bool remove(sim::ObjectId id);
 
     // Removes a place that cannot be made, and does not load it again.
-    void remove_invalid(PlaceId id);
+    void remove_invalid(sim::ObjectId id);
 
-    [[nodiscard]] const std::map<PlaceId, KnownPlace>& get_places() const {
+    [[nodiscard]] const std::map<sim::ObjectId, KnownPlace>& get_places() const {
         return places_;
     }
     // This and the functions below return pointers that are valid until that
     // place changes or is removed.
-    [[nodiscard]] const KnownPlace* find(PlaceId id) const {
+    [[nodiscard]] const KnownPlace* find(sim::ObjectId id) const {
         const auto found = places_.find(id);
         return found == places_.end() ? nullptr : &found->second;
     }
 
-    [[nodiscard]] const KnownPlace* find_or_load(PlaceId id);
+    [[nodiscard]] const KnownPlace* find_or_load(sim::ObjectId id);
 
     // Loads the places that touch the area. `high` is exclusive, here and
     // below. Returns true if there were new ones.
@@ -140,11 +138,11 @@ public:
 private:
     void insert(KnownPlace place);
 
-    std::map<PlaceId, KnownPlace> places_;
-    std::map<world::Sector, std::vector<PlaceId>> ids_by_column_;
+    std::map<sim::ObjectId, KnownPlace> places_;
+    std::map<world::Sector, std::vector<sim::ObjectId>> ids_by_column_;
     std::set<world::Sector> loaded_columns_;
     // Saved places that are not valid or cannot be made.
-    std::set<PlaceId> invalid_;
+    std::set<sim::ObjectId> invalid_;
     PlaceStorage* storage_ = nullptr;
 };
 
@@ -153,14 +151,14 @@ struct Player {
     std::string name;
     world::Position start;
     // Each once, in the order of the first visit.
-    std::vector<PlaceId> places_entered;
-    std::vector<PlaceId> places_finished;
+    std::vector<sim::ObjectId> places_entered;
+    std::vector<sim::ObjectId> places_finished;
     Trail trail;
 };
 
 // These two return false if the place was already there.
-bool add_entered_place(Player& player, PlaceId place);
-bool add_finished_place(Player& player, PlaceId place);
+bool add_entered_place(Player& player, sim::ObjectId place);
+bool add_finished_place(Player& player, sim::ObjectId place);
 
 // Checks a player that was loaded.
 [[nodiscard]] bool is_valid(const Player& player);

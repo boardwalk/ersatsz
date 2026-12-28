@@ -26,8 +26,8 @@ namespace places {
 
 namespace {
 
-constexpr std::uint64_t make_group_id(PlaceId place, std::size_t index) {
-    return (place << 16U) | index;
+constexpr std::uint64_t make_group_id(sim::ObjectId place, std::size_t index) {
+    return (place.value << 16U) | index;
 }
 
 bool is_overlapping(world::Cell a_low, world::Cell a_high, world::Cell b_low, world::Cell b_high) {
@@ -151,7 +151,7 @@ std::optional<dungeon::GeneratedDungeon> make_dungeon(const dungeon::Generator& 
         ground, whole);
 }
 
-Place build_place(PlaceId id, const Placement& placement,
+Place build_place(sim::ObjectId id, const Placement& placement,
                   std::optional<dungeon::GeneratedDungeon> made, bool is_complete) {
     if (!made) {
         throw std::invalid_argument("the ground does not suit this place");
@@ -203,13 +203,13 @@ std::optional<dungeon::Outside> make_outside(const dungeon::Generator& dungeons,
     return made ? std::optional(std::move(made->outside)) : std::nullopt;
 }
 
-Place make_place(const dungeon::Generator& dungeons, const world::Land& land, PlaceId id,
+Place make_place(const dungeon::Generator& dungeons, const world::Land& land, sim::ObjectId id,
                  const Placement& placement) {
     return build_place(id, placement, make_dungeon(dungeons, land, placement, true), true);
 }
 
-Place make_placed_exterior(const dungeon::Generator& dungeons, const world::Land& land, PlaceId id,
-                           const Placement& placement) {
+Place make_placed_exterior(const dungeon::Generator& dungeons, const world::Land& land,
+                           sim::ObjectId id, const Placement& placement) {
     return build_place(id, placement, make_dungeon(dungeons, land, placement, false), false);
 }
 
@@ -350,7 +350,7 @@ std::vector<world::Sector> get_columns(const world::Box& area) {
 }
 
 void Places::insert(KnownPlace place) {
-    const PlaceId id = place.id;
+    const sim::ObjectId id = place.id;
     static_cast<void>(remove(id));
     for (const world::Sector column : get_columns(place.placement.area)) {
         ids_by_column_[column].push_back(id);
@@ -358,7 +358,7 @@ void Places::insert(KnownPlace place) {
     places_.emplace(id, std::move(place));
 }
 
-void Places::add(PlaceId id, const Placement& placement) {
+void Places::add(sim::ObjectId id, const Placement& placement) {
     insert({.id = id, .placement = placement, .made = nullptr});
 }
 
@@ -366,12 +366,12 @@ void Places::put(const std::shared_ptr<const Place>& made) {
     insert({.id = made->id, .placement = made->placement, .made = made});
 }
 
-void Places::remove_invalid(PlaceId id) {
+void Places::remove_invalid(sim::ObjectId id) {
     static_cast<void>(remove(id));
     invalid_.insert(id);
 }
 
-bool Places::remove(PlaceId id) {
+bool Places::remove(sim::ObjectId id) {
     const auto found = places_.find(id);
     if (found == places_.end()) {
         return false;
@@ -383,7 +383,7 @@ bool Places::remove(PlaceId id) {
     return true;
 }
 
-const KnownPlace* Places::find_or_load(PlaceId id) {
+const KnownPlace* Places::find_or_load(sim::ObjectId id) {
     if (const KnownPlace* loaded = find(id)) {
         return loaded;
     }
@@ -412,7 +412,7 @@ bool Places::load_area(world::Cell low, world::Cell high) {
             if (!loaded_columns_.insert(column).second) {
                 continue;
             }
-            for (const PlaceId id : storage_->get_ids(column)) {
+            for (const sim::ObjectId id : storage_->get_ids(column)) {
                 found_new = (find(id) == nullptr && find_or_load(id) != nullptr) || found_new;
             }
         }
@@ -421,7 +421,7 @@ bool Places::load_area(world::Cell low, world::Cell high) {
 }
 
 std::vector<const KnownPlace*> Places::find_in_area(world::Cell low, world::Cell high) const {
-    std::vector<PlaceId> ids;
+    std::vector<sim::ObjectId> ids;
     for (std::int32_t south = world::divide_down(low.z, world::kSectorCells);
          south <= world::divide_down(high.z - 1, world::kSectorCells); ++south) {
         for (std::int32_t east = world::divide_down(low.x, world::kSectorCells);
@@ -436,7 +436,7 @@ std::vector<const KnownPlace*> Places::find_in_area(world::Cell low, world::Cell
     const auto duplicates = std::ranges::unique(ids);
     ids.erase(duplicates.begin(), duplicates.end());
     std::vector<const KnownPlace*> places;
-    for (const PlaceId id : ids) {
+    for (const sim::ObjectId id : ids) {
         const KnownPlace& place = places_.at(id);
         if (is_overlapping(place.placement.area, low, high)) {
             places.push_back(&place);
@@ -472,13 +472,13 @@ std::vector<world::Box> Places::get_areas(world::Cell low, world::Cell high) {
 
 namespace {
 
-bool has_place(const std::vector<PlaceId>& places, PlaceId place) {
+bool has_place(const std::vector<sim::ObjectId>& places, sim::ObjectId place) {
     return std::ranges::find(places, place) != places.end();
 }
 
 } // namespace
 
-bool add_entered_place(Player& player, PlaceId place) {
+bool add_entered_place(Player& player, sim::ObjectId place) {
     if (has_place(player.places_entered, place)) {
         return false;
     }
@@ -486,7 +486,7 @@ bool add_entered_place(Player& player, PlaceId place) {
     return true;
 }
 
-bool add_finished_place(Player& player, PlaceId place) {
+bool add_finished_place(Player& player, sim::ObjectId place) {
     static_cast<void>(add_entered_place(player, place));
     if (has_place(player.places_finished, place)) {
         return false;
@@ -496,10 +496,10 @@ bool add_finished_place(Player& player, PlaceId place) {
 }
 
 bool is_valid(const Player& player) {
-    return !has_place(player.places_entered, 0) &&
+    return !has_place(player.places_entered, {}) &&
            std::ranges::all_of(
                player.places_finished,
-               [&](PlaceId place) { return has_place(player.places_entered, place); }) &&
+               [&](sim::ObjectId place) { return has_place(player.places_entered, place); }) &&
            std::ranges::all_of(player.trail.stays, [&](const Stay& stay) {
                return stay.arrival_seconds + std::uint64_t{stay.seconds} <=
                       player.trail.seconds_played;

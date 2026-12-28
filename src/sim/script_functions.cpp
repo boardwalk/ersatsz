@@ -18,7 +18,7 @@ namespace sim {
 
 void push_object(lua_State* L, ObjectId id) {
     // NOLINTNEXTLINE(performance-no-int-to-ptr): the id is carried, not pointed at.
-    lua_pushlightuserdata(L, reinterpret_cast<void*>(static_cast<std::uintptr_t>(id)));
+    lua_pushlightuserdata(L, reinterpret_cast<void*>(static_cast<std::uintptr_t>(id.value)));
 }
 
 Turn* replace_turn(lua_State* L, Turn* turn) {
@@ -43,8 +43,8 @@ void push_value(lua_State* L, const Value& value) {
         lua_pushlstring(L, text->data(), text->size());
     } else if (const auto* metres = std::get_if<world::Vec3>(&value)) {
         lua_pushvector(L, metres->x, metres->y, metres->z);
-    } else if (const ObjectRef* object = std::get_if<ObjectRef>(&value)) {
-        push_object(L, object->id);
+    } else if (const ObjectId* object = std::get_if<ObjectId>(&value)) {
+        push_object(L, *object);
     } else if (const auto* position = std::get_if<world::Position>(&value)) {
         void* memory = lua_newuserdatatagged(L, sizeof(world::Position), kPositionTag);
         new (memory) world::Position(*position);
@@ -66,7 +66,7 @@ Turn& get_turn(lua_State* L) {
 
 ObjectId get_object(lua_State* L, int index) {
     luaL_checktype(L, index, LUA_TLIGHTUSERDATA);
-    return static_cast<ObjectId>(reinterpret_cast<std::uintptr_t>(lua_tolightuserdata(L, index)));
+    return {reinterpret_cast<std::uintptr_t>(lua_tolightuserdata(L, index))};
 }
 
 Value get_value(lua_State* L, int index) {
@@ -87,7 +87,7 @@ Value get_value(lua_State* L, int index) {
         return world::Vec3(metres[0], metres[1], metres[2]); // NOLINT(*-pointer-arithmetic)
     }
     case LUA_TLIGHTUSERDATA:
-        return ObjectRef{.id = get_object(L, index)};
+        return get_object(L, index);
     case LUA_TUSERDATA:
         if (const void* position = lua_touserdatatagged(L, index, kPositionTag)) {
             return *static_cast<const world::Position*>(position);
@@ -122,7 +122,7 @@ int read_object_field(lua_State* L) {
     const std::string_view name = luaL_checkstring(L, 2);
     if (name == "kind" || name == "velocity" || name == "owner") {
         const std::optional<ObjectInfo> info = turn.find_object(id);
-        if (!info || (name == "owner" && info->owner == 0)) {
+        if (!info || (name == "owner" && !info->owner)) {
             lua_pushnil(L);
         } else if (name == "kind") {
             lua_pushlstring(L, info->kind.data(), info->kind.size());
@@ -155,7 +155,7 @@ int write_object_field(lua_State* L) {
 }
 
 int format_object(lua_State* L) {
-    const std::string digits = std::to_string(get_object(L, 1));
+    const std::string digits = std::to_string(get_object(L, 1).value);
     lua_pushlstring(L, digits.data(), digits.size());
     return 1;
 }
@@ -220,7 +220,7 @@ void push_messages(lua_State* L, const std::vector<Message>& messages) {
         lua_pushlstring(L, message.name.data(), message.name.size());
         lua_setfield(L, -2, "what");
         // Set even to nil, so that no value can pass for the sender.
-        push_value(L, message.from != 0 ? Value(ObjectRef{.id = message.from}) : Value());
+        push_value(L, message.from ? Value(message.from) : Value());
         lua_setfield(L, -2, "from");
         lua_rawseti(L, -2, static_cast<int>(index) + 1);
     }
@@ -429,12 +429,12 @@ int find_path_hit(lua_State* L) {
     if (solids == nullptr) {
         luaL_error(L, "this object has no ground around it; ask with sim:has_ground");
     }
-    const ObjectId ignored = lua_isnoneornil(L, 7) ? 0 : get_object(L, 7);
+    const ObjectId ignored = lua_isnoneornil(L, 7) ? ObjectId() : get_object(L, 7);
     const std::optional<PathHit> hit = solids->find_path_hit(
         get_position(L, 3), get_vector(L, 4), static_cast<float>(luaL_checknumber(L, 5)),
         static_cast<float>(luaL_checknumber(L, 6)), ignored);
     push_value(L, hit ? Value(static_cast<double>(hit->distance)) : Value());
-    push_value(L, hit && hit->object != 0 ? Value(ObjectRef{.id = hit->object}) : Value());
+    push_value(L, hit && hit->object ? Value(hit->object) : Value());
     return 2;
 }
 
@@ -465,7 +465,7 @@ int get_use_reach(lua_State* L) {
 
 // sim:use(object, with)
 int use_object(lua_State* L) {
-    get_turn(L).use(get_object(L, 2), lua_isnoneornil(L, 3) ? 0 : get_object(L, 3));
+    get_turn(L).use(get_object(L, 2), lua_isnoneornil(L, 3) ? ObjectId() : get_object(L, 3));
     return 0;
 }
 
@@ -491,7 +491,7 @@ int make_object(lua_State* L) {
     Turn& turn = get_turn(L);
     const std::string_view kind = luaL_checkstring(L, 2);
     const ObjectId id = turn.make(kind, get_destination(L, 3), get_values(L, 4));
-    if (id == 0) {
+    if (!id) {
         lua_pushnil(L);
     } else {
         push_object(L, id);

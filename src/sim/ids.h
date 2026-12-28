@@ -1,21 +1,45 @@
 #pragma once
 
+#include "record/fields.h"
+
+#include <compare>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <vector>
 
 namespace sim {
 
-// Never reused. Zero means no object.
-using ObjectId = std::uint64_t;
+// The id of an object, which is never reused. Zero means no object, and tests as false.
+struct ObjectId {
+    std::uint64_t value = 0;
+
+    constexpr auto operator<=>(const ObjectId&) const = default;
+    explicit constexpr operator bool() const {
+        return value != 0;
+    }
+    // The id that many after this one, for ranges of ids.
+    constexpr ObjectId operator+(std::uint64_t count) const {
+        return {value + count};
+    }
+};
+
+// Saved and sent as its number.
+[[nodiscard]] inline record::Value encode(ObjectId id) {
+    return record::make_value(id.value);
+}
+
+[[nodiscard]] inline bool decode(const record::Value& value, ObjectId& id) {
+    return record::read_value(value, id.value);
+}
 
 // `end` is not in the range.
 struct IdRange {
-    ObjectId first = 0;
-    ObjectId end = 0;
+    ObjectId first;
+    ObjectId end;
 
     [[nodiscard]] std::uint64_t get_size() const {
-        return end - first;
+        return end.value - first.value;
     }
     bool operator==(const IdRange&) const = default;
 };
@@ -46,7 +70,7 @@ public:
     // so it is also the most objects a partition can make in one tick.
     static constexpr std::uint64_t kMinRange = std::uint64_t{1} << 16U;
     // Lower ids are for players' characters.
-    static constexpr ObjectId kFirstId = kBlockSize;
+    static constexpr ObjectId kFirstId{kBlockSize};
 
     [[nodiscard]] IdRange allocate();
     // Returns the range that was added, if the pool needed one.
@@ -68,3 +92,10 @@ private:
 };
 
 } // namespace sim
+
+// Written as its number.
+template <> struct std::formatter<sim::ObjectId> : std::formatter<std::uint64_t> {
+    auto format(sim::ObjectId id, std::format_context& context) const {
+        return std::formatter<std::uint64_t>::format(id.value, context);
+    }
+};

@@ -52,7 +52,7 @@ void Looks::update(const sim::Simulation& simulation) {
     for (const sim::ObjectInfo& object : simulation.get_objects()) {
         const auto kind = kinds_->by_name.find(object.kind);
         const sim::Values* values = simulation.get_values(object.id);
-        if (object.owner == 0 && kind != kinds_->by_name.end() && values != nullptr) {
+        if (!object.owner && kind != kinds_->by_name.end() && values != nullptr) {
             static_cast<void>(kinds_->looks.ask(object.id, *kind->second, *values));
             if (simulation.has_character(object.id)) {
                 const sim::CharacterView body = simulation.get_character(object.id);

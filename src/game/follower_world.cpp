@@ -102,7 +102,7 @@ bool FollowerWorld::replace_scripts(std::uint32_t version) {
     simulation_->use_kinds(coming->second);
     logging::log_info(kLog, "now using version {} of the host's scripts", version);
     coming_kinds_.erase(coming_kinds_.begin(), coming_kinds_.upper_bound(version));
-    std::vector<std::pair<places::PlaceId, places::Placement>> known;
+    std::vector<std::pair<sim::ObjectId, places::Placement>> known;
     for (const auto& [id, place] : places_.get_places()) {
         known.emplace_back(id, place.placement);
     }
@@ -197,14 +197,14 @@ void FollowerWorld::keep_only(const std::vector<PartId>& parts) {
 
 bool FollowerWorld::copy_from(const FollowerWorld& other) {
     // Usually the places are the same already, and nothing is rebuilt.
-    std::vector<places::PlaceId> removed;
+    std::vector<sim::ObjectId> removed;
     for (const auto& [id, each] : places_.get_places()) {
         if (other.places_.find(id) == nullptr) {
             removed.push_back(id);
         }
     }
     bool changed = !removed.empty();
-    for (const places::PlaceId id : removed) {
+    for (const sim::ObjectId id : removed) {
         static_cast<void>(places_.remove(id));
     }
     for (const auto& [id, each] : other.places_.get_places()) {

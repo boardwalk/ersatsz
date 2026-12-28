@@ -85,7 +85,7 @@ namespace sim {
     inputs.clear();
     for (const record::Value& each : list->items) {
         const auto* pair = each.get_if<record::List>();
-        CharacterId id = 0;
+        CharacterId id;
         Input input;
         if (pair == nullptr || pair->items.size() != 2 || !record::read_value(pair->items[0], id) ||
             !decode(pair->items[1], input)) {
@@ -119,9 +119,9 @@ template <typename Fields> void describe(Fields& fields, Snapshot::Character& ch
             using Kind = std::decay_t<decltype(each)>;
             if constexpr (std::same_as<Kind, std::monostate>) {
                 return record::Value(record::Null{});
-            } else if constexpr (std::same_as<Kind, ObjectRef>) {
+            } else if constexpr (std::same_as<Kind, ObjectId>) {
                 record::Map map;
-                map.set("object", record::make_value(each.id));
+                map.set("object", record::make_value(each));
                 return record::Value(std::move(map));
             } else {
                 return record::make_value(each);
@@ -151,8 +151,8 @@ template <typename Fields> void describe(Fields& fields, Snapshot::Character& ch
     }
     if (const auto* map = value.get_if<record::Map>()) {
         if (const record::Value* object = map->find("object")) {
-            ObjectRef ref;
-            const bool ok = record::read_value(*object, ref.id);
+            ObjectId ref;
+            const bool ok = record::read_value(*object, ref);
             result = ref;
             return ok;
         }

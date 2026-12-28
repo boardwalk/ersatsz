@@ -449,7 +449,7 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
         return false;
     }
     const physics::Runtime runtime;
-    constexpr sim::CharacterId kWho = 1;
+    constexpr sim::CharacterId kWho{1};
     sim::Simulation simulation(level.pieces, game::make_land_ground(*level.land));
     simulation.add_character(kWho, level.start);
     for (int tick = 0; tick < 120; ++tick) {

@@ -28,14 +28,14 @@ struct CollisionShape {
     enum class Kind : std::uint8_t { Ground, Object, Character, Hit };
     Kind kind = Kind::Ground;
     // The object or character, or 0 for the ground.
-    ObjectId id = 0;
+    ObjectId id;
     ShapeRef shape;
     ShapePlace place;
 };
 
 // A point where a character touches something. The normal points towards it.
 struct Contact {
-    ObjectId character = 0;
+    ObjectId character;
     world::Position position;
     world::Vec3 normal;
 };

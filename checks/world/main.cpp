@@ -1598,7 +1598,7 @@ void check_found_place() {
 
     const world::Box& area = found.place->placement.area;
     const places::Place made =
-        places::make_place(*check::get_dungeons(), land, 1, found.place->placement);
+        places::make_place(*check::get_dungeons(), land, {1}, found.place->placement);
     std::vector<world::Box> covered = outside.blocked;
     covered.push_back(outside.inside);
     covered.append_range(outside.holes);
@@ -1823,20 +1823,20 @@ void check_places() {
     for (int wanted = 0; wanted < 2; ++wanted) {
         if (const std::optional<PlaceAndWay> next =
                 find_place_from(land, hill, {}, places.get_areas(hill - about, hill + about))) {
-            const places::PlaceId id = places.get_places().size() + 1;
+            const sim::ObjectId id{places.get_places().size() + 1};
             places.add(id, next->placement);
             places.put(std::make_shared<places::Place>(
                 places::make_place(*check::get_dungeons(), land, id, next->placement)));
         }
     }
-    expect(places.get_places().size() == 2 && places.find(1) != nullptr &&
-               places.find(2) != nullptr,
+    expect(places.get_places().size() == 2 && places.find({1}) != nullptr &&
+               places.find({2}) != nullptr,
            "a second place avoids the first");
     if (places.get_places().size() < 2) {
         return;
     }
-    const places::Place& first = *places.find(1)->made;
-    const places::Place& second = *places.find(2)->made;
+    const places::Place& first = *places.find({1})->made;
+    const places::Place& second = *places.find({2})->made;
     const world::Box a = first.placement.area;
     const world::Box b = second.placement.area;
     expect(a.low.x + a.size.x <= b.low.x || b.low.x + b.size.x <= a.low.x ||
@@ -1860,7 +1860,7 @@ void check_places() {
     // The outside of a place must have the same pieces as the whole place has
     // there.
     const places::Place outside =
-        places::make_placed_exterior(*check::get_dungeons(), found.land, 1, first.placement);
+        places::make_placed_exterior(*check::get_dungeons(), found.land, {1}, first.placement);
     const auto among_whole = [&](const world::Piece& piece) {
         return std::ranges::any_of(first.dungeon.pieces, [&](const world::Piece& each) {
             return each.shape == piece.shape && each.high_side == piece.high_side &&
@@ -1870,7 +1870,7 @@ void check_places() {
         });
     };
     // The small game puts a ramp and a tower outside.
-    expect(!outside.is_complete && first.is_complete && outside.id == 1 &&
+    expect(!outside.is_complete && first.is_complete && outside.id == sim::ObjectId{1} &&
                outside.dungeon.pieces.size() == 2 &&
                std::ranges::all_of(outside.dungeon.pieces, among_whole) &&
                outside.dungeon.objects.empty() && outside.dungeon.spaces.size() == 1 &&
@@ -1926,10 +1926,11 @@ void check_places() {
                 .empty(),
         "a search over a square finds exactly what is placed there");
 
-    expect(places::add_entered_place(player, 2) && !places::add_entered_place(player, 2) &&
-               places::add_finished_place(player, 1) && !places::add_finished_place(player, 1) &&
-               player.places_entered == std::vector<places::PlaceId>{2, 1} &&
-               player.places_finished == std::vector<places::PlaceId>{1},
+    expect(places::add_entered_place(player, {2}) && !places::add_entered_place(player, {2}) &&
+               places::add_finished_place(player, {1}) &&
+               !places::add_finished_place(player, {1}) &&
+               player.places_entered == std::vector<sim::ObjectId>{{2}, {1}} &&
+               player.places_finished == std::vector<sim::ObjectId>{sim::ObjectId{1}},
            "entering a place counts as visiting it, and so does finishing it");
     places::add_to_trail(player.trail, first.outside.entrance);
     places::add_to_trail(player.trail, first.outside.entrance);
@@ -1980,7 +1981,7 @@ void check_saving(const places::Places& places, places::Player player) {
                places::is_valid(*again) && record::make_value(*again) == record::make_value(player),
            "a saved player is read back, with the trail");
     places::Player unsound = player;
-    unsound.places_finished.push_back(3);
+    unsound.places_finished.push_back({3});
     places::Player overlong = player;
     overlong.trail.stays.back().seconds = overlong.trail.seconds_played + 1;
     expect(!places::is_valid(unsound) && !places::is_valid(overlong),

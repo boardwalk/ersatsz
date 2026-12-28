@@ -46,8 +46,8 @@ bool is_valid_value(const Value& value, ValueType type) {
                std::isfinite(metres->z);
     }
     case ValueType::Object: {
-        const ObjectRef* object = std::get_if<ObjectRef>(&value);
-        return object != nullptr && object->id != 0;
+        const ObjectId* object = std::get_if<ObjectId>(&value);
+        return object != nullptr && *object;
     }
     }
     return false;

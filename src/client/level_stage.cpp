@@ -166,7 +166,7 @@ public:
         for (const auto& [pane, seat] : std::views::zip(create_panes(seats_.size()), seats_)) {
             if (state_.connection->get_simulation().has_character(seat->get_character_id())) {
                 facts.players.push_back({
-                    .character = seat->get_character_id(),
+                    .character = seat->get_character_id().value,
                     .left = static_cast<double>(pane.left),
                     .top = static_cast<double>(pane.top),
                     .width = static_cast<double>(pane.width),
@@ -184,7 +184,7 @@ public:
 
     [[nodiscard]] record::Value read_object_value(std::uint64_t object,
                                                   std::string_view name) const override {
-        const sim::Value* value = state_.connection->get_simulation().get_value(object, name);
+        const sim::Value* value = state_.connection->get_simulation().get_value({object}, name);
         if (value == nullptr) {
             return {};
         }
@@ -197,8 +197,8 @@ public:
         if (const auto* text = std::get_if<std::string>(value)) {
             return record::Value(*text);
         }
-        if (const auto* other = std::get_if<sim::ObjectRef>(value)) {
-            return record::Value(other->id);
+        if (const auto* other = std::get_if<sim::ObjectId>(value)) {
+            return record::Value(other->value);
         }
         // Nothing needs the other types yet.
         return {};
@@ -229,9 +229,9 @@ public:
         }
         if (Seat* seat = get_inventory_seat()) {
             if (const auto* used = std::get_if<interface::UseObject>(&request)) {
-                seat->use_held_object(used->id);
+                seat->use_held_object({used->id});
             } else if (const auto* dropped = std::get_if<interface::DropObject>(&request)) {
-                seat->drop_object(dropped->id);
+                seat->drop_object({dropped->id});
             } else if (std::holds_alternative<interface::CloseInventory>(request)) {
                 inventory_seat_.reset();
             }

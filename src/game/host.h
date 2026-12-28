@@ -59,11 +59,11 @@ struct WorldState {
     std::unique_ptr<store::Store> store;
     std::unique_ptr<places::PlaceStorage> stored_places;
     // The places added since the last save, and since the world was opened.
-    std::set<places::PlaceId> unsaved_places;
-    std::set<places::PlaceId> new_places;
+    std::set<sim::ObjectId> unsaved_places;
+    std::set<sim::ObjectId> new_places;
     // The hash of each place when the host last made its ground, as far as it has looked.
-    std::map<places::PlaceId, std::uint64_t> made;
-    std::set<places::PlaceId> unsaved_made;
+    std::map<sim::ObjectId, std::uint64_t> made;
+    std::set<sim::ObjectId> unsaved_made;
     std::optional<world::Cell> start;
     // Mixed into the passwords of accounts (account/account.h).
     account::Realm realm{};
@@ -129,7 +129,7 @@ private:
         places::Player player;
         session::ClientId client = 0;
         Seat seat = 0;
-        sim::CharacterId character = 0;
+        sim::CharacterId character;
         // The character is not in the simulation, and `kept` has it and what
         // it holds.
         bool out_of_world = false;
@@ -205,20 +205,20 @@ private:
     void move_player(ActivePlayer& active, const world::Position& feet);
     // Does not wait for the disk.
     void save();
-    [[nodiscard]] const std::map<places::PlaceId, places::KnownPlace>& get_places() const;
+    [[nodiscard]] const std::map<sim::ObjectId, places::KnownPlace>& get_places() const;
     struct ClientPlaces;
-    [[nodiscard]] bool make_place(places::PlaceId id, const places::Placement& placement);
+    [[nodiscard]] bool make_place(sim::ObjectId id, const places::Placement& placement);
     // Puts right what no longer fits a place whose ground is not what it last was.
     void check_made_place(const places::Place& place);
-    [[nodiscard]] std::optional<std::uint64_t> find_made_hash(places::PlaceId id);
+    [[nodiscard]] std::optional<std::uint64_t> find_made_hash(sim::ObjectId id);
     void move_lost_players();
     [[nodiscard]] std::uint32_t get_scripts_version() const;
     [[nodiscard]] std::int32_t get_seen_distance(const places::Placement& placement);
     // Adds the object that brings the place at once, and its ground a second later.
-    places::PlaceId add_place(const places::Placement& placement, const dungeon::Outside& outside);
+    sim::ObjectId add_place(const places::Placement& placement, const dungeon::Outside& outside);
     [[nodiscard]] bool is_placed(const places::KnownPlace& place) const;
     void finish_coming_places();
-    void finish_place(places::PlaceId id);
+    void finish_place(sim::ObjectId id);
     void load_places_near(const world::Position& at);
     void load_places_near_players();
     // Creates what the world places in the columns near players, if they are new or
@@ -267,24 +267,24 @@ private:
     // The distance from which the places of each kind and plan are seen, in cells.
     std::map<std::pair<std::string, std::string>, std::int32_t> seen_distances_;
     // The places found changed since the last tick.
-    std::vector<places::PlaceId> changed_places_;
+    std::vector<sim::ObjectId> changed_places_;
     // Places whose ground comes at a later tick, with that tick.
-    std::map<places::PlaceId, std::uint64_t> coming_places_;
+    std::map<sim::ObjectId, std::uint64_t> coming_places_;
     PlaceMaker place_maker_;
     // Raised whenever there are more places, or one is made.
     std::uint64_t places_version_ = 0;
     struct FollowerPlaces {
-        std::set<places::PlaceId> wanted;
-        std::map<places::PlaceId, places::Placement> coming;
+        std::set<sim::ObjectId> wanted;
+        std::map<sim::ObjectId, places::Placement> coming;
     };
     [[nodiscard]] FollowerPlaces find_follower_places(const std::vector<PartId>& parts) const;
     // The places that a client simulates and draws, and those it was told may come.
     struct ClientPlaces {
-        std::set<places::PlaceId> followed;
-        std::set<places::PlaceId> announced;
+        std::set<sim::ObjectId> followed;
+        std::set<sim::ObjectId> announced;
         std::vector<PartId> followed_parts;
         std::uint64_t followed_version = 0;
-        std::map<places::PlaceId, bool> shown; // true if whole
+        std::map<sim::ObjectId, bool> shown; // true if whole
         std::vector<world::Cell> positions;
         std::uint64_t shown_version = 0;
     };

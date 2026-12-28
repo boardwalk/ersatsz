@@ -57,7 +57,7 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
 
 // The object lies on the ground at the corner of its area, and stays for good. Its
 // script gave `outside` values for it, which follow from the placement and the land.
-[[nodiscard]] inline sim::Object make_place_object(places::PlaceId id,
+[[nodiscard]] inline sim::Object make_place_object(sim::ObjectId id,
                                                    const places::Placement& placement,
                                                    world::Cell origin,
                                                    const dungeon::Outside& outside) {
@@ -73,7 +73,7 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
     return {
         .id = id,
         .kind = placement.kind,
-        .owner = 0,
+        .owner = {},
         .position = world::make_position(origin),
         .values = std::move(values),
         .velocity = {},
@@ -86,7 +86,7 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
     return {
         .at = object.position,
         .name = "put_object",
-        .values = {{"object", sim::ObjectRef{.id = object.id}}, {"to", to}},
+        .values = {{"object", object.id}, {"to", to}},
     };
 }
 
@@ -101,7 +101,7 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
                                                                        std::uint64_t hash) {
     std::vector<PartitionMessage> messages = make_object_messages(place.dungeon);
     for (PartitionMessage& each : messages) {
-        sim::set_value(each.values, "dungeon", sim::ObjectRef{.id = place.id});
+        sim::set_value(each.values, "dungeon", place.id);
         sim::set_value(each.values, "making", make_stamp(hash));
     }
     return messages;
@@ -116,7 +116,7 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
         std::visit([&, &name = name](const auto& held) { sim::set_value(values, name, held); },
                    value);
     }
-    sim::set_value(values, "dungeon", sim::ObjectRef{.id = place.id});
+    sim::set_value(values, "dungeon", place.id);
     sim::set_value(values, "making", make_stamp(hash));
     sim::set_value(values, "entrance", place.outside.entrance);
     return {.at = world::make_position(in), .name = "place_made", .values = std::move(values)};

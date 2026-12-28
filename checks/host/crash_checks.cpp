@@ -159,7 +159,7 @@ void check_invalid_requests(const std::shared_ptr<const land::MapLand>& map) {
                    });
         });
     };
-    const sim::Value object = sim::ObjectRef{.id = 987654321};
+    const sim::Value object = sim::ObjectId{987654321};
     expect(ask("drop", {{"object", object}}), "a host passes on a valid request");
     expect(!ask("drop", {{"object", 5.0}}) && !ask("drop", {}) && !ask("shout", {}),
            "a host ignores invalid requests");
