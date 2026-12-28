@@ -30,25 +30,22 @@ constexpr std::uint64_t make_group_id(sim::ObjectId place, std::size_t index) {
     return (place.value << 16U) | index;
 }
 
-bool is_overlapping(world::Cell a_low, world::Cell a_high, world::Cell b_low, world::Cell b_high) {
-    return a_low.x < b_high.x && b_low.x < a_high.x && a_low.z < b_high.z && b_low.z < a_high.z;
+bool is_overlapping(const world::Area& area, world::Cell low, world::Cell high) {
+    const world::FlatCell end = area.low + area.size;
+    return area.low.x < high.x && low.x < end.x && area.low.z < high.z && low.z < end.z;
 }
 
-bool is_overlapping(const world::Box& box, world::Cell low, world::Cell high) {
-    return is_overlapping(box.low, box.low + box.size, low, high);
-}
-
-world::Box get_area(const world::Piece& piece) {
+world::Area get_area(const world::Piece& piece) {
     const world::Bounds bounds = get_bounds(piece);
     const world::Cell low = get_cell(bounds.low);
     const world::Cell high = get_cell(add_offset(bounds.low, bounds.size)) + world::Cell(1, 0, 1);
-    return {.low = {low.x, 0, low.z}, .size = {high.x - low.x, 0, high.z - low.z}};
+    return {.low = {low.x, low.z}, .size = {high.x - low.x, high.z - low.z}};
 }
 
-world::Box join(const world::Box& a, const world::Box& b) {
-    const world::Cell low = {std::min(a.low.x, b.low.x), 0, std::min(a.low.z, b.low.z)};
-    const world::Cell high = {std::max(a.low.x + a.size.x, b.low.x + b.size.x), 0,
-                              std::max(a.low.z + a.size.z, b.low.z + b.size.z)};
+world::Area join(const world::Area& a, const world::Area& b) {
+    const world::FlatCell low = {std::min(a.low.x, b.low.x), std::min(a.low.z, b.low.z)};
+    const world::FlatCell high = {std::max(a.low.x + a.size.x, b.low.x + b.size.x),
+                                  std::max(a.low.z + a.size.z, b.low.z + b.size.z)};
     return {.low = low, .size = high - low};
 }
 
@@ -163,7 +160,7 @@ Place build_place(sim::ObjectId id, const Placement& placement,
     placed.dungeon = std::move(made->level);
     placed.outside = std::move(made->outside);
     for (auto& [chunk, pieces] : split_by_chunk(placed.dungeon.pieces)) {
-        world::Box area = get_area(pieces.front());
+        world::Area area = get_area(pieces.front());
         for (const world::Piece& piece : pieces) {
             area = join(area, get_area(piece));
         }
@@ -181,14 +178,14 @@ Place build_place(sim::ObjectId id, const Placement& placement,
 bool is_valid(const Placement& placement) {
     constexpr std::int32_t kHalfWorld = (world::kWorldSectors / 2) * world::kSectorCells;
     constexpr std::int32_t kWidest = 4096;
-    const world::Cell low = placement.area.low;
-    const world::Cell size = placement.area.size;
-    return std::abs(low.x) <= kHalfWorld && std::abs(low.z) <= kHalfWorld && low.y == 0 &&
-           low.x % kAlign == 0 && low.z % kAlign == 0 && size.x > 0 && size.x <= kWidest &&
-           size.y == 0 && size.z > 0 && size.z <= kWidest;
+    const world::FlatCell low = placement.area.low;
+    const world::FlatCell size = placement.area.size;
+    return std::abs(low.x) <= kHalfWorld && std::abs(low.z) <= kHalfWorld && low.x % kAlign == 0 &&
+           low.z % kAlign == 0 && size.x > 0 && size.x <= kWidest && size.z > 0 &&
+           size.z <= kWidest;
 }
 
-world::Cell get_origin(const world::Land& land, const world::Box& area) {
+world::Cell get_origin(const world::Land& land, const world::Area& area) {
     world::Land whole = land;
     whole.holes.clear();
     const std::int32_t ground =
@@ -286,7 +283,7 @@ std::optional<world::Position> find_free_position(const Place& place, const worl
     world::Land whole = land;
     whole.holes.clear();
     const world::Cell cell = world::get_cell(at);
-    const world::Box& area = place.placement.area;
+    const world::Area& area = place.placement.area;
     const bool is_over = cell.x >= area.low.x && cell.x < area.low.x + area.size.x &&
                          cell.z >= area.low.z && cell.z < area.low.z + area.size.z;
     if (!is_over || !is_lost(place, whole, at)) {
@@ -315,7 +312,7 @@ std::optional<world::Position> find_free_position(const Place& place, const worl
     return nearest.value_or(place.outside.entrance);
 }
 
-std::uint64_t make_place_seed(const world::Box& area) {
+std::uint64_t make_place_seed(const world::Area& area) {
     const auto x = static_cast<std::uint32_t>(area.low.x);
     const auto z = static_cast<std::uint32_t>(area.low.z);
     // The bits that a double has room for.
@@ -335,8 +332,8 @@ void add_spaces(world::Level& level, const world::Level& dungeon) {
     level.open_space_count += dungeon.open_space_count;
 }
 
-std::vector<world::Sector> get_columns(const world::Box& area) {
-    const world::Cell high = area.low + area.size;
+std::vector<world::Sector> get_columns(const world::Area& area) {
+    const world::FlatCell high = area.low + area.size;
     std::vector<world::Sector> columns;
     for (std::int32_t south = world::divide_down(area.low.z, world::kSectorCells);
          south <= world::divide_down(high.z - 1, world::kSectorCells); ++south) {
@@ -461,9 +458,9 @@ std::vector<const Place::Group*> Places::find_groups_in_area(world::Cell low,
     return groups;
 }
 
-std::vector<world::Box> Places::get_areas(world::Cell low, world::Cell high) {
+std::vector<world::Area> Places::get_areas(world::Cell low, world::Cell high) {
     static_cast<void>(load_area(low, high));
-    std::vector<world::Box> areas;
+    std::vector<world::Area> areas;
     for (const KnownPlace* place : find_in_area(low, high)) {
         areas.push_back(place->placement.area);
     }

@@ -74,7 +74,7 @@ class MapMaker {
 public:
     MapMaker(const dungeon::GeneratedDungeon& made, const world::Box& envelope,
              const Abilities& abilities)
-        : level_(made.level), envelope_(envelope), entrance_(find_entrance(made.outside)),
+        : level_(made.level), envelope_(envelope), entrance_(find_entrance(made)),
           abilities_(abilities) {
         map_.base = envelope.low;
         map_.size = envelope.size;
@@ -535,11 +535,14 @@ private:
     }
 
     const world::Level& level_;
-    // The way down is the first hole, and it meets the rooms at the middle of its east end.
-    [[nodiscard]] static world::Position find_entrance(const dungeon::Outside& outside) {
-        const world::Box& hole = outside.holes.front();
+    // The way down is the first space that is open to the sky, and it meets the rooms at
+    // the middle of its east end.
+    [[nodiscard]] static world::Position find_entrance(const dungeon::GeneratedDungeon& made) {
+        const std::vector<world::Space>& spaces = made.level.spaces;
+        const world::Box& hole =
+            spaces.at(spaces.size() - made.level.open_space_count).boxes.front();
         return world::make_position(
-            {outside.inside.low.x, hole.low.y, hole.low.z + (hole.size.z / 2)});
+            {made.outside.inside.low.x, hole.low.y, hole.low.z + (hole.size.z / 2)});
     }
 
     world::Box envelope_;

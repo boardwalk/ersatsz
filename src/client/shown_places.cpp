@@ -62,7 +62,7 @@ void ShownPlaces::use_scripts(script::Version version) {
     }
 }
 
-void ShownPlaces::add_place(const game::PlaceShown& place, std::vector<world::Box>& holes,
+void ShownPlaces::add_place(const game::PlaceShown& place, std::vector<world::Area>& holes,
                             bool aside) {
     // Replace a pending place with the same id.
     forget_pending_place(place.id);
@@ -79,12 +79,12 @@ void ShownPlaces::add_place(const game::PlaceShown& place, std::vector<world::Bo
     });
 }
 
-void ShownPlaces::remove_place(sim::ObjectId id, std::vector<world::Box>& holes) {
+void ShownPlaces::remove_place(sim::ObjectId id, std::vector<world::Area>& holes) {
     forget_pending_place(id);
     erase_place(id, holes);
 }
 
-void ShownPlaces::finish_pending_places(std::vector<world::Box>& holes, bool all) {
+void ShownPlaces::finish_pending_places(std::vector<world::Area>& holes, bool all) {
     while (!pending_places_.empty() &&
            (all || (pending_places_.front().made.is_ready() && work::can_begin(kPlaceWork)))) {
         const work::ItemTimer timed(kPlaceWork);
@@ -118,7 +118,7 @@ render::MeshId ShownPlaces::add_place_mesh(render::PackedMesh mesh_data) {
 }
 
 // Replaces any place with the same id.
-void ShownPlaces::insert_place(std::optional<MadePlace> made, std::vector<world::Box>& holes) {
+void ShownPlaces::insert_place(std::optional<MadePlace> made, std::vector<world::Area>& holes) {
     if (!made || !made->meshes) {
         return;
     }
@@ -144,7 +144,7 @@ void ShownPlaces::insert_place(std::optional<MadePlace> made, std::vector<world:
     rebuild_level();
 }
 
-void ShownPlaces::erase_place(sim::ObjectId id, std::vector<world::Box>& holes) {
+void ShownPlaces::erase_place(sim::ObjectId id, std::vector<world::Area>& holes) {
     const auto found = places_.find(id);
     if (found == places_.end()) {
         return;

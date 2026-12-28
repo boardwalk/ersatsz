@@ -202,17 +202,14 @@ private:
     std::vector<world::Piece> parts_;
 };
 
-// Only east and south count in these.
-std::vector<world::Box> make_flat_boxes(const std::vector<world::Box>& boxes, world::Cell by) {
-    std::vector<world::Box> flat;
-    flat.reserve(boxes.size());
+// The ground under each box, in cells of the world.
+std::vector<world::Area> make_areas(const std::vector<world::Box>& boxes, world::Cell by) {
+    std::vector<world::Area> areas;
+    areas.reserve(boxes.size());
     for (const world::Box& box : boxes) {
-        flat.push_back({
-            .low = {by.x + box.low.x, 0, by.z + box.low.z},
-            .size = {box.size.x, 0, box.size.z},
-        });
+        areas.push_back(world::get_area(move_box(box, by)));
     }
-    return flat;
+    return areas;
 }
 
 // A level field at the height of the origin, with rock down to below the rooms.
@@ -277,8 +274,8 @@ GeneratedDungeon build(const Request& request, const Design& design, bool has_fi
         .outside =
             {
                 .inside = move_box(outside.inside, request.origin),
-                .holes = move_boxes(outside.holes, request.origin),
-                .blocked = make_flat_boxes(outside.blocked, request.origin),
+                .holes = make_areas(outside.holes, request.origin),
+                .blocked = make_areas(outside.blocked, request.origin),
                 .entrance = entrance,
                 .values = outside.values,
             },

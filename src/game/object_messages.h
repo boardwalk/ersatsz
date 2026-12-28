@@ -66,7 +66,8 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
         std::visit([&, &name = name](const auto& held) { sim::set_value(values, name, held); },
                    value);
     }
-    sim::set_value(values, "claim", world::convert_to_metres(placement.area.size));
+    sim::set_value(values, "claim",
+                   world::convert_to_metres(world::make_cell(placement.area.size)));
     sim::set_value(values, "plan", placement.plan);
     sim::set_value(values, "seed", static_cast<double>(placement.seed));
     sim::set_value(values, sim::kDecaysAt, std::numeric_limits<double>::infinity());

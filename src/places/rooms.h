@@ -20,13 +20,13 @@ struct RoomQuery {
     world::Cell from;
     std::int32_t min_distance = 0;
     std::int32_t max_distance = 0;
-    world::Cell size;
+    world::FlatCell size;
     std::int32_t max_unevenness = 0;
 };
 
 // A rectangle of land, with the lowest and highest ground in it, in steps.
 struct Room {
-    world::Box area;
+    world::Area area;
     std::int32_t lowest = 0;
     std::int32_t highest = 0;
 };
@@ -34,6 +34,6 @@ struct Room {
 // Returns the most level rooms first. Rooms may overlap each other, but not
 // what is occupied.
 [[nodiscard]] std::vector<Room> find_rooms(const world::Land& land, const RoomQuery& query,
-                                           const std::vector<world::Box>& occupied);
+                                           const std::vector<world::Area>& occupied);
 
 } // namespace places

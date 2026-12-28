@@ -478,7 +478,7 @@ private:
     // places are built on another thread and added when a frame has time.
     void process_messages(bool fade) {
         const bool aside = fade && !state_.deterministic;
-        std::vector<world::Box> holes;
+        std::vector<world::Area> holes;
         if (!aside) {
             places_.finish_pending_places(holes, true);
         }
@@ -499,7 +499,7 @@ private:
     }
 
     void handle_messages(const std::vector<session::HostMessage>& messages,
-                         std::vector<world::Box>& holes, bool aside) {
+                         std::vector<world::Area>& holes, bool aside) {
         for (const session::HostMessage& each : messages) {
             if (const auto* welcome = std::get_if<game::Welcome>(&each)) {
                 handle_welcome(*welcome);
@@ -517,14 +517,14 @@ private:
     }
 
     // Shows new places and rebuilds the land where it was cut.
-    void update_land_holes(const std::vector<world::Box>& holes, bool fade) {
+    void update_land_holes(const std::vector<world::Area>& holes, bool fade) {
         if (!holes.empty()) {
             std::vector<view::LevelMeshes*> views;
             for (const std::unique_ptr<Seat>& seat : seats_) {
                 seat->show_places(fade && !seat->is_arriving());
                 views.push_back(&seat->get_meshes());
             }
-            for (const world::Box& hole : holes) {
+            for (const world::Area& hole : holes) {
                 view::rebuild_land(state_.renderer, state_.level, views, hole);
             }
         }

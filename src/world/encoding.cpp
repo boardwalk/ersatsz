@@ -29,6 +29,18 @@ bool decode(const record::Value& value, Cell& cell) {
     return read_triple(value, cell.x, cell.y, cell.z);
 }
 
+record::Value encode(const FlatCell& cell) {
+    record::List list;
+    list.items = {record::make_value(cell.x), record::make_value(cell.z)};
+    return record::Value(std::move(list));
+}
+
+bool decode(const record::Value& value, FlatCell& cell) {
+    const auto* list = value.get_if<record::List>();
+    return list != nullptr && list->items.size() == 2 &&
+           record::read_value(list->items[0], cell.x) && record::read_value(list->items[1], cell.z);
+}
+
 record::Value encode(const Sector& sector) {
     return write_triple(sector.x, sector.y, sector.z);
 }

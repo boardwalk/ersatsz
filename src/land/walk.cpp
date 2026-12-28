@@ -24,7 +24,7 @@ std::int32_t get_corner_height(const world::Land& land, std::int32_t x, std::int
 }
 
 // Seen from above, edges included.
-bool is_inside(const world::Box& box, std::int32_t x, std::int32_t z) {
+bool is_inside(const world::Area& box, std::int32_t x, std::int32_t z) {
     return x >= box.low.x && x <= box.low.x + box.size.x && z >= box.low.z &&
            z <= box.low.z + box.size.z;
 }
@@ -42,7 +42,7 @@ struct Corner {
 
 class PathGround {
 public:
-    PathGround(const world::Land& land, const std::vector<world::Box>& blocked, Corner from,
+    PathGround(const world::Land& land, const std::vector<world::Area>& blocked, Corner from,
                Corner to)
         : land_(land), blocked_(blocked), from_(from), to_(to) {}
 
@@ -66,7 +66,7 @@ public:
             return true;
         }
         const world::Cell cell = get_corner_cell(corner);
-        const auto contains = [&cell](const world::Box& box) {
+        const auto contains = [&cell](const world::Area& box) {
             return is_inside(box, cell.x, cell.z);
         };
         return std::ranges::none_of(blocked_, contains) &&
@@ -75,7 +75,7 @@ public:
 
 private:
     const world::Land& land_;
-    const std::vector<world::Box>& blocked_;
+    const std::vector<world::Area>& blocked_;
     Corner from_;
     Corner to_;
     std::unordered_map<std::uint64_t, std::int32_t> heights_;
@@ -116,7 +116,7 @@ float get_distance(Corner a, Corner b) {
 // An A* search over the corners of the blocks.
 class PathSearch {
 public:
-    PathSearch(const world::Land& land, const std::vector<world::Box>& blocked, world::Cell from,
+    PathSearch(const world::Land& land, const std::vector<world::Area>& blocked, world::Cell from,
                world::Cell to, std::int32_t reach)
         : start_(find_corner(land, from)), goal_(find_corner(land, to)),
           ground_(land, blocked, start_, goal_),
@@ -221,7 +221,7 @@ private:
 
 std::optional<std::vector<world::Position>> find_path(const world::Land& land, world::Cell from,
                                                       world::Cell to,
-                                                      const std::vector<world::Box>& blocked,
+                                                      const std::vector<world::Area>& blocked,
                                                       std::int32_t reach) {
     PathSearch search(land, blocked, from, to, reach);
     return search.run();

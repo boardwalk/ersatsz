@@ -21,10 +21,10 @@ constexpr std::int32_t kPathMargin = 2;
 // Paths stay within this distance of their two ends.
 constexpr std::int32_t kMaxDetour = 300;
 
-world::Box add_margin(const world::Box& box) {
+world::Area add_margin(const world::Area& area) {
     return {
-        .low = {box.low.x - kPathMargin, 0, box.low.z - kPathMargin},
-        .size = {box.size.x + (2 * kPathMargin), 0, box.size.z + (2 * kPathMargin)},
+        .low = {area.low.x - kPathMargin, area.low.z - kPathMargin},
+        .size = {area.size.x + (2 * kPathMargin), area.size.z + (2 * kPathMargin)},
     };
 }
 
@@ -74,13 +74,13 @@ std::vector<Spot> SpotSearch::find_spots() const {
 
 std::optional<std::vector<world::Position>> find_way(const world::Land& land, world::Cell from,
                                                      const dungeon::Outside& outside,
-                                                     const std::vector<world::Box>& obstacles) {
-    std::vector<world::Box> blocked;
+                                                     const std::vector<world::Area>& obstacles) {
+    std::vector<world::Area> blocked;
     blocked.reserve(obstacles.size() + outside.blocked.size());
-    for (const world::Box& obstacle : obstacles) {
+    for (const world::Area& obstacle : obstacles) {
         blocked.push_back(add_margin(obstacle));
     }
-    for (const world::Box& obstacle : outside.blocked) {
+    for (const world::Area& obstacle : outside.blocked) {
         blocked.push_back(add_margin(obstacle));
     }
     const world::Cell entrance = get_cell(outside.entrance);

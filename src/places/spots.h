@@ -44,7 +44,7 @@ struct SpotSearch {
     world::Cell from;
     std::int32_t min_distance = 0;
     std::int32_t max_distance = 0;
-    std::vector<world::Box> occupied;
+    std::vector<world::Area> occupied;
     Viewpoints viewpoints;
 
     [[nodiscard]] std::vector<Spot> find_spots() const;
@@ -54,6 +54,6 @@ struct SpotSearch {
 // one without a long detour.
 [[nodiscard]] std::optional<std::vector<world::Position>>
 find_way(const world::Land& land, world::Cell from, const dungeon::Outside& outside,
-         const std::vector<world::Box>& obstacles);
+         const std::vector<world::Area>& obstacles);
 
 } // namespace places

@@ -144,7 +144,7 @@ public:
             machine_.stop("a claim has an impossible size");
         }
         return {
-            .size = {size.x, 0, size.z},
+            .size = {size.x, size.z},
             .max_unevenness = static_cast<std::int32_t>(uneven),
             .height = static_cast<std::int32_t>(height),
         };
@@ -409,7 +409,7 @@ std::optional<Design> Designer::make_design(const Request& request, const Ground
     const int place = lua_gettop(L);
     lua_pushlstring(L, request.plan.data(), request.plan.size());
     lua_setfield(L, -2, "plan");
-    push_cell(L, request.size);
+    push_cell(L, world::make_cell(request.size));
     lua_setfield(L, -2, "size");
     lua_pushlightuserdata(L, std::bit_cast<void*>(request.seed));
     lua_pushcclosure(L, make_chance, "make_chance", 1);

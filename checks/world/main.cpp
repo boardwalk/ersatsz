@@ -1407,14 +1407,16 @@ void check_land_holes() {
     const land::LandFaces whole =
         land::make_ground_faces(land, corner.x, corner.z, world::kChunkCells, world::kChunkCells);
     // Eight blocks of 4 cells.
-    const world::Box hole = {.low = corner + Cell(8, 0, 16), .size = {8, 1, 16}};
+    const Cell hole_low = corner + Cell(8, 0, 16);
+    const Cell hole_size(8, 0, 16);
+    const world::Area hole = {.low = world::get_flat(hole_low), .size = world::get_flat(hole_size)};
     land.holes.push_back(hole);
     const land::LandFaces holed =
         land::make_ground_faces(land, corner.x, corner.z, world::kChunkCells, world::kChunkCells);
     const auto in_hole = [&](const std::array<Vec3, 3>& triangle) {
         const Vec3 middle = (triangle[0] + triangle[1] + triangle[2]) * (1.0F / 3.0F);
-        const Vec3 low = world::convert_to_metres(hole.low - corner);
-        const Vec3 high = world::convert_to_metres(hole.low + hole.size - corner);
+        const Vec3 low = world::convert_to_metres(hole_low - corner);
+        const Vec3 high = world::convert_to_metres(hole_low + hole_size - corner);
         return middle.x > low.x && middle.x < high.x && middle.z > low.z && middle.z < high.z;
     };
     expect(std::ranges::none_of(holed.triangles, in_hole) &&
@@ -1427,12 +1429,12 @@ void check_land_holes() {
                           static_cast<float>(world::kStepsPerMetre);
         return world::add_offset(world::make_position({at.x, 0, at.z}), {0.25F, top - 1.0F, 0.25F});
     };
-    expect(!land::is_in_ground(land, corner, under(hole.low + Cell(2, 0, 2))) &&
-               land::is_in_ground(land, corner, under(hole.low + Cell(-2, 0, 2))) &&
-               land::is_in_ground(land, corner, under(hole.low + Cell(2, 0, -2))),
+    expect(!land::is_in_ground(land, corner, under(hole_low + Cell(2, 0, 2))) &&
+               land::is_in_ground(land, corner, under(hole_low + Cell(-2, 0, 2))) &&
+               land::is_in_ground(land, corner, under(hole_low + Cell(2, 0, -2))),
            "a hole contains no ground, and the ground beside it is unchanged");
-    expect(land::is_in_hole(land, hole.low.x, hole.low.z, 4) &&
-               !land::is_in_hole(land, hole.low.x - 4, hole.low.z, 4) &&
+    expect(land::is_in_hole(land, hole_low.x, hole_low.z, 4) &&
+               !land::is_in_hole(land, hole_low.x - 4, hole_low.z, 4) &&
                !land::is_in_hole(land, hole.low.x, hole.low.z, 32),
            "a block is in a hole only if all of it is");
 }
@@ -1446,14 +1448,14 @@ void check_finding_rooms() {
         .from = hill,
         .min_distance = 400,
         .max_distance = 1000,
-        .size = {60, 0, 40},
+        .size = {60, 40},
         .max_unevenness = 30 * world::kStepsPerMetre,
     };
     const std::vector<places::Room> rooms = places::find_rooms(land, wanted, {});
     bool good = !rooms.empty();
     std::int32_t last = 0;
     for (const places::Room& room : rooms) {
-        const Cell middle = room.area.low + Cell(30, 0, 20) - hill;
+        const Cell middle = world::make_cell(room.area.low) + Cell(30, 0, 20) - hill;
         const double off = std::hypot(middle.x, middle.z);
         const std::int32_t uneven = room.highest - room.lowest;
         const std::int32_t corner = get_ground_steps(land, room.area.low.x, room.area.low.z);
@@ -1468,10 +1470,10 @@ void check_finding_rooms() {
         return;
     }
     // With the first room taken, nothing may be found within 8 m of it.
-    const world::Box there = rooms.front().area;
+    const world::Area there = rooms.front().area;
     const std::vector<places::Room> clear = places::find_rooms(land, wanted, {there});
     const bool apart = std::ranges::all_of(clear, [&](const places::Room& room) {
-        const Cell low = room.area.low - there.low;
+        const world::FlatCell low = room.area.low - there.low;
         return std::abs(low.x) >= there.size.x + 16 || std::abs(low.z) >= there.size.z + 16;
     });
     places::RoomQuery flat = wanted;
@@ -1512,7 +1514,7 @@ struct PlaceAndWay {
 // as equal, and the first is taken.
 std::optional<PlaceAndWay> find_place_from(const world::Land& land, world::Cell from,
                                            places::Viewpoints remembered,
-                                           std::vector<world::Box> taken = {}) {
+                                           std::vector<world::Area> taken = {}) {
     const std::optional<places::Want> hall =
         places::find_want(*check::get_dungeons(), "tower", "hall");
     if (!hall) {
@@ -1596,14 +1598,14 @@ void check_found_place() {
     const float away = std::hypot(off.x, off.z);
     expect(away > 350.0F && away < 600.0F, "the place is a few hundred metres away");
 
-    const world::Box& area = found.place->placement.area;
+    const world::Area& area = found.place->placement.area;
     const places::Place made =
         places::make_place(*check::get_dungeons(), land, {1}, found.place->placement);
-    std::vector<world::Box> covered = outside.blocked;
-    covered.push_back(outside.inside);
+    std::vector<world::Area> covered = outside.blocked;
+    covered.push_back(world::get_area(outside.inside));
     covered.append_range(outside.holes);
     expect(std::ranges::all_of(covered,
-                               [&](const world::Box& each) {
+                               [&](const world::Area& each) {
                                    return each.low.x >= area.low.x && each.low.z >= area.low.z &&
                                           each.low.x + each.size.x <= area.low.x + area.size.x &&
                                           each.low.z + each.size.z <= area.low.z + area.size.z;
@@ -1624,7 +1626,7 @@ void check_found_place() {
                              static_cast<float>(world::kStepsPerMetre);
         const float height = world::get_offset(world::make_position({cell.x, 0, cell.z}), place).y;
         on_ground = on_ground && std::abs(height - ground) < 0.01F;
-        for (const world::Box& mark : outside.blocked) {
+        for (const world::Area& mark : outside.blocked) {
             on_ground = on_ground && (cell.x <= mark.low.x || cell.x >= mark.low.x + mark.size.x ||
                                       cell.z <= mark.low.z || cell.z >= mark.low.z + mark.size.z);
         }
@@ -1672,7 +1674,7 @@ void check_ways_on_foot() {
     };
     expect(straight && length(*straight) < 41.0F, "a path over open ground is straight");
     // Across the path, 20 m long.
-    const world::Box wall = {.low = hill + Cell(36, 0, -20), .size = {8, 0, 40}};
+    const world::Area wall = {.low = {hill.x + 36, hill.z - 20}, .size = {8, 40}};
     const std::optional<std::vector<world::Position>> round =
         land::find_path(land, hill, to, {wall}, 100);
     bool clear = round.has_value();
@@ -1683,7 +1685,7 @@ void check_ways_on_foot() {
     }
     expect(round && clear && length(*round) > 41.0F, "a path goes round obstacles");
     // Walled in all round.
-    const world::Box pen = {.low = to - Cell(16, 0, 16), .size = {32, 0, 32}};
+    const world::Area pen = {.low = {to.x - 16, to.z - 16}, .size = {32, 32}};
     expect(!land::find_path(land, hill, to, {pen}, 100), "there is no path to a walled-in place");
 }
 
@@ -1700,7 +1702,7 @@ void check_saving(const places::Places& places, places::Player player);
 // `east` is in cells from the middle of the place's tower, which is what is blocked last.
 places::Stay make_stay(const world::Land& land, const dungeon::Outside& outside, std::int32_t east,
                        std::uint32_t seconds) {
-    const world::Box& base = outside.blocked.back();
+    const world::Area& base = outside.blocked.back();
     const Cell at = {base.low.x + (base.size.x / 2) + east, 0, base.low.z + (base.size.z / 2)};
     const std::int32_t ground = land::get_ground_height(land, world::make_position(at)) /
                                 (world::kStepsPerMetre / world::kCellsPerMetre);
@@ -1739,7 +1741,7 @@ void check_trails() {
     };
     // The small game's tower is this high.
     constexpr std::int32_t kTowerHeight = 84;
-    const world::Box& base = outside.blocked.back();
+    const world::Area& base = outside.blocked.back();
     const Cell top(base.low.x + (base.size.x / 2), 200 + kTowerHeight,
                    base.low.z + (base.size.z / 2));
     const auto by_tower = [&](const places::Viewpoints& remembered) {
@@ -1837,8 +1839,8 @@ void check_places() {
     }
     const places::Place& first = *places.find({1})->made;
     const places::Place& second = *places.find({2})->made;
-    const world::Box a = first.placement.area;
-    const world::Box b = second.placement.area;
+    const world::Area a = first.placement.area;
+    const world::Area b = second.placement.area;
     expect(a.low.x + a.size.x <= b.low.x || b.low.x + b.size.x <= a.low.x ||
                a.low.z + a.size.z <= b.low.z || b.low.z + b.size.z <= a.low.z,
            "places are placed apart");
@@ -1878,7 +1880,7 @@ void check_places() {
            "a place seen from outside has the same ramp, tower and hole as the whole place");
 
     // The tower is what is blocked last, and there is rock two metres north of the hall.
-    const world::Box& tower = first.outside.blocked.back();
+    const world::Area& tower = first.outside.blocked.back();
     const world::Position in_tower = world::make_position(
         {tower.low.x + (tower.size.x / 2), 204, tower.low.z + (tower.size.z / 2)});
     const world::Position in_rock =
@@ -1916,7 +1918,7 @@ void check_places() {
         "the surface above, and the land outside its claim is not its business");
 
     const std::vector<const places::Place::Group*> all =
-        places.find_groups_in_area(a.low, a.low + a.size);
+        places.find_groups_in_area(world::make_cell(a.low), world::make_cell(a.low + a.size));
     const auto near_groups = static_cast<std::size_t>(std::ranges::count_if(
         all, [](const places::Place::Group* group) { return group->id >> 16U == 1; }));
     expect(

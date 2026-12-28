@@ -169,9 +169,9 @@ struct Follower {
         const auto column = [](std::int32_t cell) {
             return world::divide_down(cell, world::kSectorCells);
         };
-        std::vector<world::Box> over;
+        std::vector<world::Area> over;
         for (const auto& [id, placement] : places) {
-            const world::Box& extent = placement.area;
+            const world::Area& extent = placement.area;
             bool held = false;
             for (std::int32_t south = column(extent.low.z - kRound);
                  south <= column(extent.low.z + extent.size.z + kRound); ++south) {

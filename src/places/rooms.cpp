@@ -19,14 +19,14 @@ constexpr std::int32_t kRoomsPerRing = 16;
 // The ground is measured this far apart, in cells.
 constexpr std::int32_t kSampleStep = 32;
 
-bool is_clear(const world::Box& room, const world::Box& obstacle) {
+bool is_clear(const world::Area& room, const world::Area& obstacle) {
     return room.low.x - kMinGap >= obstacle.low.x + obstacle.size.x ||
            obstacle.low.x >= room.low.x + room.size.x + kMinGap ||
            room.low.z - kMinGap >= obstacle.low.z + obstacle.size.z ||
            obstacle.low.z >= room.low.z + room.size.z + kMinGap;
 }
 
-std::optional<Room> make_room(const world::Land& land, const world::Box& area,
+std::optional<Room> make_room(const world::Land& land, const world::Area& area,
                               std::int32_t max_unevenness) {
     Room room{.area = area};
     bool first = true;
@@ -49,7 +49,7 @@ std::optional<Room> make_room(const world::Land& land, const world::Box& area,
 } // namespace
 
 std::vector<Room> find_rooms(const world::Land& land, const RoomQuery& query,
-                             const std::vector<world::Box>& occupied) {
+                             const std::vector<world::Area>& occupied) {
     std::vector<Room> rooms;
     if (land.map == nullptr) {
         return rooms;
@@ -63,17 +63,16 @@ std::vector<Room> find_rooms(const world::Land& land, const RoomQuery& query,
             const double angle = 2.0 * std::numbers::pi * index / kRoomsPerRing;
             const auto east = static_cast<std::int32_t>(std::lround(distance * std::cos(angle)));
             const auto south = static_cast<std::int32_t>(std::lround(distance * std::sin(angle)));
-            const world::Box area = {
+            const world::Area area = {
                 .low =
                     {
                         align(query.from.x + east - (query.size.x / 2)),
-                        0,
                         align(query.from.z + south - (query.size.z / 2)),
                     },
-                .size = {query.size.x, 0, query.size.z},
+                .size = query.size,
             };
             if (!std::ranges::all_of(occupied,
-                                     [&](const world::Box& box) { return is_clear(area, box); })) {
+                                     [&](const world::Area& box) { return is_clear(area, box); })) {
                 continue;
             }
             if (const std::optional<Room> room = make_room(land, area, query.max_unevenness)) {

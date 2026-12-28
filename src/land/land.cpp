@@ -587,7 +587,7 @@ LandLevel get_level_area(const world::Land& land, std::int32_t level, world::Cel
 }
 
 bool is_in_hole(const world::Land& land, std::int32_t x, std::int32_t z, std::int32_t across) {
-    return std::ranges::any_of(land.holes, [&](const world::Box& hole) {
+    return std::ranges::any_of(land.holes, [&](const world::Area& hole) {
         return x >= hole.low.x && z >= hole.low.z && x + across <= hole.low.x + hole.size.x &&
                z + across <= hole.low.z + hole.size.z;
     });

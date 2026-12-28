@@ -77,7 +77,7 @@ struct LevelMeshes {
     // land when this started.
     struct PendingTiles {
         world::Cell center;
-        std::vector<world::Box> holes;
+        std::vector<world::Area> holes;
         std::vector<work::Task<std::vector<FinishedTile>>> parts;
     };
     std::optional<PendingTiles> pending;
@@ -146,7 +146,7 @@ struct PlaceMeshes {
 // Rebuilds the tiles that `area` touches, after a hole in the land was added
 // or removed.
 void rebuild_land(render::Renderer& renderer, const world::Level& level,
-                  std::span<LevelMeshes* const> views, const world::Box& area);
+                  std::span<LevelMeshes* const> views, const world::Area& area);
 
 // Moves the land with the camera. New tiles are made on other threads and all
 // appear at once, unless `immediately` is set.

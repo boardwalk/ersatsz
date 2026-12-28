@@ -62,7 +62,7 @@ void push_position(lua_State* L, const world::Position& at) {
 }
 
 // `height` is in cells.
-world::Position get_middle(const world::Box& over, std::int32_t height) {
+world::Position get_middle(const world::Area& over, std::int32_t height) {
     return world::make_position(
         {over.low.x + (over.size.x / 2), height, over.low.z + (over.size.z / 2)});
 }
@@ -287,7 +287,7 @@ struct Planner::ScriptApi {
             work::start_task([land = planner.access_.get_land(), from,
                               placement = make_placement(spot->spot), dungeons = planner.dungeons_,
                               others = std::move(others)] -> std::optional<dungeon::Outside> {
-                std::vector<world::Box> obstacles;
+                std::vector<world::Area> obstacles;
                 for (const places::Placement& other : others) {
                     if (const auto there = places::make_outside(*dungeons, land, other)) {
                         obstacles.append_range(there->blocked);
@@ -456,10 +456,13 @@ world::Position Planner::get_middle(const places::KnownPlace& place) const {
 }
 
 std::optional<sim::ObjectId> Planner::fill_spot(SpotState& held) {
-    const world::Box& area = held.spot.room.area;
+    const world::Area& area = held.spot.room.area;
     const places::Placement placement = make_placement(held.spot);
-    const world::Cell margin(places::kMinGap, 0, places::kMinGap);
-    if (!access_.get_places().get_areas(area.low - margin, area.low + area.size + margin).empty()) {
+    const world::FlatCell margin{places::kMinGap, places::kMinGap};
+    const world::Cell low = world::make_cell(area.low - margin);
+    if (!access_.get_places()
+             .get_areas(low, world::make_cell(area.low + area.size + margin))
+             .empty()) {
         return std::nullopt;
     }
     if (!held.outside) {

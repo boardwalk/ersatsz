@@ -31,9 +31,8 @@ struct Land {
     // The first pieces of the level are its ground, down to `bottom`.
     std::size_t ground_piece_count = 0;
     std::int32_t bottom = 0;
-    // The surface is left out inside these, so that ways underground can be
-    // cut. Only their extent east and south counts.
-    std::vector<Box> holes;
+    // The surface is left out inside these, so that ways underground can be cut.
+    std::vector<Area> holes;
 };
 
 // A one-way doorway to somewhere else. Both positions are the middle of the

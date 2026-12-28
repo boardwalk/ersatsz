@@ -83,10 +83,11 @@ inline void add_to_hash(sim::Hasher& hasher, const decltype(world::LevelObject::
     }
     const dungeon::Outside& outside = place.outside;
     detail::add_to_hash(hasher, outside.inside);
-    for (const std::vector<world::Box>* boxes : {&outside.holes, &outside.blocked}) {
-        hasher.add_number(boxes->size());
-        for (const world::Box& box : *boxes) {
-            detail::add_to_hash(hasher, box);
+    for (const std::vector<world::Area>* areas : {&outside.holes, &outside.blocked}) {
+        hasher.add_number(areas->size());
+        for (const world::Area& area : *areas) {
+            detail::add_to_hash(hasher, world::make_cell(area.low));
+            detail::add_to_hash(hasher, world::make_cell(area.size));
         }
     }
     detail::add_to_hash(hasher, outside.entrance);

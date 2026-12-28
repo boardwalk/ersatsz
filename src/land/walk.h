@@ -20,6 +20,6 @@ constexpr float kMaxStep = 0.5F;
 // holes, that goes at most `reach` cells out of the way.
 [[nodiscard]] std::optional<std::vector<world::Position>>
 find_path(const world::Land& land, world::Cell from, world::Cell to,
-          const std::vector<world::Box>& blocked, std::int32_t reach);
+          const std::vector<world::Area>& blocked, std::int32_t reach);
 
 } // namespace land

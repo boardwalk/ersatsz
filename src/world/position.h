@@ -88,6 +88,45 @@ struct Box {
     friend constexpr bool operator==(const Box&, const Box&) = default;
 };
 
+// A cell of the ground as seen from above, east and south, without a height.
+struct FlatCell {
+    std::int32_t x = 0;
+    std::int32_t z = 0;
+
+    constexpr FlatCell() = default;
+    constexpr FlatCell(std::int32_t x_, std::int32_t z_) : x(x_), z(z_) {}
+
+    friend constexpr auto operator<=>(const FlatCell&, const FlatCell&) = default;
+};
+
+constexpr FlatCell operator+(FlatCell a, FlatCell b) {
+    return {a.x + b.x, a.z + b.z};
+}
+constexpr FlatCell operator-(FlatCell a, FlatCell b) {
+    return {a.x - b.x, a.z - b.z};
+}
+
+// A rectangle of ground as seen from above. It says nothing of what is over or under it.
+struct Area {
+    FlatCell low;
+    FlatCell size;
+
+    friend constexpr bool operator==(const Area&, const Area&) = default;
+};
+
+// The ground under a cell or a box.
+constexpr FlatCell get_flat(Cell cell) {
+    return {cell.x, cell.z};
+}
+constexpr Area get_area(const Box& box) {
+    return {.low = get_flat(box.low), .size = get_flat(box.size)};
+}
+
+// The cell at a height over a cell of the ground.
+constexpr Cell make_cell(FlatCell flat, std::int32_t height = 0) {
+    return {flat.x, height, flat.z};
+}
+
 constexpr Vec3 convert_to_metres(Cell cells) {
     return {static_cast<float>(cells.x) * kCellSize, static_cast<float>(cells.y) * kCellSize,
             static_cast<float>(cells.z) * kCellSize};

@@ -350,7 +350,7 @@ world::Cell get_origin(const std::vector<world::Piece>& pieces) {
 }
 
 void rebuild_tiles(render::Renderer& renderer, const world::Land& land, LevelMeshes& meshes,
-                   const world::Box& area) {
+                   const world::Area& area) {
     for (std::size_t level = 0; level < meshes.ground_levels.size(); ++level) {
         const LevelMeshes::GroundLevel& ground = meshes.ground_levels[level];
         const std::int32_t width = land.levels == 1
@@ -452,7 +452,7 @@ PlaceMeshes make_place_meshes(const world::Level& place) {
 }
 
 void rebuild_land(render::Renderer& renderer, const world::Level& level,
-                  std::span<LevelMeshes* const> views, const world::Box& area) {
+                  std::span<LevelMeshes* const> views, const world::Area& area) {
     if (!level.land) {
         return;
     }
@@ -495,13 +495,13 @@ void update_land(render::Renderer& renderer, const world::Level& level, LevelMes
         replace_tiles(renderer, land, meshes, meshes.pending->center,
                       wait_for_tiles(meshes.pending->parts));
         // Holes may have changed while the tiles were made.
-        const std::vector<world::Box>& old_holes = meshes.pending->holes;
-        for (const world::Box& hole : land.holes) {
+        const std::vector<world::Area>& old_holes = meshes.pending->holes;
+        for (const world::Area& hole : land.holes) {
             if (std::ranges::find(old_holes, hole) == old_holes.end()) {
                 rebuild_tiles(renderer, land, meshes, hole);
             }
         }
-        for (const world::Box& hole : old_holes) {
+        for (const world::Area& hole : old_holes) {
             if (std::ranges::find(land.holes, hole) == land.holes.end()) {
                 rebuild_tiles(renderer, land, meshes, hole);
             }

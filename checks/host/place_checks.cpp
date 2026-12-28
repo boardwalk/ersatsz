@@ -112,9 +112,10 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map) {
     const int placed = all.run_turns_for({1});
     bool apart = true;
     for (const auto& [number, one] : greedy.get_places().get_places()) {
-        const world::Box& area = one.placement.area;
-        const world::Cell high = area.low + area.size;
-        apart = apart && greedy.get_places().find_in_area(area.low, high).size() == 1;
+        const world::Area& area = one.placement.area;
+        const world::Cell high = world::make_cell(area.low + area.size);
+        apart =
+            apart && greedy.get_places().find_in_area(world::make_cell(area.low), high).size() == 1;
     }
     expect(placed > 2 &&
                greedy.get_places().get_places().size() == static_cast<std::size_t>(placed) && apart,
@@ -283,10 +284,10 @@ void check_place_range(const std::shared_ptr<const land::MapLand>& map) {
     }
     const sim::CharacterId who = joined.welcomes.front().character;
     const sim::ObjectId first_id = shown.begin()->first;
-    const world::Box first_area = shown.begin()->second.area;
+    const world::Area first_area = shown.begin()->second.area;
     const places::Placement first = shown.begin()->second;
     // The distance to a place, seen from above, in metres.
-    const auto off = [&](const world::Box& extent) {
+    const auto off = [&](const world::Area& extent) {
         const world::Cell at = world::get_cell(host.get_simulation().get_character(who).feet);
         const int east = std::max({extent.low.x - at.x, at.x - (extent.low.x + extent.size.x), 0});
         const int south = std::max({extent.low.z - at.z, at.z - (extent.low.z + extent.size.z), 0});

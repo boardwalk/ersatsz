@@ -24,7 +24,7 @@ struct Placement {
     std::string kind;
     std::string plan;
     // Nothing else is placed here. Flat, with its corner on a multiple of kAlign cells.
-    world::Box area;
+    world::Area area;
     std::uint64_t seed = 0;
 
     bool operator==(const Placement&) const = default;
@@ -42,14 +42,14 @@ struct Place {
     struct Group {
         // Unique among the groups of all places.
         std::uint64_t id = 0;
-        world::Box area;
+        world::Area area;
         std::vector<world::Piece> pieces;
     };
     std::vector<Group> groups;
 };
 
 // The cell of the object that brings a place: on the ground, at the corner of its area.
-[[nodiscard]] world::Cell get_origin(const world::Land& land, const world::Box& area);
+[[nodiscard]] world::Cell get_origin(const world::Land& land, const world::Area& area);
 
 // These work on any thread. The first returns nothing if the ground is unsuitable, and
 // the last two throw if it cannot be made.
@@ -71,10 +71,10 @@ find_free_position(const Place& place, const world::Land& land, const world::Pos
 void add_spaces(world::Level& level, const world::Level& dungeon);
 
 // Small enough to be a number in a script.
-[[nodiscard]] std::uint64_t make_place_seed(const world::Box& area);
+[[nodiscard]] std::uint64_t make_place_seed(const world::Area& area);
 
 // Returns the columns of sectors that the area touches, sorted.
-[[nodiscard]] std::vector<world::Sector> get_columns(const world::Box& area);
+[[nodiscard]] std::vector<world::Sector> get_columns(const world::Area& area);
 
 class PlaceStorage {
 public:
@@ -133,7 +133,7 @@ public:
                                                                        world::Cell high) const;
 
     // Loads the area first. Returns what the places claim.
-    [[nodiscard]] std::vector<world::Box> get_areas(world::Cell low, world::Cell high);
+    [[nodiscard]] std::vector<world::Area> get_areas(world::Cell low, world::Cell high);
 
 private:
     void insert(KnownPlace place);

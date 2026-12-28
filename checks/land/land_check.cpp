@@ -103,7 +103,7 @@ struct Hole {
 std::vector<Hole> find_holes(const world::Land& land) {
     std::vector<Hole> holes;
     holes.reserve(land.holes.size());
-    for (const world::Box& box : land.holes) {
+    for (const world::Area& box : land.holes) {
         holes.push_back({
             .west = static_cast<double>(box.low.x - land.center.x) * kCell,
             .east = static_cast<double>(box.low.x + box.size.x - land.center.x) * kCell,

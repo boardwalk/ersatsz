@@ -26,7 +26,7 @@ struct Kind {
 // The ground that a plan needs, in cells: its size east and south, how much the ground
 // may rise, and how high it stands.
 struct Claim {
-    world::Cell size;
+    world::FlatCell size;
     std::int32_t max_unevenness = 0;
     std::int32_t height = 0;
 };
@@ -37,7 +37,7 @@ struct Request {
     std::string_view plan;
     std::uint64_t seed = 0;
     world::Cell origin;
-    world::Cell size;
+    world::FlatCell size;
 };
 
 // The land around a request, for the scripts. Positions are in cells east and south of
@@ -63,8 +63,8 @@ public:
 // holes in the land's surface, the ground a walker goes round, and the end of a walk to it.
 struct Outside {
     world::Box inside;
-    std::vector<world::Box> holes;
-    std::vector<world::Box> blocked;
+    std::vector<world::Area> holes;
+    std::vector<world::Area> blocked;
     world::Position entrance;
     // For the object, from its script.
     decltype(world::LevelObject::values) values;

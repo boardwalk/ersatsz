@@ -48,7 +48,7 @@ Square get_square(PartId column, std::int32_t more = 0) {
 }
 
 // Horizontal distance to the nearest of `from`, in cells.
-double get_distance(const world::Box& extent, const std::vector<world::Cell>& from) {
+double get_distance(const world::Area& extent, const std::vector<world::Cell>& from) {
     double least = std::numeric_limits<double>::infinity();
     for (const world::Cell at : from) {
         const std::int32_t east =

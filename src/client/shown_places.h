@@ -42,13 +42,13 @@ public:
 
     // Replaces any place with the same id. With `aside`, it is made on
     // another thread.
-    void add_place(const game::PlaceShown& place, std::vector<world::Box>& holes, bool aside);
+    void add_place(const game::PlaceShown& place, std::vector<world::Area>& holes, bool aside);
 
     // Adds pending places in the order they were placed. With `all`, waits for
     // every one instead of stopping when the frame is out of time.
-    void finish_pending_places(std::vector<world::Box>& holes, bool all);
+    void finish_pending_places(std::vector<world::Area>& holes, bool all);
 
-    void remove_place(sim::ObjectId id, std::vector<world::Box>& holes);
+    void remove_place(sim::ObjectId id, std::vector<world::Area>& holes);
 
 private:
     struct PendingPlace {
@@ -66,8 +66,8 @@ private:
 
     void forget_pending_place(sim::ObjectId id);
     [[nodiscard]] render::MeshId add_place_mesh(render::PackedMesh mesh_data);
-    void insert_place(std::optional<MadePlace> made, std::vector<world::Box>& holes);
-    void erase_place(sim::ObjectId id, std::vector<world::Box>& holes);
+    void insert_place(std::optional<MadePlace> made, std::vector<world::Area>& holes);
+    void erase_place(sim::ObjectId id, std::vector<world::Area>& holes);
     void rebuild_level();
 
     StageState& state_;
