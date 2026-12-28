@@ -3,7 +3,6 @@
 #include "assets/assets.h"
 #include "logging/logging.h"
 
-#include <cmath>
 #include <optional>
 #include <ranges>
 #include <utility>

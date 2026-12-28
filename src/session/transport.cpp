@@ -3,7 +3,6 @@
 #include "net/connection.h"
 
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace session {

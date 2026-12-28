@@ -7,14 +7,12 @@
 #include "text/fonts.h"
 #include "text/layout.h"
 
-#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
-#include <variant>
 #include <vector>
 
 // Runs the Luau scripts that draw the interface. docs/interface.md explains

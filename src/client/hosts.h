@@ -1,12 +1,11 @@
 #pragma once
 
 #include "client/stage.h"
-#include "game/host.h"
 #include "game/level.h"
 #include "net/noise.h"
 #include "net/udp.h"
+#include "session/server.h"
 
-#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>

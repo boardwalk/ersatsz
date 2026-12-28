@@ -1,7 +1,6 @@
 #pragma once
 
-#include "session/link.h"
-
+#include "game/seam.h"
 #include <optional>
 #include <string>
 #include <string_view>

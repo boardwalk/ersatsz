@@ -13,7 +13,6 @@
 #include <cmath>
 #include <numbers>
 #include <utility>
-#include <variant>
 
 namespace simcheck {
 

@@ -4,7 +4,6 @@
 // dungeons' scripts directly. Nothing here may name anything of the game. Run it from
 // the repository's root. Usage: ersatsz-gamecheck [NAME], for only one script
 
-#include "assets/assets.h"
 #include "bot/walker.h"
 #include "common/check.h"
 #include "common/scripts.h"

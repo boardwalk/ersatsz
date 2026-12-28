@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <array>
 #include <cgltf.h>
-#include <cstdint>
 #include <limits>
 #include <map>
 #include <ozz/animation/offline/animation_builder.h>

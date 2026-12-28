@@ -5,7 +5,6 @@
 #include "places/rooms.h"
 #include "places/trail.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <optional>

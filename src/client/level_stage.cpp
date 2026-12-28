@@ -18,7 +18,6 @@
 #include "world/position.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>

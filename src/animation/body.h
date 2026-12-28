@@ -1,7 +1,6 @@
 #pragma once
 
 #include "animation/model.h"
-#include "render/math.h"
 
 #include <cstddef>
 #include <optional>

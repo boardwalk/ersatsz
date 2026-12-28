@@ -1,7 +1,6 @@
 #pragma once
 
 #include "world/level.h"
-#include "world/pieces.h"
 #include "world/position.h"
 
 #include <cstdint>

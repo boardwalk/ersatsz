@@ -5,7 +5,6 @@
 #include "work/work.h"
 #include "world/level.h"
 
-#include <cstdint>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -62,8 +61,7 @@ public:
     // Does nothing if that dungeon has been started already.
     void start(script::Version version, sim::ObjectId id, const places::Placement& placement);
 
-    // Waits if it is not ready, and makes it now if it was not started. Returns
-    // null if the dungeon cannot be made there.
+    // Waits until it is ready. Returns null if the dungeon cannot be made there.
     [[nodiscard]] std::shared_ptr<const places::Place>
     finish(script::Version version, sim::ObjectId id, const places::Placement& placement);
 

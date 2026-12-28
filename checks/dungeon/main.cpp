@@ -15,14 +15,10 @@
 #include "world/spaces.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <set>
-#include <stdexcept>
-#include <string>
-#include <utility>
 #include <vector>
 
 namespace {

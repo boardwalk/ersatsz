@@ -5,7 +5,6 @@
 #include "sim/scripts.h"
 
 #include <memory>
-#include <stdexcept>
 #include <string_view>
 
 namespace check {

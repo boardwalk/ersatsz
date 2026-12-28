@@ -31,7 +31,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <exception>
 #include <filesystem>
 #include <limits>
 #include <map>
@@ -40,8 +39,6 @@
 #include <optional>
 #include <ranges>
 #include <set>
-#include <source_location>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>

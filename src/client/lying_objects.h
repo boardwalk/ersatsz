@@ -1,6 +1,5 @@
 #pragma once
 
-#include "sim/object.h"
 #include "sim/sim.h"
 #include "timing/tick_rate.h"
 #include "world/position.h"

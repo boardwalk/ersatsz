@@ -2,7 +2,6 @@
 
 #include "sim/encoding.h"
 #include "sim/object_turn.h"
-#include "sim/sim.h"
 #include "sim/state_hash.h"
 #include "sim/surroundings.h"
 #include "work/work.h"

@@ -11,7 +11,6 @@
 #include "world/pieces.h"
 #include "world/position.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <string>

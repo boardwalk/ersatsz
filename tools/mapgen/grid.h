@@ -6,7 +6,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <vector>
 
 // The generator's grid: a power of two of squares each way over the whole
 // world. It wraps at the edges, as the world does. Results may differ between

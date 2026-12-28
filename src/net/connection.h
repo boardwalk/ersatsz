@@ -2,7 +2,6 @@
 
 #include "net/bytes.h"
 #include "net/compression.h"
-#include "net/datagrams.h"
 #include "net/noise.h"
 #include "timing/tick_rate.h"
 

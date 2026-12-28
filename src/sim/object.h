@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <functional>
 #include <map>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -221,8 +220,7 @@ public:
     }
 };
 
-// An object with this value is solid: a box of this size in metres, from its
-// position as the lowest corner.
+// The size in metres of a solid box, whose lowest corner is the object's position.
 inline constexpr std::string_view kBox = "box";
 
 // The world time in seconds when a lying object disappears.

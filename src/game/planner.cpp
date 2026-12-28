@@ -5,12 +5,10 @@
 #include "lua.h"
 #include "lualib.h"
 #include "script/machine.h"
-#include "sim/sim.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <new>
 #include <ranges>
 #include <string_view>
 #include <type_traits>

@@ -1,7 +1,6 @@
 #include "sim/script_functions.h"
 
 #include "sim/capsule.h"
-#include "sim/sim.h"
 
 #include "lualib.h"
 

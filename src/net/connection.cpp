@@ -1,6 +1,7 @@
 #include "net/connection.h"
 
 #include "net/bytes.h"
+#include "net/datagrams.h"
 
 #include <algorithm>
 #include <cstddef>

@@ -3,13 +3,13 @@
 #include "physics/layers.h"
 #include "sim/body.h"
 #include "sim/body_state.h"
+#include "sim/capsule.h"
 #include "sim/convert.h"
 #include "sim/ground_slots.h"
 #include "sim/nearby_characters.h"
 #include "sim/queries.h"
 #include "sim/shared_shapes.h"
 #include "sim/surroundings.h"
-#include "work/work.h"
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
@@ -17,8 +17,6 @@
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <algorithm>
-#include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -30,7 +28,6 @@
 #include <set>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 

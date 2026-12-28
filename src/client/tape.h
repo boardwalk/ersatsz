@@ -1,7 +1,6 @@
 #pragma once
 
 #include "client/look.h"
-#include "session/link.h"
 #include "session/wire.h"
 
 #include <deque>

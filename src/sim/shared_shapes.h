@@ -1,6 +1,5 @@
 #pragma once
 
-#include "sim/capsule.h"
 #include "sim/sim.h"
 
 #include <Jolt/Jolt.h>

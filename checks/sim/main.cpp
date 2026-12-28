@@ -12,7 +12,6 @@
 #include "common/scripts.h"
 #include "decay_checks.h"
 #include "dungeon/first.h"
-#include "dungeon/generator.h"
 #include "game/object_messages.h"
 #include "land/land.h"
 #include "object_checks.h"
@@ -34,7 +33,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <print>
-#include <ranges>
 #include <set>
 #include <string>
 #include <utility>

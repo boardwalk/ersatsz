@@ -7,11 +7,9 @@
 #include "settings/settings.h"
 
 #include <cstdio>
-#include <exception>
 #include <filesystem>
 #include <print>
 #include <string>
-#include <system_error>
 
 namespace {
 

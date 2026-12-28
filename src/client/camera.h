@@ -3,7 +3,6 @@
 #include "bindings/bindings.h"
 #include "client/elapsed.h"
 #include "ease/ease.h"
-#include "render/scene.h"
 #include "world/level.h"
 #include "world/position.h"
 

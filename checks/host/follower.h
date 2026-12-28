@@ -1,7 +1,6 @@
 #pragma once
 
 #include "common/scripts.h"
-#include "game/level.h"
 #include "game/messages.h"
 #include "game/seam.h"
 #include "places/places.h"

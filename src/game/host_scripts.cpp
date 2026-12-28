@@ -4,11 +4,8 @@
 #include "logging/logging.h"
 #include "sim/scripts.h"
 
-#include <algorithm>
-#include <cstdint>
 #include <memory>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstdio>
 #include <print>
 
 namespace simcheck {

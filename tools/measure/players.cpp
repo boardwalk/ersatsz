@@ -1,7 +1,5 @@
 #include "players.h"
 
-#include "sim/sim.h"
-
 #include <algorithm>
 #include <bit>
 #include <cstddef>

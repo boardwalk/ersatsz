@@ -2,9 +2,7 @@
 
 #include "game/follower_world.h"
 #include "game/messages.h"
-#include "game/simulation_types.h"
 #include "land/map_land.h"
-#include "places/places.h"
 #include "session/messages.h"
 
 #include <memory>

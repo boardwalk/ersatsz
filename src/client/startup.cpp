@@ -7,7 +7,6 @@
 #include "logging/logging.h"
 #include "script/scripts.h"
 #include "session/transport.h"
-#include "sim/sim.h"
 #include "user/folder.h"
 #include "user/servers.h"
 #include "world/position.h"

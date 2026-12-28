@@ -1,14 +1,12 @@
 #include "collision_checks.h"
 
 #include "common/scripts.h"
-#include "game/object_messages.h"
 #include "sim/collisions.h"
 #include "sim/ids.h"
 #include "sim/sim.h"
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <limits>
 #include <print>
 #include <utility>

@@ -2,9 +2,7 @@
 
 #include "sim/body.h"
 #include "sim/ids.h"
-#include "sim/object.h"
 #include "sim/objects.h"
-#include "world/position.h"
 
 #include <Jolt/Jolt.h>
 

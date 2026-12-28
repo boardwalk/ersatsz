@@ -1,7 +1,6 @@
 #include "chart.h"
 
 #include "world/pieces.h"
-#include "world/position.h"
 
 #include <algorithm>
 #include <array>

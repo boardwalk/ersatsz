@@ -3,18 +3,12 @@
 
 #include "sim/body.h"
 #include "sim/body_state.h"
-#include "sim/convert.h"
 #include "sim/encoding.h"
-#include "sim/ground_slots.h"
 #include "sim/hash.h"
-#include "sim/nearby_characters.h"
 #include "sim/partition.h"
-#include "sim/queries.h"
 #include "sim/shared_shapes.h"
 #include "sim/state_hash.h"
-#include "sim/surroundings.h"
 
-#include "physics/layers.h"
 #include "work/work.h"
 
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -26,12 +20,9 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <limits>
 #include <map>
 #include <optional>
 #include <ranges>

@@ -3,6 +3,7 @@
 #include "sim/convert.h"
 
 #include "physics/layers.h"
+#include "sim/capsule.h"
 
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
@@ -10,8 +11,6 @@
 #include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
-
-#include <algorithm>
 
 namespace sim {
 

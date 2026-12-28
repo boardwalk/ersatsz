@@ -8,7 +8,6 @@
 
 #include <condition_variable>
 #include <cstddef>
-#include <cstdio>
 #include <expected>
 #include <mutex>
 #include <optional>

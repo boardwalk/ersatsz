@@ -2,8 +2,6 @@
 
 #include "timing/tick_rate.h"
 
-#include <cstdint>
-
 namespace sim {
 
 // Gives the world time of each tick. `tick` had the world time `time`, in seconds, and the

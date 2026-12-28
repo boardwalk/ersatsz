@@ -1,6 +1,6 @@
 #pragma once
 
-#include "render/renderer.h"
+#include "render/scene.h"
 #include "sim/kinds.h"
 #include "sim/object.h"
 #include "sim/sim.h"

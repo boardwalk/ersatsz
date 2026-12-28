@@ -6,7 +6,6 @@
 #include "sim/scripts.h"
 #include "sim/sim.h"
 #include "work/work.h"
-#include "world/level.h"
 #include "world/pieces.h"
 #include "world/position.h"
 

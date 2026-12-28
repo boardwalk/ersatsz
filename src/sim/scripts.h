@@ -3,7 +3,6 @@
 #include "script/scripts.h"
 #include "sim/kinds.h"
 
-#include <cstdint>
 #include <string>
 
 namespace sim {

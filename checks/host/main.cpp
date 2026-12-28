@@ -6,7 +6,6 @@
 #include "account/account.h"
 #include "admin.h"
 #include "assets/assets.h"
-#include "chance/chance.h"
 #include "command_checks.h"
 #include "common/check.h"
 #include "common/scripts.h"
@@ -37,7 +36,6 @@
 #include "sim/sim.h"
 #include "store/store.h"
 #include "tick_rate_checks.h"
-#include "timing/timing.h"
 #include "wires.h"
 #include "world/level.h"
 #include "world/pieces.h"
@@ -45,7 +43,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -53,7 +50,6 @@
 #include <exception>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
@@ -63,8 +59,6 @@
 #include <set>
 #include <string>
 #include <string_view>
-#include <system_error>
-#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>

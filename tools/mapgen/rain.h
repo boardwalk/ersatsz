@@ -2,7 +2,6 @@
 
 #include "grid.h"
 
-#include <cstdint>
 #include <span>
 #include <vector>
 

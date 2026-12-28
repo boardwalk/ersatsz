@@ -12,11 +12,9 @@
 #include "text/layout.h"
 #include "text/noto_sans.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <exception>
 #include <filesystem>
 #include <optional>
 #include <print>

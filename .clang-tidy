@@ -8,7 +8,6 @@ Checks: >
   portability-*,
   readability-*,
   -bugprone-easily-swappable-parameters,
-  -misc-include-cleaner,
   -modernize-use-trailing-return-type,
   -portability-avoid-pragma-once,
   -readability-identifier-length,
@@ -16,5 +15,9 @@ Checks: >
 WarningsAsErrors: '*'
 HeaderFilterRegex: '(^|/)(src|checks|tools)/[a-z_]+/[a-z_]+\.h$'
 CheckOptions:
+  # Only finds includes that are not used. The ignored headers are used in ways that it does
+  # not see: through templates, or by including others.
+  misc-include-cleaner.MissingIncludes: false
+  misc-include-cleaner.IgnoreHeaders: 'SDL3/.*;Jolt/.*;vulkan/.*;render/vk\.h;compare;.*encoding\.h;record/fields\.h'
   misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
   misc-const-correctness.WarnPointersAsPointers: false

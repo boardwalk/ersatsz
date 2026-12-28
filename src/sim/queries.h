@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sim/capsule.h"
+#include "sim/body.h"
 #include "sim/collisions.h"
 #include "world/position.h"
 

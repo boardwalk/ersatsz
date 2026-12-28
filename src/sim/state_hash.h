@@ -1,7 +1,6 @@
 #pragma once
 
 #include "record/fields.h"
-#include "record/value.h"
 #include "sim/encoding.h"
 #include "sim/hash.h"
 #include "sim/object.h"

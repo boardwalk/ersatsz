@@ -4,7 +4,6 @@
 #include "sim/answers.h"
 #include "sim/object.h"
 
-#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>

@@ -1,7 +1,6 @@
 #include "client/looks.h"
 
 #include "client/stage_state.h"
-#include "game/object_messages.h"
 
 #include <algorithm>
 #include <cmath>

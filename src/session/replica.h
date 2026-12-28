@@ -1,7 +1,6 @@
 #pragma once
 
-#include "session/link.h"
-
+#include "game/seam.h"
 #include <memory>
 #include <vector>
 

@@ -11,7 +11,6 @@
 #include "store/dump.h"
 #include "store/store.h"
 
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>

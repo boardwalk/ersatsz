@@ -22,7 +22,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
-#include <ranges>
 #include <string_view>
 #include <system_error>
 #include <tuple>

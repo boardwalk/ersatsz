@@ -3,6 +3,7 @@
 
 #include "game/host.h"
 #include "game/object_messages.h"
+#include "game/place_hash.h"
 #include "logging/logging.h"
 
 #include <algorithm>

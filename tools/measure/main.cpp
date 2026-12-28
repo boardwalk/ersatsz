@@ -11,7 +11,6 @@
 #include "players.h"
 #include "results.h"
 #include "scripts.h"
-#include "sim/sim.h"
 
 #include <algorithm>
 #include <cmath>

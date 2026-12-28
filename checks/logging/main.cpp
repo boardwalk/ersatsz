@@ -5,13 +5,10 @@
 #include "files/files.h"
 #include "logging/logging.h"
 
-#include <cstdio>
 #include <cstdlib>
-#include <exception>
 #include <filesystem>
 #include <print>
 #include <string>
-#include <system_error>
 
 namespace {
 

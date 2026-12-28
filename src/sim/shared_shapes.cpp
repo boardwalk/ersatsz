@@ -1,5 +1,6 @@
 #include "sim/shared_shapes.h"
 
+#include "sim/capsule.h"
 #include "sim/convert.h"
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>

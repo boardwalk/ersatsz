@@ -3,7 +3,6 @@
 #include "client/look.h"
 #include "client/stage.h"
 #include "net/noise.h"
-#include "session/link.h"
 #include "session/server.h"
 
 #include <expected>

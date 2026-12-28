@@ -1,7 +1,6 @@
 #include "sim/scripts.h"
 
 #include "sim/script_functions.h"
-#include "sim/sim.h"
 
 #include "logging/logging.h"
 #include "lua.h"
@@ -11,7 +10,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <format>

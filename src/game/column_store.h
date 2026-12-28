@@ -1,11 +1,9 @@
 #pragma once
 
 #include "sim/objects.h"
-#include "sim/sim.h"
 #include "store/store.h"
 #include "world/position.h"
 
-#include <cstdint>
 #include <functional>
 #include <map>
 #include <set>

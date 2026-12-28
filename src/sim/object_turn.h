@@ -1,8 +1,6 @@
 #pragma once
 
 #include "sim/objects.h"
-#include "sim/sim.h"
-#include "work/work.h"
 
 #include <cmath>
 #include <cstddef>

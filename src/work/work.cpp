@@ -3,7 +3,6 @@
 #include "fault/fault.h"
 #include "logging/logging.h"
 #include "tracy/Tracy.hpp"
-#include "tracy/TracyC.h"
 
 #include <algorithm>
 #include <array>
@@ -19,10 +18,15 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#ifdef TRACY_ENABLE
+#include "tracy/TracyC.h"
+
+#include <string_view>
+#endif
 
 namespace work {
 

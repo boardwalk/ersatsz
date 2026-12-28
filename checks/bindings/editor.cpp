@@ -2,14 +2,12 @@
 
 #include "bindings/editor.h"
 
-#include "bindings/labels.h"
 #include "checks.h"
 #include "common/check.h"
 #include "files/files.h"
 #include "timing/timing.h"
 
 #include <cstdint>
-#include <cstdio>
 #include <string>
 
 namespace {

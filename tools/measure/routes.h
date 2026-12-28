@@ -3,7 +3,6 @@
 #include "map.h"
 
 #include <cstddef>
-#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -42,8 +41,7 @@ struct Wish {
 // Returns true if a player can get the marks in `wanted`, or without any, to the exit.
 [[nodiscard]] bool is_reachable(const Map& map, Marks closed, Marks wanted);
 
-// Goes up to the nearest baddie that it has not met, until it has met all that it
-// can, and then to the exit.
+// Goes to the nearest baddie, then the next, until it met all that it can, then to the exit.
 [[nodiscard]] std::optional<Route> find_fighting_route(const Map& map);
 
 class WaysBack {

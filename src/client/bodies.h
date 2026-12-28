@@ -4,9 +4,7 @@
 #include "animation/model.h"
 #include "client/looks.h"
 #include "render/math.h"
-#include "render/renderer.h"
 #include "sim/object.h"
-#include "sim/sim.h"
 
 #include <cstddef>
 #include <map>

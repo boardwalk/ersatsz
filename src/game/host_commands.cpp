@@ -11,7 +11,6 @@
 #include "timing/tick_rate.h"
 
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>

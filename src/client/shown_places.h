@@ -7,7 +7,6 @@
 #include "view/level_view.h"
 #include "work/work.h"
 #include "world/level.h"
-#include "world/pieces.h"
 
 #include <cstddef>
 #include <cstdint>

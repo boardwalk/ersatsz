@@ -23,7 +23,6 @@
 #include "render/renderer.h"
 #include "session/transport.h"
 #include "settings/settings.h"
-#include "sim/sim.h"
 #include "timing/timing.h"
 #include "tracy/Tracy.hpp"
 #include "user/folder.h"

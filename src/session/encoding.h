@@ -2,7 +2,6 @@
 
 #include "game/encoding.h"
 #include "record/fields.h"
-#include "record/value.h"
 #include "session/messages.h"
 
 // The fields of the session's messages, to send them. See record/fields.h.

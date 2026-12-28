@@ -2,7 +2,6 @@
 
 #include "common/scripts.h"
 #include "expect.h"
-#include "game/object_messages.h"
 #include "sim/answers.h"
 #include "sim/object.h"
 

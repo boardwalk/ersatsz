@@ -5,7 +5,6 @@
 #include "game/object_messages.h"
 #include "sim/input.h"
 #include "sim/sim.h"
-#include "world/level.h"
 #include "world/position.h"
 
 #include <algorithm>

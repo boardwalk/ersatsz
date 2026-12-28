@@ -5,7 +5,6 @@
 #include "sim/world_clock.h"
 #include "world/level.h"
 
-#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>

@@ -1,6 +1,7 @@
 #include "client/hosts.h"
 
 #include "files/files.h"
+#include "game/host.h"
 #include "logging/logging.h"
 #include "net/udp.h"
 #include "script/scripts.h"
@@ -10,7 +11,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <cmath>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -19,7 +19,6 @@
 #include <random>
 #include <sstream>
 #include <string>
-#include <system_error>
 #include <thread>
 #include <utility>
 

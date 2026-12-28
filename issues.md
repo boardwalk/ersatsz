@@ -183,6 +183,7 @@ On 2026-12-18 the user asked for the game's own rules to be separate from simula
 
 - **The simulation's checksum (`CHECK_CHECKSUM`) has only been checked on x86-64 Linux.**
 - **The render checks are slow with software Vulkan.** With FSR 3, a run without a window draws its last 8 frames. On 2026-12-17, seven pictures took 5.6 s together with llvmpipe on 32 threads, of which the doorway took 5.4 s, compared to 1.1 s on the Radeon. Machines with fewer threads take longer.
+- **Unused includes in headers are not found.** Lint reports them in `.cpp` files only, because clang-tidy checks just the file that it is given. Headers would need a run of their own, which adds about 6 s to lint. They were cleaned by hand on 2026-12-28.
 
 ## Interface
 

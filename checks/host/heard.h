@@ -2,8 +2,6 @@
 
 #include "follower.h"
 #include "game/messages.h"
-#include "places/places.h"
-#include "session/link.h"
 #include "session/server.h"
 
 #include <cstddef>

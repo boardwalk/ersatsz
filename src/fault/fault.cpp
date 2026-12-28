@@ -2,14 +2,12 @@
 
 #include "logging/logging.h"
 
-#include <algorithm>
 #include <array>
 #include <atomic>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
-#include <string>
 #include <thread>
 
 #ifdef _WIN32
@@ -18,6 +16,8 @@
 #include <windows.h>
 
 #include <io.h>
+
+#include <algorithm>
 #else
 #include <dlfcn.h>
 #include <execinfo.h>
@@ -25,7 +25,7 @@
 #ifdef __APPLE__
 #include <sys/ucontext.h>
 #else
-#include <ucontext.h>
+#include <ucontext.h> // IWYU pragma: keep
 #endif
 #endif
 

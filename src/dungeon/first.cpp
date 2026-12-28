@@ -1,6 +1,5 @@
 #include "dungeon/first.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>

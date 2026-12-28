@@ -7,7 +7,6 @@
 #include "game/messages.h"
 #include "interface/facts.h"
 #include "interface/requests.h"
-#include "session/link.h"
 #include "user/logins.h"
 #include "work/work.h"
 

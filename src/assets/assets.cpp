@@ -2,8 +2,6 @@
 
 #include "files/files.h"
 
-#include <array>
-#include <cstdint>
 #include <cstdlib>
 #include <sstream>
 #include <system_error>
@@ -11,10 +9,15 @@
 
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
+
+#include <array>
+#include <cstdint>
 #elifdef _WIN32
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+
+#include <array>
 #endif
 
 namespace assets {
