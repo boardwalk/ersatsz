@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <system_error>
+#include <variant>
 
 namespace settings {
 
@@ -127,34 +128,40 @@ std::string write_quoted(const std::string& text) {
     return out + "\"";
 }
 
-// As Luau source. Returns nothing if that is impossible.
-std::optional<std::string> write_value(const Value& value) {
-    if (const double* number = std::get_if<double>(&value.content)) {
-        if (!std::isfinite(*number)) {
+struct ValueWriter {
+    std::optional<std::string> operator()(double number) const {
+        if (!std::isfinite(number)) {
             return std::nullopt;
         }
         std::array<char, 32> text{};
-        const auto [end, failed] = std::to_chars(text.data(), text.data() + text.size(), *number);
+        const auto [end, failed] = std::to_chars(text.data(), text.data() + text.size(), number);
         if (failed != std::errc()) {
             return std::nullopt;
         }
         return std::string(text.data(), end);
     }
-    if (const bool* boolean = std::get_if<bool>(&value.content)) {
-        return *boolean ? "true" : "false";
+    std::optional<std::string> operator()(bool boolean) const {
+        return boolean ? "true" : "false";
     }
-    if (const std::string* text = std::get_if<std::string>(&value.content)) {
-        return write_quoted(*text);
+    std::optional<std::string> operator()(const std::string& text) const {
+        return write_quoted(text);
     }
-    if (const Value::Texts* texts = std::get_if<Value::Texts>(&value.content)) {
+    std::optional<std::string> operator()(const Value::Texts& texts) const {
         std::string out;
-        for (const std::string& text : *texts) {
+        for (const std::string& text : texts) {
             out += out.empty() ? "{ " : ", ";
             out += write_quoted(text);
         }
         return out.empty() ? "{}" : out + " }";
     }
-    return std::nullopt;
+    std::optional<std::string> operator()(const Value::Other& /*other*/) const {
+        return std::nullopt;
+    }
+};
+
+// As Luau source. Returns nothing if that is impossible.
+std::optional<std::string> write_value(const Value& value) {
+    return std::visit(ValueWriter(), value.content);
 }
 
 std::string describe_value(const Value& value) {

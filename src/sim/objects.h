@@ -264,6 +264,9 @@ private:
         world::Sector column;
         Requests requests;
     };
+    // Both have a case for each type of request.
+    struct RequestChecker;
+    struct RequestApplier;
 
     [[nodiscard]] const Object* find_object(ObjectId id) const;
     [[nodiscard]] Object* find_object(ObjectId id);

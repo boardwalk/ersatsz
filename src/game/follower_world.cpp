@@ -60,7 +60,7 @@ void FollowerWorld::update_places(const std::vector<world::Area>& changed) {
     simulation_->reload_ground(changed);
 }
 
-bool FollowerWorld::put_place(const PlaceAdded& sited) {
+bool FollowerWorld::apply(const PlaceAdded& sited) {
     // Skip places that are already the same.
     std::vector<world::Area> changed{sited.placement.area};
     if (const places::KnownPlace* existing = places_.find(sited.id)) {
@@ -125,56 +125,84 @@ bool FollowerWorld::replace_scripts(script::Version version) {
 }
 
 bool FollowerWorld::apply_change(const Change& change) {
-    if (const auto* added = std::get_if<CharacterAdded>(&change)) {
-        const sim::ObjectId id = added->added.character.id;
-        if (!sim::is_character(id) || simulation_->has_character(id)) {
-            return false;
-        }
-        simulation_->add_character(added->added);
-    } else if (const auto* removed = std::get_if<CharacterRemoved>(&change)) {
-        if (!simulation_->has_character(removed->character)) {
-            return false;
-        }
-        // The host keeps the character and what it holds.
-        static_cast<void>(simulation_->remove_character(removed->character));
-    } else if (const auto* contents = std::get_if<ContentsAdded>(&change)) {
-        simulation_->load_column({
-            .column = contents->column,
-            .values = contents->values,
-            .objects = contents->objects,
-        });
-    } else if (const auto* message = std::get_if<PartitionMessage>(&change)) {
-        simulation_->send_to_partition(message->at, message->name, message->values);
-    } else if (const auto* request = std::get_if<RequestMade>(&change)) {
-        static_cast<void>(
-            simulation_->send_request(request->character, request->name, request->values));
-    } else if (const auto* modes = std::get_if<ModesSet>(&change)) {
-        if (!simulation_->has_character(modes->character)) {
-            return false;
-        }
-        simulation_->set_modes(modes->character, modes->modes);
-    } else if (const auto* ids = std::get_if<IdsGranted>(&change)) {
-        simulation_->grant_ids(ids->column, ids->range);
-    } else if (const auto* switched = std::get_if<ScriptsSwitched>(&change)) {
-        return replace_scripts(switched->version);
-    } else if (const auto* clock = std::get_if<ClockSet>(&change)) {
-        simulation_->set_clock({
-            .tick_rate = timing::TickRate(clock->ticks_per_second),
-            .tick = clock->tick,
-            .time = clock->time,
-        });
-    } else if (const auto* place = std::get_if<PlaceAdded>(&change)) {
-        return put_place(*place);
-    } else if (const auto* coming = std::get_if<PlaceComing>(&change)) {
-        place_maker_.start(simulation_->get_kinds()->version, coming->id, coming->placement);
-    } else if (const auto* removed_place = std::get_if<PlaceRemoved>(&change)) {
-        place_maker_.cancel(removed_place->id);
-        const places::KnownPlace* existing = places_.find(removed_place->id);
-        const world::Area area = existing != nullptr ? existing->placement.area : world::Area();
-        if (places_.remove(removed_place->id)) {
-            update_places({area});
-        }
+    return std::visit([this](const auto& each) { return this->apply(each); }, change);
+}
+
+bool FollowerWorld::apply(const CharacterAdded& change) {
+    const sim::ObjectId id = change.added.character.id;
+    if (!sim::is_character(id) || simulation_->has_character(id)) {
+        return false;
     }
+    simulation_->add_character(change.added);
+    return true;
+}
+
+bool FollowerWorld::apply(const CharacterRemoved& change) {
+    if (!simulation_->has_character(change.character)) {
+        return false;
+    }
+    // The host keeps the character and what it holds.
+    static_cast<void>(simulation_->remove_character(change.character));
+    return true;
+}
+
+bool FollowerWorld::apply(const ContentsAdded& change) {
+    simulation_->load_column({
+        .column = change.column,
+        .values = change.values,
+        .objects = change.objects,
+    });
+    return true;
+}
+
+bool FollowerWorld::apply(const PartitionMessage& change) {
+    simulation_->send_to_partition(change.at, change.name, change.values);
+    return true;
+}
+
+bool FollowerWorld::apply(const RequestMade& change) {
+    static_cast<void>(simulation_->send_request(change.character, change.name, change.values));
+    return true;
+}
+
+bool FollowerWorld::apply(const PlaceComing& change) {
+    place_maker_.start(simulation_->get_kinds()->version, change.id, change.placement);
+    return true;
+}
+
+bool FollowerWorld::apply(const PlaceRemoved& change) {
+    place_maker_.cancel(change.id);
+    const places::KnownPlace* existing = places_.find(change.id);
+    const world::Area area = existing != nullptr ? existing->placement.area : world::Area();
+    if (places_.remove(change.id)) {
+        update_places({area});
+    }
+    return true;
+}
+
+bool FollowerWorld::apply(const ModesSet& change) {
+    if (!simulation_->has_character(change.character)) {
+        return false;
+    }
+    simulation_->set_modes(change.character, change.modes);
+    return true;
+}
+
+bool FollowerWorld::apply(const IdsGranted& change) {
+    simulation_->grant_ids(change.column, change.range);
+    return true;
+}
+
+bool FollowerWorld::apply(const ScriptsSwitched& change) {
+    return replace_scripts(change.version);
+}
+
+bool FollowerWorld::apply(const ClockSet& change) {
+    simulation_->set_clock({
+        .tick_rate = timing::TickRate(change.ticks_per_second),
+        .tick = change.tick,
+        .time = change.time,
+    });
     return true;
 }
 

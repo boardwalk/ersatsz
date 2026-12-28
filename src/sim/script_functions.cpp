@@ -13,6 +13,7 @@
 #include <ranges>
 #include <string>
 #include <utility>
+#include <variant>
 
 namespace sim {
 
@@ -34,23 +35,39 @@ constexpr int kPositionTag = 1;
 
 } // namespace
 
-void push_value(lua_State* L, const Value& value) {
-    if (const bool* boolean = std::get_if<bool>(&value)) {
-        lua_pushboolean(L, *boolean ? 1 : 0);
-    } else if (const double* number = std::get_if<double>(&value)) {
-        lua_pushnumber(L, *number);
-    } else if (const auto* text = std::get_if<std::string>(&value)) {
-        lua_pushlstring(L, text->data(), text->size());
-    } else if (const auto* metres = std::get_if<world::Vec3>(&value)) {
-        lua_pushvector(L, metres->x, metres->y, metres->z);
-    } else if (const ObjectId* object = std::get_if<ObjectId>(&value)) {
-        push_object(L, *object);
-    } else if (const auto* position = std::get_if<world::Position>(&value)) {
-        void* memory = lua_newuserdatatagged(L, sizeof(world::Position), kPositionTag);
-        new (memory) world::Position(*position);
-    } else {
+namespace {
+
+struct ValuePusher {
+    lua_State* L;
+
+    void operator()(std::monostate /*nothing*/) const {
         lua_pushnil(L);
     }
+    void operator()(bool boolean) const {
+        lua_pushboolean(L, boolean ? 1 : 0);
+    }
+    void operator()(double number) const {
+        lua_pushnumber(L, number);
+    }
+    void operator()(const std::string& text) const {
+        lua_pushlstring(L, text.data(), text.size());
+    }
+    void operator()(const world::Vec3& metres) const {
+        lua_pushvector(L, metres.x, metres.y, metres.z);
+    }
+    void operator()(ObjectId object) const {
+        push_object(L, object);
+    }
+    void operator()(const world::Position& position) const {
+        void* memory = lua_newuserdatatagged(L, sizeof(world::Position), kPositionTag);
+        new (memory) world::Position(position);
+    }
+};
+
+} // namespace
+
+void push_value(lua_State* L, const Value& value) {
+    std::visit(ValuePusher{L}, value);
 }
 
 namespace {

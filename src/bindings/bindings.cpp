@@ -13,6 +13,7 @@
 #include <ranges>
 #include <system_error>
 #include <utility>
+#include <variant>
 
 namespace bindings {
 
@@ -299,25 +300,31 @@ std::string get_button_name(Button button) {
 
 namespace {
 
-std::string write_input(const Input& input) {
-    if (const Button* button = std::get_if<Button>(&input)) {
-        return get_button_name(*button);
+struct InputWriter {
+    std::string operator()(Button button) const {
+        return get_button_name(button);
     }
-    if (const Stick* stick = std::get_if<Stick>(&input)) {
-        return *stick == Stick::Left ? "pad:left_stick" : "pad:right_stick";
+    std::string operator()(Stick stick) const {
+        return stick == Stick::Left ? "pad:left_stick" : "pad:right_stick";
     }
-    const FourButtons* four = std::get_if<FourButtons>(&input);
-    if (four == nullptr) {
+    std::string operator()(const FourButtons& four) const {
+        if (four.front() >= kFirstPad) {
+            return "pad:dpad";
+        }
+        std::string name = "keys:";
+        for (const Button button : four) {
+            name +=
+                (name.back() == ':' ? "" : ",") + make_key_name(static_cast<SDL_Scancode>(button));
+        }
+        return name;
+    }
+    std::string operator()(Motion /*motion*/) const {
         return "mouse:motion";
     }
-    if (four->front() >= kFirstPad) {
-        return "pad:dpad";
-    }
-    std::string name = "keys:";
-    for (const Button button : *four) {
-        name += (name.back() == ':' ? "" : ",") + make_key_name(static_cast<SDL_Scancode>(button));
-    }
-    return name;
+};
+
+std::string write_input(const Input& input) {
+    return std::visit(InputWriter(), input);
 }
 
 } // namespace

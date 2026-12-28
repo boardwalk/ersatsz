@@ -28,28 +28,34 @@ const logging::Tag kLog("client.seat");
 constexpr std::string_view kCameraControl = "camera";
 constexpr render::Color kShadow{0.012F, 0.012F, 0.016F};
 
+struct ValueFormatter {
+    std::string operator()(std::monostate /*nothing*/) const {
+        return "nothing";
+    }
+    std::string operator()(bool boolean) const {
+        return boolean ? "yes" : "no";
+    }
+    std::string operator()(double number) const {
+        return std::format("{}", number);
+    }
+    std::string operator()(const std::string& text) const {
+        return text;
+    }
+    std::string operator()(const world::Vec3& metres) const {
+        return std::format("{:.2f}, {:.2f}, {:.2f}", metres.x, metres.y, metres.z);
+    }
+    std::string operator()(sim::ObjectId object) const {
+        return std::format("object {}", object);
+    }
+    std::string operator()(const world::Position& place) const {
+        return std::format("sector ({}, {}, {}) + ({:.1f}, {:.1f}, {:.1f})", place.sector.x,
+                           place.sector.y, place.sector.z, place.offset.x, place.offset.y,
+                           place.offset.z);
+    }
+};
+
 std::string format_value(const sim::Value& value) {
-    if (const bool* boolean = std::get_if<bool>(&value)) {
-        return *boolean ? "yes" : "no";
-    }
-    if (const double* number = std::get_if<double>(&value)) {
-        return std::format("{}", *number);
-    }
-    if (const auto* text = std::get_if<std::string>(&value)) {
-        return *text;
-    }
-    if (const auto* metres = std::get_if<world::Vec3>(&value)) {
-        return std::format("{:.2f}, {:.2f}, {:.2f}", metres->x, metres->y, metres->z);
-    }
-    if (const auto* object = std::get_if<sim::ObjectId>(&value)) {
-        return std::format("object {}", *object);
-    }
-    if (const auto* place = std::get_if<world::Position>(&value)) {
-        return std::format("sector ({}, {}, {}) + ({:.1f}, {:.1f}, {:.1f})", place->sector.x,
-                           place->sector.y, place->sector.z, place->offset.x, place->offset.y,
-                           place->offset.z);
-    }
-    return "nothing";
+    return std::visit(ValueFormatter(), value);
 }
 
 // In metres.

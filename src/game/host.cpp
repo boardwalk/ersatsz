@@ -634,7 +634,7 @@ bool Host::has_permission(session::ClientId client, Seat seat, std::string_view 
 
 // Creates an account for an unknown name, or sets a password that was removed.
 // Repeated wrong proofs make others wait, but not the host's own player.
-void Host::log_in(session::ClientId client, const Login& login) {
+void Host::handle(session::ClientId client, const Login& login) {
     constexpr int kMostDenied = 5;
     constexpr double kFirstWait = 1.0; // seconds
     constexpr double kLongestWait = 60.0;
@@ -851,59 +851,63 @@ std::vector<CharacterInfo> Host::load_characters(const account::Account& account
 }
 
 void Host::handle_message(session::ClientId client, const session::ClientMessage& message) {
-    if (const ListCharacters* list = std::get_if<ListCharacters>(&message)) {
-        const std::optional<account::Account> account = get_account(client, list->seat);
-        server_->send(client, CharacterList{
-                                  .seat = list->seat,
-                                  .characters = account ? load_characters(*account)
-                                                        : std::vector<CharacterInfo>(),
-                              });
-    } else if (const Login* login = std::get_if<Login>(&message)) {
-        log_in(client, *login);
-    } else if (const Command* command = std::get_if<Command>(&message)) {
-        handle_command(client, *command);
-    } else if (const Join* join = std::get_if<Join>(&message)) {
-        join_player(client, *join);
-    } else if (const Leave* leave = std::get_if<Leave>(&message)) {
-        remove_player(client, leave->seat);
-    } else if (const SetMode* mode = std::get_if<SetMode>(&message)) {
-        // Only admins may do this, also in the host's own program.
-        if (ActivePlayer* active = find_player_in_seat(client, mode->seat);
-            active != nullptr && simulation_->has_character(active->character) &&
-            has_permission(client, mode->seat, account::kAdmin)) {
-            const unsigned modes = simulation_->get_character(active->character).modes;
-            const unsigned mask = mode->mode & unsigned{sim::kFlying};
-            set_modes(active->character,
-                      static_cast<std::uint8_t>(mode->on ? modes | mask : modes & ~mask));
-        }
-    } else if (const AskCharacter* ask = std::get_if<AskCharacter>(&message)) {
-        ActivePlayer* active = find_player_in_seat(client, ask->seat);
-        if (active == nullptr || !simulation_->has_character(active->character)) {
-            return;
-        }
-        // Another machine may send anything, so only valid requests go further.
-        if (simulation_->send_request(active->character, ask->name, ask->values)) {
-            report_change(
-                RequestMade{
-                    .character = active->character,
-                    .name = ask->name,
-                    .values = ask->values,
-                },
-                std::vector{get_character_column(active->character)});
-        } else if (!std::exchange(clients_[client].sent_invalid_request, true)) {
-            logging::log_warning(kLog, "ignoring invalid requests from client {}", client);
-        }
-    } else if (const MoveCharacter* move = std::get_if<MoveCharacter>(&message)) {
-        // Ignore invalid positions.
-        if (ActivePlayer* active = find_player_in_seat(client, move->seat);
-            active != nullptr && is_in_world(move->feet) &&
-            has_permission(client, move->seat, account::kAdmin)) {
-            move_player(*active, move->feet);
-        }
+    std::visit([&](const auto& each) { this->handle(client, each); }, message);
+}
+
+void Host::handle(session::ClientId client, const ListCharacters& list) {
+    const std::optional<account::Account> account = get_account(client, list.seat);
+    server_->send(client, CharacterList{
+                              .seat = list.seat,
+                              .characters = account ? load_characters(*account)
+                                                    : std::vector<CharacterInfo>(),
+                          });
+}
+
+void Host::handle(session::ClientId client, const Leave& leave) {
+    remove_player(client, leave.seat);
+}
+
+void Host::handle(session::ClientId client, const SetMode& set) {
+    // Only admins may do this, also in the host's own program.
+    if (ActivePlayer* active = find_player_in_seat(client, set.seat);
+        active != nullptr && simulation_->has_character(active->character) &&
+        has_permission(client, set.seat, account::kAdmin)) {
+        const unsigned modes = simulation_->get_character(active->character).modes;
+        const unsigned mask = set.mode & unsigned{sim::kFlying};
+        set_modes(active->character,
+                  static_cast<std::uint8_t>(set.on ? modes | mask : modes & ~mask));
     }
 }
 
-void Host::join_player(session::ClientId client, const Join& request) {
+void Host::handle(session::ClientId client, const AskCharacter& ask) {
+    ActivePlayer* active = find_player_in_seat(client, ask.seat);
+    if (active == nullptr || !simulation_->has_character(active->character)) {
+        return;
+    }
+    // Another machine may send anything, so only valid requests go further.
+    if (simulation_->send_request(active->character, ask.name, ask.values)) {
+        report_change(
+            RequestMade{
+                .character = active->character,
+                .name = ask.name,
+                .values = ask.values,
+            },
+            std::vector{get_character_column(active->character)});
+    } else if (!std::exchange(clients_[client].sent_invalid_request, true)) {
+        logging::log_warning(kLog, "ignoring invalid requests from client {}", client);
+    }
+}
+
+void Host::handle(session::ClientId client, const MoveCharacter& move) {
+    // Ignore invalid positions.
+    if (ActivePlayer* active = find_player_in_seat(client, move.seat);
+        active != nullptr && is_in_world(move.feet) &&
+        has_permission(client, move.seat, account::kAdmin)) {
+        move_player(*active, move.feet);
+    }
+}
+
+void Host::handle(session::ClientId client, const Join& request) {
     const std::vector<CharacterInfo> all = load_characters();
     const auto find_character = [&](sim::CharacterId number) {
         return std::ranges::find(all, number, &CharacterInfo::number);

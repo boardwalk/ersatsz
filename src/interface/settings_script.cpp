@@ -11,21 +11,35 @@
 #include <ranges>
 #include <string>
 #include <utility>
+#include <variant>
 
 namespace interface {
 
 namespace {
 
-void push_value(lua_State* L, const settings::Value& value) {
-    if (const double* number = std::get_if<double>(&value.content)) {
-        lua_pushnumber(L, *number);
-    } else if (const bool* boolean = std::get_if<bool>(&value.content)) {
-        lua_pushboolean(L, *boolean ? 1 : 0);
-    } else if (const std::string* text = std::get_if<std::string>(&value.content)) {
-        lua_pushlstring(L, text->data(), text->size());
-    } else {
+struct ValuePusher {
+    lua_State* L;
+
+    void operator()(double number) const {
+        lua_pushnumber(L, number);
+    }
+    void operator()(bool boolean) const {
+        lua_pushboolean(L, boolean ? 1 : 0);
+    }
+    void operator()(const std::string& text) const {
+        lua_pushlstring(L, text.data(), text.size());
+    }
+    // Key bindings are lists, and have a screen of their own.
+    void operator()(const settings::Value::Texts& /*texts*/) const {
         lua_pushnil(L);
     }
+    void operator()(const settings::Value::Other& /*other*/) const {
+        lua_pushnil(L);
+    }
+};
+
+void push_value(lua_State* L, const settings::Value& value) {
+    std::visit(ValuePusher{L}, value.content);
 }
 
 const char* get_kind_name(settings::Description::Kind kind) {

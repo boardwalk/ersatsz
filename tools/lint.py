@@ -169,7 +169,7 @@ LINE_CEILINGS = {
     "assets/interface/ui.luau": 1650,
     "src/game/host.cpp": 1250,
     "src/client/seat.cpp": 1100,
-    "src/interface/host.cpp": 1150,
+    "src/interface/host.cpp": 1100,
     "src/land/map_land.cpp": 1150,
 }
 # A ceiling must come down once a file is this far below it.

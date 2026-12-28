@@ -63,7 +63,7 @@ record::Value make_command_list() {
         make_examples(std::make_index_sequence<std::variant_size_v<AdminCommand>>()));
 }
 
-void Host::handle_command(session::ClientId client, const Command& message) {
+void Host::handle(session::ClientId client, const Command& message) {
     const auto run = [&] -> CommandResult {
         if (!has_permission(client, message.seat, account::kAdmin)) {
             return std::unexpected("only admins can send commands");

@@ -1,6 +1,7 @@
 #include "interface/host.h"
 
 #include "files/files.h"
+#include "interface/script_values.h"
 #include "interface/settings_script.h"
 #include "logging/logging.h"
 #include "record/fields.h"
@@ -166,94 +167,6 @@ constexpr std::array kEventKinds{
 const EventKind* find_event_kind(std::string_view kind) {
     const auto* found = std::ranges::find(kEventKinds, kind, &EventKind::kind);
     return found == kEventKinds.end() ? nullptr : found;
-}
-
-// Empty fields are left out.
-// NOLINTNEXTLINE(misc-no-recursion): a value is made of values.
-void push_value(lua_State* L, const record::Value& value) {
-    luaL_checkstack(L, 4, "a value is nested too deeply to pass to a script");
-    if (const bool* boolean = value.get_if<bool>()) {
-        lua_pushboolean(L, *boolean ? 1 : 0);
-    } else if (const auto* unsigned_number = value.get_if<std::uint64_t>()) {
-        lua_pushnumber(L, static_cast<double>(*unsigned_number));
-    } else if (const auto* signed_number = value.get_if<std::int64_t>()) {
-        lua_pushnumber(L, static_cast<double>(*signed_number));
-    } else if (const auto* float_number = value.get_if<float>()) {
-        lua_pushnumber(L, static_cast<double>(*float_number));
-    } else if (const auto* double_number = value.get_if<double>()) {
-        lua_pushnumber(L, *double_number);
-    } else if (const auto* text = value.get_if<std::string>()) {
-        lua_pushlstring(L, text->data(), text->size());
-    } else if (const auto* bytes = value.get_if<record::Bytes>()) {
-        lua_pushlstring(L, bytes->bytes.data(), bytes->bytes.size());
-    } else if (const auto* list = value.get_if<record::List>()) {
-        lua_createtable(L, static_cast<int>(list->items.size()), 0);
-        for (const auto& [index, item] : std::views::enumerate(list->items)) {
-            push_value(L, item);
-            lua_rawseti(L, -2, static_cast<int>(index) + 1);
-        }
-    } else if (const auto* map = value.get_if<record::Map>()) {
-        lua_createtable(L, 0, static_cast<int>(map->get_fields().size()));
-        for (const auto& [name, field] : map->get_fields()) {
-            if (field.get_if<record::Null>() == nullptr) {
-                push_value(L, field);
-                lua_setfield(L, -2, name.c_str());
-            }
-        }
-    } else {
-        lua_pushnil(L);
-    }
-}
-
-// A table with a first item becomes a list, and any other table a map.
-// NOLINTNEXTLINE(misc-no-recursion): a value is made of values.
-record::Value read_value(lua_State* L, int index, int depth = 0) {
-    constexpr int kDeepest = 8;
-    constexpr double kMostWhole = 9007199254740992.0;
-    const int absolute = lua_absindex(L, index);
-    switch (lua_type(L, absolute)) {
-    case LUA_TBOOLEAN:
-        return record::Value(lua_toboolean(L, absolute) != 0);
-    case LUA_TNUMBER: {
-        const double number = lua_tonumber(L, absolute);
-        if (number != std::floor(number) || std::abs(number) > kMostWhole) {
-            return record::Value(number);
-        }
-        return number < 0.0 ? record::Value(static_cast<std::int64_t>(number))
-                            : record::Value(static_cast<std::uint64_t>(number));
-    }
-    case LUA_TSTRING: {
-        std::size_t size = 0;
-        const char* text = lua_tolstring(L, absolute, &size);
-        return record::Value(std::string(text, size));
-    }
-    case LUA_TTABLE:
-        break;
-    default:
-        return {};
-    }
-    if (depth >= kDeepest) {
-        return {};
-    }
-    luaL_checkstack(L, 4, "a value from a script is nested too deeply");
-    if (const int count = lua_objlen(L, absolute); count > 0) {
-        record::List list;
-        for (int i = 1; i <= count; ++i) {
-            lua_rawgeti(L, absolute, i);
-            list.items.push_back(read_value(L, -1, depth + 1));
-            lua_pop(L, 1);
-        }
-        return record::Value(std::move(list));
-    }
-    record::Map map;
-    lua_pushnil(L);
-    while (lua_next(L, absolute) != 0) {
-        if (lua_type(L, -2) == LUA_TSTRING) {
-            map.set(lua_tostring(L, -2), read_value(L, -1, depth + 1));
-        }
-        lua_pop(L, 1);
-    }
-    return record::Value(std::move(map));
 }
 
 // Sets `request` if the name and the fields match this type.

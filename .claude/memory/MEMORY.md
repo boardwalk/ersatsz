@@ -86,3 +86,4 @@
 - [Sharding](sharding.md) — 2026-12-27: several server processes for one world, to carry more load than one machine; the user's answers (one datacentre, a dead shard may stop the world, no front door without a reason), the options I gave, the limits measured; turns on threads and the world-sized loops removed the same day; no shard built
 - [Send rate](send-rate.md) — 2026-12-28: the host sends packets 20 times a second (saved with the world, command `set_send_rate`), ticks tell only changed inputs; coarser inputs off the table; other players' cameras no longer sent, a client records its own; the client's own packets still open
 - [Defaults for players](defaults-for-players.md) — 2026-12-28: default settings are what a player should get; developer aids start off
+- [Handling variants](handling-variants.md) — 2026-12-28: `std::visit` with a case for each type where all must be handled, `get_if` where only some matter; not checked by lint

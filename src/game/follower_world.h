@@ -55,7 +55,19 @@ public:
     }
 
 private:
-    [[nodiscard]] bool put_place(const PlaceAdded& sited);
+    // One for each type of change, or apply_change does not compile.
+    [[nodiscard]] bool apply(const CharacterAdded& change);
+    [[nodiscard]] bool apply(const CharacterRemoved& change);
+    [[nodiscard]] bool apply(const ContentsAdded& change);
+    [[nodiscard]] bool apply(const PartitionMessage& change);
+    [[nodiscard]] bool apply(const RequestMade& change);
+    [[nodiscard]] bool apply(const PlaceComing& change);
+    [[nodiscard]] bool apply(const PlaceAdded& sited);
+    [[nodiscard]] bool apply(const PlaceRemoved& change);
+    [[nodiscard]] bool apply(const ModesSet& change);
+    [[nodiscard]] bool apply(const IdsGranted& change);
+    [[nodiscard]] bool apply(const ScriptsSwitched& change);
+    [[nodiscard]] bool apply(const ClockSet& change);
     void update_places(const std::vector<world::Area>& changed);
     [[nodiscard]] bool replace_scripts(script::Version version);
 

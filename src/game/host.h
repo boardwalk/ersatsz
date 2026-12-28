@@ -177,10 +177,21 @@ private:
                                                               Seat seat) const;
     [[nodiscard]] bool has_permission(session::ClientId client, Seat seat,
                                       std::string_view flag) const;
-    void log_in(session::ClientId client, const Login& login);
     void save_account(const account::Account& account);
     using CommandResult = std::expected<record::Value, std::string>;
-    void handle_command(session::ClientId client, const Command& message);
+    // One for each type of message, or handle_message does not compile.
+    void handle(session::ClientId client, const ListCharacters& list);
+    void handle(session::ClientId client, const Join& request);
+    void handle(session::ClientId client, const Leave& leave);
+    void handle(session::ClientId client, const SetMode& set);
+    void handle(session::ClientId client, const MoveCharacter& move);
+    void handle(session::ClientId client, const AskCharacter& ask);
+    void handle(session::ClientId client, const Login& login);
+    void handle(session::ClientId client, const Command& message);
+    // The server keeps these to itself.
+    static void handle(session::ClientId /*client*/, const session::Input& /*input*/) {}
+    static void handle(session::ClientId /*client*/, const session::Follow& /*follow*/) {}
+    static void handle(session::ClientId /*client*/, const session::FollowProgress& /*progress*/) {}
     [[nodiscard]] static CommandResult run_command(const ListCommands& list);
     [[nodiscard]] CommandResult run_command(const SetTickRate& set);
     [[nodiscard]] CommandResult run_command(const SetSendRate& set);
@@ -200,7 +211,6 @@ private:
     [[nodiscard]] ActivePlayer* find_player_in_seat(session::ClientId client, Seat seat);
     [[nodiscard]] std::vector<CharacterInfo> load_characters() const;
     [[nodiscard]] std::vector<CharacterInfo> load_characters(const account::Account& account) const;
-    void join_player(session::ClientId client, const Join& request);
     // Tells followers about a change. `touched` is every column it involves,
     // or nothing if all followers need it.
     void report_change(Change change, std::optional<std::vector<PartId>> touched);

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string_view>
+#include <variant>
 
 namespace bindings {
 
@@ -203,6 +204,23 @@ std::string make_four_label(const FourButtons& four, SDL_GamepadType type) {
     return label;
 }
 
+struct InputLabeler {
+    SDL_GamepadType type;
+
+    std::string operator()(Button button) const {
+        return make_label(button, type);
+    }
+    std::string operator()(Stick stick) const {
+        return stick == Stick::Left ? "Left stick" : "Right stick";
+    }
+    std::string operator()(const FourButtons& four) const {
+        return make_four_label(four, type);
+    }
+    std::string operator()(Motion /*motion*/) const {
+        return "move mouse";
+    }
+};
+
 } // namespace
 
 std::string make_sentence(std::string_view name) {
@@ -234,15 +252,7 @@ std::string make_label(const Binding& binding, SDL_GamepadType type) {
     for (const Button button : binding.modifiers) {
         label += make_label(button, type) + " + ";
     }
-    if (const Button* button = std::get_if<Button>(&binding.input)) {
-        label += make_label(*button, type);
-    } else if (const Stick* stick = std::get_if<Stick>(&binding.input)) {
-        label += *stick == Stick::Left ? "Left stick" : "Right stick";
-    } else if (const FourButtons* four = std::get_if<FourButtons>(&binding.input)) {
-        label += make_four_label(*four, type);
-    } else {
-        label += "move mouse";
-    }
+    label += std::visit(InputLabeler{type}, binding.input);
     if (binding.press_kind == PressKind::Tap) {
         label += " (tap)";
     } else if (binding.press_kind == PressKind::Hold) {

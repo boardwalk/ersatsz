@@ -16,6 +16,7 @@
 #include <optional>
 #include <ranges>
 #include <utility>
+#include <variant>
 
 namespace sim {
 
@@ -559,47 +560,61 @@ void Objects::remove_cycles() {
 }
 
 // A turn may only change objects near it that no earlier turn has changed.
-bool Objects::can_apply(const TurnRequests& turn) const {
+struct Objects::RequestChecker {
+    const Objects& objects;
+    world::Sector column;
     // Objects that the turn makes can hold ones that it makes later.
     std::vector<ObjectId> created;
-    const auto can_change = [&](ObjectId id) {
-        return find_object(id) != nullptr && is_present(id) && !changed_.contains(id) &&
-               is_within_reach(turn.column, id);
-    };
-    // Only the host takes a player's character out of the world.
-    const auto can_move = [&](ObjectId id) { return can_change(id) && !is_character(id); };
-    const auto can_hold = [&](ObjectId id) {
-        return (is_present(id) && is_within_reach(turn.column, id)) ||
-               std::ranges::find(created, id) != created.end();
-    };
-    const auto is_near = [&](const world::Position& position) {
-        return is_same_or_beside(turn.column, get_column(world::normalize(position)));
-    };
-    const auto can_give = [&](const Give& give) {
+
+    bool operator()(const SetValue& set) const {
+        return !set.id || can_change(set.id);
+    }
+    bool operator()(const Give& give) const {
+        if (!can_move(give.id)) {
+            return false;
+        }
         if (const ObjectId* to = std::get_if<ObjectId>(&give.destination)) {
-            return *to != give.id && can_hold(*to) && !has_inside(give.id, *to);
+            return *to != give.id && can_hold(*to) && !objects.has_inside(give.id, *to);
         }
         return is_near(std::get<world::Position>(give.destination));
-    };
-    const auto can_run = [&](const auto& step) {
-        if (const SetValue* change = std::get_if<SetValue>(&step)) {
-            return !change->id || can_change(change->id);
-        }
-        if (const Give* give = std::get_if<Give>(&step)) {
-            return can_move(give->id) && can_give(*give);
-        }
-        if (const Destroy* destroyed = std::get_if<Destroy>(&step)) {
-            return can_move(destroyed->id);
-        }
-        if (const Object* object = std::get_if<Object>(&step)) {
-            const bool allowed =
-                object->owner ? can_hold(object->owner) : is_near(object->position);
-            created.push_back(object->id);
-            return allowed;
-        }
+    }
+    bool operator()(const Destroy& destroyed) const {
+        return can_move(destroyed.id);
+    }
+    bool operator()(const Object& object) {
+        const bool allowed = object.owner ? can_hold(object.owner) : is_near(object.position);
+        created.push_back(object.id);
+        return allowed;
+    }
+    // Messages are always allowed.
+    bool operator()(const ObjectMessage& /*message*/) const {
         return true;
-    };
-    return std::ranges::all_of(turn.requests, can_run);
+    }
+    bool operator()(const WorldMessage& /*message*/) const {
+        return true;
+    }
+
+    [[nodiscard]] bool can_change(ObjectId id) const {
+        return objects.find_object(id) != nullptr && objects.is_present(id) &&
+               !objects.changed_.contains(id) && objects.is_within_reach(column, id);
+    }
+    // Only the host takes a player's character out of the world.
+    [[nodiscard]] bool can_move(ObjectId id) const {
+        return can_change(id) && !is_character(id);
+    }
+    [[nodiscard]] bool can_hold(ObjectId id) const {
+        return (objects.is_present(id) && objects.is_within_reach(column, id)) ||
+               std::ranges::contains(created, id);
+    }
+    [[nodiscard]] bool is_near(const world::Position& position) const {
+        return is_same_or_beside(column, get_column(world::normalize(position)));
+    }
+};
+
+bool Objects::can_apply(const TurnRequests& turn) const {
+    RequestChecker checker{.objects = *this, .column = turn.column, .created = {}};
+    return std::ranges::all_of(turn.requests,
+                               [&](const auto& step) { return std::visit(checker, step); });
 }
 
 void Objects::give(const Give& given) {
@@ -624,31 +639,44 @@ void Objects::give(const Give& given) {
     changed_.insert(given.id);
 }
 
-void Objects::apply(TurnRequests turn) {
-    for (auto& step : turn.requests) {
-        if (SetValue* change = std::get_if<SetValue>(&step)) {
-            if (!change->id) {
-                set_value(columns_[turn.column].values, change->name, std::move(change->value));
-            } else if (Object* found = find_object(change->id)) {
-                set_value(found->values, change->name, std::move(change->value));
-                changed_.insert(change->id);
-            }
-        } else if (const Give* given = std::get_if<Give>(&step)) {
-            give(*given);
-        } else if (const Destroy* destroyed = std::get_if<Destroy>(&step)) {
-            destroy(destroyed->id);
-            changed_.insert(destroyed->id);
-        } else if (Object* created = std::get_if<Object>(&step)) {
-            insert(std::move(*created));
-        } else if (ObjectMessage* message = std::get_if<ObjectMessage>(&step)) {
-            if (const std::optional<world::Sector> column = find_column(message->to);
-                column && *column != turn.column) {
-                crossings_.emplace_back(turn.column, *column);
-            }
-            sent_messages_.push_back(std::move(*message));
-        } else if (WorldMessage* sent = std::get_if<WorldMessage>(&step)) {
-            world_messages_.push_back(std::move(sent->message));
+struct Objects::RequestApplier {
+    Objects& objects;
+    world::Sector column;
+
+    void operator()(SetValue& set) const {
+        if (!set.id) {
+            set_value(objects.columns_[column].values, set.name, std::move(set.value));
+        } else if (Object* found = objects.find_object(set.id)) {
+            set_value(found->values, set.name, std::move(set.value));
+            objects.changed_.insert(set.id);
         }
+    }
+    void operator()(const Give& given) const {
+        objects.give(given);
+    }
+    void operator()(const Destroy& destroyed) const {
+        objects.destroy(destroyed.id);
+        objects.changed_.insert(destroyed.id);
+    }
+    void operator()(Object& created) const {
+        objects.insert(std::move(created));
+    }
+    void operator()(ObjectMessage& message) const {
+        if (const std::optional<world::Sector> to = objects.find_column(message.to);
+            to && *to != column) {
+            objects.crossings_.emplace_back(column, *to);
+        }
+        objects.sent_messages_.push_back(std::move(message));
+    }
+    void operator()(WorldMessage& sent) const {
+        objects.world_messages_.push_back(std::move(sent.message));
+    }
+};
+
+void Objects::apply(TurnRequests turn) {
+    const RequestApplier applier{.objects = *this, .column = turn.column};
+    for (auto& step : turn.requests) {
+        std::visit(applier, step);
     }
 }
 
