@@ -30,14 +30,18 @@ bool is_typing(const interface::Host* host, const SDL_Event& event) {
             event.key.key != SDLK_DELETE);
 }
 
-// Returns whether the interface used the event.
-bool send_to_interface(interface::Host* host, const Stage& stage, const SDL_Event& event) {
-    if (host == nullptr || !stage.can_interface_take(event)) {
-        return false;
-    }
-    const std::optional<interface::Event> given =
-        convert_event(event, 1.0F / kInterfaceScale.get());
-    return given && host->handle_event(*given);
+bindings::MenuPad::Send make_sender(interface::Host* host, const Stage& stage) {
+    return [host, &stage](const SDL_Event& event, bool repeated) {
+        if (host == nullptr || !stage.can_interface_take(event)) {
+            return false;
+        }
+        std::optional<interface::Event> given = convert_event(event, 1.0F / kInterfaceScale.get());
+        if (!given) {
+            return false;
+        }
+        given->repeated = given->repeated || repeated;
+        return host->handle_event(*given);
+    };
 }
 
 // Saves the setting too.
@@ -53,6 +57,8 @@ void set_fullscreen(bool on) {
 } // namespace
 
 SDL_Window* open_window() {
+    // Steam would open its own keyboard over ours for any text field.
+    SDL_SetHintWithPriority(SDL_HINT_ENABLE_STEAM_SCREEN_KEYBOARD, "0", SDL_HINT_OVERRIDE);
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         return nullptr;
     }
@@ -121,6 +127,11 @@ bool WindowControls::handle_event(interface::Host* host, const Stage& stage, con
     return taken;
 }
 
+bool WindowControls::send_to_interface(interface::Host* host, const Stage& stage,
+                                       const SDL_Event& event, bool taken) {
+    return menu_pad_.handle(event, taken, make_sender(host, stage));
+}
+
 void WindowControls::update(interface::Host* host, const Stage& stage, timing::Time now,
                             WindowRequests& requests) {
     for (auto& [number, device] : devices_) {
@@ -129,6 +140,7 @@ void WindowControls::update(interface::Host* host, const Stage& stage, timing::T
             player->finish_tick();
         }
     }
+    menu_pad_.update(now, make_sender(host, stage));
 }
 
 bool WindowControls::handle_presses(interface::Host* host, const Stage& stage,
@@ -149,8 +161,12 @@ bool WindowControls::handle_presses(interface::Host* host, const Stage& stage,
         } else if ((press.action == &kSelect || press.action == &kGoBack ||
                     press.action == &kToggleMenu || press.action == &kToggleInventory) &&
                    host != nullptr && stage.can_interface_take(device.last_event)) {
-            used = host->handle_event(
-                       {.kind = "action", .name = press.action->get_key(), .text = ""}) ||
+            used = host->handle_event({
+                       .kind = "action",
+                       .name = press.action->get_key(),
+                       .text = "",
+                       .pad = bindings::get_device(device.last_event) != bindings::kKeyboard,
+                   }) ||
                    used;
         }
     }
@@ -174,9 +190,9 @@ WindowRequests handle_events(interface::Host* host, const Stage& stage, WindowCo
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         bindings::convert_event_time(event, clock_offset);
-        const bool used =
-            editor.handle(event) || (!controls.handle_event(host, stage, event, requests) &&
-                                     send_to_interface(host, stage, event));
+        const bool taken =
+            editor.handle(event) || controls.handle_event(host, stage, event, requests);
+        const bool used = controls.send_to_interface(host, stage, event, taken);
         if (event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
             event.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
             requests.display_changed = true;

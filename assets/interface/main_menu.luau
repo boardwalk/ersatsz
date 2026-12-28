@@ -28,10 +28,13 @@ local function set_page(to: string)
     window.title = if to == "host" then "Host a server" elseif to == "connect" then "Connect to a server" else "ersatsz"
 end
 
+-- Going back selects the choice that opened the page.
 local function open_page(to: string)
+    local from = page
     set_page(to)
     told = ""
     window:refresh()
+    window:focus_first(from)
 end
 
 local function make_back_button(): ui.Node
@@ -45,6 +48,7 @@ local function make_back_button(): ui.Node
 end
 
 local function make_field_row(words: string, field: ui.Node): ui.Node
+    field.label = words
     return ui.row({ gap = 8, ui.text({ words, width = 90, color = ui.theme.dim }), field })
 end
 
@@ -200,6 +204,7 @@ function menu.update(given: host.Menu?, away: boolean)
     end
     -- The address is left out, since the field has it as the player types.
     if shown == nil or given.told ~= shown.told or given.busy ~= shown.busy then
+        local turned = shown ~= nil and given.busy ~= shown.busy
         shown = given
         told = given.told
         busy = given.busy
@@ -212,6 +217,9 @@ function menu.update(given: host.Menu?, away: boolean)
         end
         if window:is_open() then
             window:refresh()
+            if turned then
+                window:focus_first("go")
+            end
         end
     end
     if away then

@@ -3,6 +3,7 @@
 
 local host = require("@host")
 local characters = require("@game/interface/characters")
+local measuring = require("@game/interface/measuring")
 local types = require("@game/interface/ui_types")
 
 export type Color = types.Color
@@ -68,41 +69,6 @@ local focus_shown = false
 -- True if the mouse was used last, and not a key or the gamepad.
 local pointing = false
 local mouse_x: number?, mouse_y: number? = nil, nil
-
--- ---- Measuring ----
-
-local widths: { [number]: { [string]: number } } = {}
-local widths_count = 0
-local lines: { [number]: { ascent: number, descent: number } } = {}
-
-function ui.measure(words: string, size: number): number
-    if widths_count > 4096 then
-        widths, widths_count = {}, 0
-    end
-    local at_size = widths[size]
-    if not at_size then
-        at_size = {}
-        widths[size] = at_size
-    end
-    local width = at_size[words]
-    if not width then
-        width = host.measure(words, size)
-        at_size[words] = width
-        widths_count += 1
-    end
-    return width
-end
-
--- Returns how far a line reaches above its baseline and below it.
-local function get_line_metrics(size: number): (number, number)
-    local line = lines[size]
-    if not line then
-        local ascent, descent = host.get_metrics(size)
-        line = { ascent = ascent, descent = descent }
-        lines[size] = line
-    end
-    return line.ascent, line.descent
-end
 
 -- ---- Widgets ----
 
@@ -195,13 +161,13 @@ end
 local measurers: { [string]: (Node) -> (number, number) } = {}
 
 local function get_line_height(size: number): number
-    local ascent, descent = get_line_metrics(size)
+    local ascent, descent = measuring.get_line_metrics(size)
     return math.ceil(ascent + descent)
 end
 
 measurers.text = function(node: Node): (number, number)
     local size = node.size or ui.theme.text.size
-    local words_width = ui.measure(node.text, size)
+    local words_width = measuring.measure(node.text, size)
     node.words_width = words_width
     return node.width or math.ceil(words_width), node.height or get_line_height(size)
 end
@@ -396,7 +362,7 @@ end
 
 -- Centred on the node's height.
 local function draw_words(text: string, x: number, node: Node, size: number, color: Color, effects: host.Effects?)
-    local ascent, descent = get_line_metrics(size)
+    local ascent, descent = measuring.get_line_metrics(size)
     local baseline = node.y + (node.h - ascent - descent) / 2 + ascent
     host.draw_text(x, baseline, text, size, color, effects)
 end
@@ -412,6 +378,8 @@ local function get_control_color(node: Node): Color
     local theme, state = ui.theme.control, node.state
     if node.disabled then
         return theme.disabled
+    elseif node.lit then
+        return ui.theme.accent
     elseif state.pressed then
         return theme.pressed
     elseif state.hovered then
@@ -488,6 +456,15 @@ end
 local LEFT: { [string]: boolean } = { left = true, dpad_left = true }
 local RIGHT: { [string]: boolean } = { right = true, dpad_right = true }
 
+-- The state of the widget that had the focus when the held button was pressed.
+local pressed_on: State? = nil
+
+-- True for the repeats of a button that was pressed to get to the widget. They must
+-- not change its value.
+local function is_arriving(node: Node, e: host.Event): boolean
+    return (e.kind == "key_down" or e.kind == "pad_down") and e.repeated and pressed_on ~= node.state
+end
+
 -- Returns -1 for left, 1 for right and 0 for anything else.
 local function get_direction(e: host.Event): number
     local name = if e.kind == "key_down" then e.name elseif e.kind == "pad_down" then e.name else nil
@@ -502,14 +479,14 @@ end
 
 measurers.button = function(node: Node): (number, number)
     local theme = ui.theme.control
-    local width = ui.measure(node.text, get_text_size(node)) + 2 * theme.pad
+    local width = measuring.measure(node.text, get_text_size(node)) + 2 * theme.pad
     return node.width or math.max(theme.least, math.ceil(width)), node.height or theme.height
 end
 
 drawers.button = function(node: Node)
     fill(node.x, node.y, node.w, node.h, get_control_color(node))
     local size = get_text_size(node)
-    draw_words(node.text, node.x + (node.w - ui.measure(node.text, size)) / 2, node, size, get_text_color(node))
+    draw_words(node.text, node.x + (node.w - measuring.measure(node.text, size)) / 2, node, size, get_text_color(node))
     show_focus(node)
 end
 
@@ -526,7 +503,7 @@ end
 
 measurers.checkbox = function(node: Node): (number, number)
     local theme = ui.theme.checkbox
-    local width = theme.box + theme.gap + ui.measure(node.text, get_text_size(node))
+    local width = theme.box + theme.gap + measuring.measure(node.text, get_text_size(node))
     return node.width or math.ceil(width), node.height or math.max(theme.box, get_line_height(get_text_size(node)))
 end
 
@@ -593,6 +570,8 @@ function ui.slider(props: SliderProps?): Node
         local way = get_direction(e)
         if way == 0 or node.disabled then
             return false
+        elseif is_arriving(node, e) then
+            return true
         end
         local least, most = node.min or 0, node.max or 1
         local given = node.key_step or node.step or 0
@@ -651,6 +630,8 @@ function ui.menu(props: MenuProps?): Node
         local way = get_direction(e)
         if way == 0 or node.click_only then
             return false
+        elseif is_arriving(node, e) then
+            return true
         end
         step_choice(way)
         return true
@@ -662,7 +643,7 @@ measurers.menu = function(node: Node): (number, number)
     local theme = ui.theme.menu
     local widest = 0
     for _, choice in node.choices or {} do
-        widest = math.max(widest, ui.measure(choice, get_text_size(node)))
+        widest = math.max(widest, measuring.measure(choice, get_text_size(node)))
     end
     return node.width or math.max(theme.least, math.ceil(widest) + 2 * theme.arrow), node.height or ui.theme.control.height
 end
@@ -672,9 +653,9 @@ drawers.menu = function(node: Node)
     fill(node.x, node.y, node.w, node.h, get_control_color(node))
     local size, color = get_text_size(node), get_text_color(node)
     local choice = (node.choices or {})[node.selected or 1] or ""
-    draw_words("‹", node.x + (theme.arrow - ui.measure("‹", size)) / 2, node, size, color)
-    draw_words("›", node.x + node.w - (theme.arrow + ui.measure("›", size)) / 2, node, size, color)
-    draw_words(choice, node.x + (node.w - ui.measure(choice, size)) / 2, node, size, color)
+    draw_words("‹", node.x + (theme.arrow - measuring.measure("‹", size)) / 2, node, size, color)
+    draw_words("›", node.x + node.w - (theme.arrow + measuring.measure("›", size)) / 2, node, size, color)
+    draw_words(choice, node.x + (node.w - measuring.measure(choice, size)) / 2, node, size, color)
     show_focus(node)
 end
 
@@ -725,7 +706,7 @@ measurers.picker = function(node: Node): (number, number)
     local choices = node.choices or {}
     local widest = 0
     for _, choice in choices do
-        widest = math.max(widest, ui.measure(choice, get_text_size(node)))
+        widest = math.max(widest, measuring.measure(choice, get_text_size(node)))
     end
     return node.width or math.ceil(widest) + 2 * theme.pad, node.height or #choices * theme.height
 end
@@ -733,7 +714,7 @@ end
 drawers.picker = function(node: Node)
     local theme = ui.theme.control
     local size = get_text_size(node)
-    local ascent, descent = get_line_metrics(size)
+    local ascent, descent = measuring.get_line_metrics(size)
     local under = if node.state.hovered and mouse_y then get_picker_index(node, mouse_y) else nil
     for i, choice in node.choices or {} do
         local top = node.y + (i - 1) * theme.height
@@ -778,14 +759,12 @@ function ui.field(props: FieldProps?): Node
         if node.state.edit == nil then
             node.state.edit, node.state.cursor = node.text, #node.text
             node.state.all = node.select_all
-            host.set_text_input(true)
         end
     end
     node.blur = function()
         local state = node.state
         local text = state.edit
         state.edit, state.cursor, state.offset, state.all = nil, nil, nil, nil
-        host.set_text_input(false)
         if text ~= nil then
             -- The field keeps the text even if its maker does nothing with it.
             node.text = text
@@ -799,7 +778,6 @@ function ui.field(props: FieldProps?): Node
         local text, cursor = state.edit or node.text, state.cursor or #node.text
         if state.edit == nil then
             state.edit, state.cursor = text, cursor
-            host.set_text_input(true)
         end
         if state.all and (e.kind == "text" or (e.kind == "key_down" and REPLACES[e.name])) then
             state.all = nil
@@ -836,12 +814,19 @@ function ui.field(props: FieldProps?): Node
     return node
 end
 
+-- Shows what is typed in a field, and takes no input itself.
+function ui.echo(field: Node, width: number): Node
+    local node = make_node("field", { text = field.text, secret = field.secret, width = width })
+    node.shows = field
+    return node
+end
+
 measurers.field = function(node: Node): (number, number)
     return node.width or ui.theme.field.width, node.height or ui.theme.control.height
 end
 
 drawers.field = function(node: Node)
-    local theme, state = ui.theme.field, node.state
+    local theme, state = ui.theme.field, (node.shows or node).state
     fill(node.x, node.y, node.w, node.h, theme.ground)
     local edit = state.edit
     draw_border(node.x, node.y, node.w, node.h, 1, if edit ~= nil then ui.theme.accent else get_control_color(node))
@@ -854,22 +839,22 @@ drawers.field = function(node: Node)
         before = string.rep("*", utf8.len(before) or #before)
     end
     local room = node.w - 2 * pad
-    local offset = state.offset or 0
+    local offset = node.state.offset or 0
     local cursor_x = 0
     if edit ~= nil then
-        cursor_x = ui.measure(before, size)
+        cursor_x = measuring.measure(before, size)
         -- Scrolled so that the cursor is in the box.
         offset = math.max(0, math.clamp(offset, cursor_x - room + theme.cursor, cursor_x))
-        state.offset = offset
+        node.state.offset = offset
     end
     host.clip(node.x + pad, node.y, node.x + node.w - pad, node.y + node.h)
     if state.all then
-        fill(node.x + pad, node.y + 4, ui.measure(text, size), node.h - 8, theme.selected)
+        fill(node.x + pad, node.y + 4, measuring.measure(text, size), node.h - 8, theme.selected)
     end
     draw_words(text, node.x + pad - offset, node, size, get_text_color(node))
     host.unclip()
     if edit ~= nil and not state.all then
-        local ascent, descent = get_line_metrics(size)
+        local ascent, descent = measuring.get_line_metrics(size)
         local top = node.y + (node.h - ascent - descent) / 2
         fill(math.round(node.x + pad + cursor_x - offset), top, theme.cursor, ascent + descent, ui.theme.text.color)
     end
@@ -915,7 +900,7 @@ local function update_layout(self: Window)
     local w = self.width or (nw + 2 * pad)
     local h = self.height or (nh + 2 * pad + title)
     if self.title then
-        local least = ui.measure(self.title, theme.title.size) + 2 * pad + (if self.on_close then title else 0)
+        local least = measuring.measure(self.title, theme.title.size) + 2 * pad + (if self.on_close then title else 0)
         w = math.max(w, math.ceil(least))
     end
     local given_x, given_y = self.x, self.y
@@ -991,7 +976,7 @@ local function draw_window(self: Window)
         local bar = theme.title
         local height = self:get_title_height()
         fill(self.box_x, self.box_y, self.box_w, height, bar.ground)
-        local ascent, descent = get_line_metrics(bar.size)
+        local ascent, descent = measuring.get_line_metrics(bar.size)
         local baseline = self.box_y + (height - ascent - descent) / 2 + ascent
         host.draw_text(self.box_x + (self.pad or theme.pad), baseline, title, bar.size, ui.theme.text.color)
         if self.on_close then
@@ -1000,7 +985,7 @@ local function draw_window(self: Window)
                 fill(x, y, w, h, ui.theme.control.hovered)
             end
             local mark = "×"
-            host.draw_text(x + (w - ui.measure(mark, bar.size)) / 2, baseline, mark, bar.size, ui.theme.text.color)
+            host.draw_text(x + (w - measuring.measure(mark, bar.size)) / 2, baseline, mark, bar.size, ui.theme.text.color)
         end
     end
     draw(self.tree)
@@ -1027,6 +1012,7 @@ function ui.window(props: WindowProps): Window
         input = props.input,
         modal = props.modal,
         on_back = props.on_back,
+        keep_typing = props.keep_typing,
         order = nil,
         tree = make_node("space", nil),
         box_x = 0,
@@ -1371,6 +1357,9 @@ local PAD_MOVES: { [string]: { number } } = {
 
 local function handle_command(win: Window, e: host.Event)
     local node = find_focus_in(win)
+    if (e.kind == "key_down" or e.kind == "pad_down") and not e.repeated then
+        pressed_on = if node then node.state else nil
+    end
     if node and node.handle_key and node.handle_key(node, e) then
         return
     end
@@ -1498,7 +1487,8 @@ local function handle_mouse_down(e: host.MouseDown): boolean
     end
     local win = find_window(e.x, e.y)
     local typing = find_focus()
-    if typing and typing.typing and not (win and e.name == "left" and is_over(typing, e.x, e.y)) then
+    local keeps = win and (win.keep_typing or (typing and e.name == "left" and is_over(typing, e.x, e.y)))
+    if typing and typing.typing and not keeps then
         set_focus(nil)
     end
     if win == nil then
@@ -1526,16 +1516,26 @@ local function handle_mouse_up(e: host.MouseUp): boolean
     return true
 end
 
--- Leaves the text field in use as it was before, or else calls `on_back` of the
--- modal window. Returns false if there is neither.
-local function go_back(): boolean
+-- The text field with the focus, if there is one.
+function ui.get_typed(): Node?
     local field = find_focus()
-    if field and field.typing then
-        field.state.edit = nil
-        set_focus(nil)
-        return true
+    return if field and field.typing then field else nil
+end
+
+-- Undoes text that a field has not committed, or else calls `on_back` of the modal
+-- window. Returns false if there is neither.
+local function go_back(): boolean
+    local field, win = ui.get_typed(), find_modal()
+    if field then
+        local state = field.state
+        if field.on_commit and state.edit ~= nil and state.edit ~= field.text then
+            state.edit, state.cursor, state.all = field.text, #field.text, field.select_all
+            return true
+        elseif win == nil then
+            set_focus(nil)
+            return true
+        end
     end
-    local win = find_modal()
     if win and win.on_back then
         win.on_back(win)
     end
@@ -1564,6 +1564,9 @@ function ui.handle_event(e: host.Event): boolean
     local typing = find_focus()
     if typing and typing.typing and typing.handle_key then
         if e.kind == "key_down" or e.kind == "text" then
+            if e.kind == "key_down" and e.name == "tab" then
+                focus_shown = true
+            end
             typing.handle_key(typing, e)
             return true
         elseif e.kind == "key_up" then
@@ -1616,6 +1619,8 @@ function ui.draw(width: number, height: number)
         end
     end
     update_hover()
+    -- A refresh can take away the field that had the focus.
+    host.set_text_input(ui.get_typed() ~= nil)
     for _, win in get_draw_order() do
         win:draw()
     end

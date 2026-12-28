@@ -147,12 +147,12 @@ export type MouseMove = { kind: "mouse_move", x: number, y: number }
 export type MouseDown = { kind: "mouse_down", name: string, x: number, y: number }
 export type MouseUp = { kind: "mouse_up", name: string, x: number, y: number }
 export type Wheel = { kind: "wheel", x: number, y: number }
-export type KeyDown = { kind: "key_down", name: string, repeated: boolean, shift: boolean, ctrl: boolean, alt: boolean }
-export type KeyUp = { kind: "key_up", name: string, repeated: boolean, shift: boolean, ctrl: boolean, alt: boolean }
-export type PadDown = { kind: "pad_down", name: string }
+export type KeyDown = { kind: "key_down", name: string, shift: boolean, ctrl: boolean, alt: boolean, repeated: boolean }
+export type KeyUp = { kind: "key_up", name: string, shift: boolean, ctrl: boolean, alt: boolean, repeated: boolean }
+export type PadDown = { kind: "pad_down", name: string, repeated: boolean }
 export type PadUp = { kind: "pad_up", name: string }
 export type PadAxis = { kind: "pad_axis", name: string, value: number }
-export type Action = { kind: "action", name: string }
+export type Action = { kind: "action", name: string, pad: boolean }
 export type Text = { kind: "text", text: string }
 export type Event =
     MouseMove

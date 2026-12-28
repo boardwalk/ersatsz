@@ -2,6 +2,7 @@
 
 #include "bindings/bindings.h"
 #include "bindings/editor.h"
+#include "bindings/menu_pad.h"
 #include "client/interface_events.h"
 #include "client/stage.h"
 #include "interface/host.h"
@@ -39,7 +40,11 @@ public:
     bool handle_event(interface::Host* host, const Stage& stage, const SDL_Event& event,
                       WindowRequests& requests);
 
-    // Handles presses that need the button to be held for a while.
+    // Call for every event. Returns whether it was used.
+    bool send_to_interface(interface::Host* host, const Stage& stage, const SDL_Event& event,
+                           bool taken);
+
+    // Handles buttons that are held for a while.
     void update(interface::Host* host, const Stage& stage, timing::Time now,
                 WindowRequests& requests);
 
@@ -57,6 +62,7 @@ private:
                                WindowRequests& requests);
 
     std::map<bindings::Device, DeviceState> devices_;
+    bindings::MenuPad menu_pad_;
 };
 
 // Offers each event to the bindings editor, the window and the interface, and

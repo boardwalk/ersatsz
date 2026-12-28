@@ -10,6 +10,7 @@ local game_menu = require("@game/interface/game_menu")
 local health_bars = require("@game/interface/health_bars")
 local inventory_panel = require("@game/interface/inventory_panel")
 local join_panel = require("@game/interface/join_panel")
+local keyboard = require("@game/interface/keyboard")
 local main_menu = require("@game/interface/main_menu")
 local settings_panel = require("@game/interface/settings_panel")
 
@@ -120,6 +121,7 @@ local entry: host.Entry = {
         inventory_panel.update(given.inventory)
         join_panel.update(given.joining)
         main_menu.update(given.menu, away)
+        keyboard.update()
         ui.draw(width, height)
     end,
     event = function(e: host.Event): boolean
@@ -134,7 +136,7 @@ local entry: host.Entry = {
         elseif e.kind == "action" and e.name == "toggle_inventory" then
             return inventory_panel.close()
         end
-        return ui.handle_event(e)
+        return keyboard.handle_event(e) or ui.handle_event(e)
     end,
 }
 

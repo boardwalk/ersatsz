@@ -66,7 +66,12 @@ export type Node = {
     click_only: boolean?,
     secret: boolean?,
     select_all: boolean?,
+    label: string?,
     on_click: ((Node) -> ())?,
+    on_commit: ((string) -> ())?,
+    lit: boolean?,
+    -- The field that an echo shows.
+    shows: Node?,
     -- For widgets that take input: see docs/toolkit.md.
     focusable: boolean?,
     typing: boolean?,
@@ -161,6 +166,7 @@ export type ButtonProps = {
     text: string?,
     size: number?,
     color: Color?,
+    lit: boolean?,
 }
 export type CheckboxProps = {
     key: Key?,
@@ -254,6 +260,7 @@ export type FieldProps = {
     on_edit: ((string) -> ())?,
     secret: boolean?,
     select_all: boolean?,
+    label: string?,
 }
 
 export type WindowProps = {
@@ -272,6 +279,7 @@ export type WindowProps = {
     input: boolean?,
     modal: boolean?,
     on_back: ((Window) -> ())?,
+    keep_typing: boolean?,
 }
 export type Window = {
     view: (() -> Node)?,
@@ -289,6 +297,7 @@ export type Window = {
     input: boolean?,
     modal: boolean?,
     on_back: ((Window) -> ())?,
+    keep_typing: boolean?,
     -- Goes up with each window opened. Nil while it is closed.
     order: number?,
     tree: Node,

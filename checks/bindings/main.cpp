@@ -392,6 +392,7 @@ int run() {
     check_devices();
     check_layers();
     check_combined_bindings();
+    check_menu_pad();
     const check::Folder folder("bindingscheck");
     check_file(folder / "bindings.luau");
     check_editor(folder / "edited.luau");

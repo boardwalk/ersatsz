@@ -34,6 +34,7 @@ struct Event {
     bool shift = false;
     bool ctrl = false;
     bool alt = false;
+    bool pad = false; // from a gamepad
 };
 
 // Returns null if the object does not have the value.

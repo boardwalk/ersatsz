@@ -110,6 +110,19 @@ All of these can be changed under Controls in the menu, or in `bindings.luau`.
 | Full screen | F11 or Alt+Return | |
 | Screenshot | F12 | |
 
+In menus, the D-pad or the left stick moves, the bottom face button selects and the right one goes back. Selecting a text field with a gamepad opens a keyboard on the screen:
+
+| Button | Does |
+|---|---|
+| D-pad or left stick | Move between the keys |
+| Bottom face button | Type the key |
+| Left face button | Delete |
+| Top face button | Space |
+| Bumpers | Move the cursor |
+| Left trigger | Shift, for one letter; twice locks it |
+| Right trigger | Done: go on to the next field or button |
+| Right face button | Close the keyboard, and keep the text |
+
 Screenshots are saved to `screenshots` in the user's folder.
 
 Several people can play on one screen. The first can use the keyboard and every gamepad. To add another, choose Add a player in the menu and press something on the device they will use. Unplugging a player's gamepad makes them leave.

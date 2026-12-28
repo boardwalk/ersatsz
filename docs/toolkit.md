@@ -52,12 +52,12 @@ Every widget takes these:
 | `ui.list` | `gap = 0`, `max_height`, rows | Scrolls. `height` high, or as high as its rows up to `max_height`. |
 | `ui.space` | | Empty room. |
 | `ui.text` | words, `size = 14`, `color`, `align`, `outline`, `shadow`, `glow` | One line. `align` is `"left"`, `"center"` or `"right"`. The effects are those of `host.draw_text`. |
-| `ui.button` | words | |
+| `ui.button` | words, `lit` | `lit` draws it in the accent colour. |
 | `ui.checkbox` | words, `checked`, `on_change(checked)` | |
 | `ui.slider` | `value`, `min = 0`, `max = 1`, `step = 0`, `key_step = step`, `on_change(value)`, `on_release(value)` | `on_change` runs while it moves and `on_release` when it is released. Values are multiples of `step`, or of `key_step` with the arrow keys and the D-pad. A step of 0 moves freely. |
 | `ui.menu` | `choices`, `selected`, `click_only`, `on_change(index, choice)` | One of several, stepped through with its arrows, or with left and right. With `click_only`, left and right go to the widgets beside it, and only a click or the action `select` steps. |
 | `ui.picker` | `choices`, `selected`, `on_change(index, choice)`, `on_enter()`, `on_end(step)` | One of several, all shown under one another. Up and down choose, and `on_enter` runs for right and the button that selects. `on_end` runs for up on the first choice (-1) and down on the last (1). |
-| `ui.field` | `text`, `secret`, `select_all`, `on_edit(text)`, `on_commit(text)` | A line to type in. Return, Tab or a click elsewhere commits it, and going back undoes it. `secret` shows stars. With `select_all`, typing replaces the text that was there. |
+| `ui.field` | `text`, `secret`, `select_all`, `on_edit(text)`, `on_commit(text)` | A line to type in. Return, Tab or a click elsewhere commits it. Going back undoes it if it has an `on_commit` that has not heard it. `label` is the title of the keyboard on the screen. `secret` shows stars. With `select_all`, typing replaces the text that was there. |
 
 `pad` is room inside the edges.
 
@@ -78,6 +78,7 @@ Every widget takes these:
 | `level` | Higher windows are drawn over lower ones. At one level, the last one opened is on top. |
 | `input` | If false, the mouse goes through it. |
 | `modal` | Takes the keyboard and the gamepad while it is open. |
+| `keep_typing` | Clicking in it does not take the focus from a text field. |
 | `on_back(window)` | Runs when the player goes back (the action `back`, on Escape and the east button by default) while it is the modal window. |
 
 Its functions:
@@ -95,8 +96,8 @@ Its functions:
 `ui.handle_event` returns true if the interface took the event.
 
 - **Mouse.** The top window under the mouse takes its buttons and wheel. A button pressed there keeps the mouse until it is released. The left button clicks widgets, moves sliders, drags windows by their titles and scrolls lists by their bars. Anything else goes to the game.
-- **Typing.** A field with the focus takes the whole keyboard, but not the gamepad: the D-pad moves on from it.
-- **Focus.** Otherwise the top modal window takes the keyboard and the gamepad. Tab and Shift+Tab go through its widgets in order. The arrow keys and the D-pad go to the nearest widget in that direction (left and right to one in the same row, if there is one), or change the slider or menu that has the focus. The action `select` clicks. The focus is only shown once a key or gamepad button has moved it.
+- **Typing.** A field with the focus takes the whole keyboard, but not the gamepad: the D-pad moves on from it, and `select` opens the keyboard on the screen (`keyboard.luau`). That types into whichever field has the focus.
+- **Focus.** Otherwise the top modal window takes the keyboard and the gamepad. Tab and Shift+Tab go through its widgets in order. The arrow keys and the D-pad go to the nearest widget in that direction (left and right to one in the same row, if there is one), or change the slider or menu that has the focus. Holding the button that led to a slider or menu does not change it. The action `select` clicks. The left stick acts as the D-pad, and a held button repeats (`src/bindings/menu_pad.h`). The focus is only shown once a key or gamepad button has moved it.
 - With no modal window open, keys go to the game.
 
 When a window closes it releases the mouse and the focus, and a field in it commits its text.
@@ -105,9 +106,10 @@ When a window closes it releases the mouse and the focus, and a field in it comm
 
 | Function | |
 |---|---|
-| `ui.measure(words, size)` | Returns the width of a line of text, and remembers it. |
 | `ui.arrange(tree, x, y, width, height)` | Gives each node of a tree its box: `x`, `y`, `w` and `h`. |
 | `ui.has_focus(node)` | Tells whether a node or one inside it has the focus. |
+| `ui.get_typed()` | Returns the text field with the focus, or nil. |
+| `ui.echo(field, width)` | A widget that shows what is typed in a field. |
 | `ui.is_pointing()` | Tells whether the mouse was used last, and not a key or the gamepad. |
 | `ui.is_equal(a, b)` | Compares two values, going into tables. |
 

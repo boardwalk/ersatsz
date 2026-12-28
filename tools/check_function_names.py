@@ -21,7 +21,7 @@ PREFIXES = ("is", "has", "can", "should")
 WIDGETS = {
     f"ui.{name}"
     for name in ("row", "column", "stack", "list", "text", "space", "button",
-                 "checkbox", "slider", "menu", "picker", "field", "window")
+                 "checkbox", "slider", "menu", "picker", "field", "echo", "window")
 }  # fmt: skip
 
 # `function NAME(`, `local function NAME(`, `local NAME = function(`, and `NAME =

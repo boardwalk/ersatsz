@@ -23,6 +23,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -543,12 +544,15 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
         {.number = 1, .name = "Ann", .done = 2, .played = 90, .playing = true},
         {.number = 4, .name = "Bea of Dale", .done = 0, .played = 3725, .playing = false},
     };
+    const std::vector<interface::Character> known = std::exchange(joining.joining->characters, {});
+    static_cast<void>(at_page("characters", "", true, "ann", ""));
+    joining.joining->characters = known;
     drawn = at_page("characters", "", false, "ann", "");
     static_cast<void>(select());
     requests = main.take_requests();
     expect(main.get_error().empty() && get_only_request<interface::Join>(requests) != nullptr &&
                get_only_request<interface::Join>(requests)->character == 4,
-           "the characters page chooses the first character that nobody is playing");
+           "the first character that nobody is playing is selected, once the list has arrived");
     key("tab");
     static_cast<void>(select());
     requests = main.take_requests();
@@ -578,7 +582,12 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     key("tab");
     static_cast<void>(select());
     drawn = draw_frame(main, at_menu);
-    key("tab");
+    const bool typing = main.is_text_wanted();
+    go_back();
+    drawn = draw_frame(main, at_menu);
+    expect(typing && !main.is_text_wanted(), "going back from a page with a field ends typing");
+    static_cast<void>(select());
+    drawn = draw_frame(main, at_menu);
     key("tab");
     static_cast<void>(select());
     requests = main.take_requests();

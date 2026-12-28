@@ -140,7 +140,9 @@ enum EventField : std::uint8_t {
     kText = 1U << 1U,
     kPosition = 1U << 2U, // x and y
     kValue = 1U << 3U,
-    kKeys = 1U << 4U, // repeated, shift, ctrl and alt
+    kKeys = 1U << 4U, // shift, ctrl and alt
+    kPad = 1U << 5U,
+    kRepeated = 1U << 6U,
 };
 struct EventKind {
     std::string_view kind;
@@ -152,12 +154,12 @@ constexpr std::array kEventKinds{
     EventKind{.kind = "mouse_down", .type = "MouseDown", .fields = kName | kPosition},
     EventKind{.kind = "mouse_up", .type = "MouseUp", .fields = kName | kPosition},
     EventKind{.kind = "wheel", .type = "Wheel", .fields = kPosition},
-    EventKind{.kind = "key_down", .type = "KeyDown", .fields = kName | kKeys},
-    EventKind{.kind = "key_up", .type = "KeyUp", .fields = kName | kKeys},
-    EventKind{.kind = "pad_down", .type = "PadDown", .fields = kName},
+    EventKind{.kind = "key_down", .type = "KeyDown", .fields = 0U | kName | kRepeated | kKeys},
+    EventKind{.kind = "key_up", .type = "KeyUp", .fields = 0U | kName | kRepeated | kKeys},
+    EventKind{.kind = "pad_down", .type = "PadDown", .fields = kName | kRepeated},
     EventKind{.kind = "pad_up", .type = "PadUp", .fields = kName},
     EventKind{.kind = "pad_axis", .type = "PadAxis", .fields = kName | kValue},
-    EventKind{.kind = "action", .type = "Action", .fields = kName},
+    EventKind{.kind = "action", .type = "Action", .fields = kName | kPad},
     EventKind{.kind = "text", .type = "Text", .fields = kText},
 };
 
@@ -553,10 +555,15 @@ struct Host::Scripts {
             number("value", event.value);
         }
         if ((fields & kKeys) != 0U) {
-            boolean("repeated", event.repeated);
             boolean("shift", event.shift);
             boolean("ctrl", event.ctrl);
             boolean("alt", event.alt);
+        }
+        if ((fields & kPad) != 0U) {
+            boolean("pad", event.pad);
+        }
+        if ((fields & kRepeated) != 0U) {
+            boolean("repeated", event.repeated);
         }
     }
 
@@ -1066,7 +1073,9 @@ export type Request =
         field(kText, ", text: string");
         field(kPosition, ", x: number, y: number");
         field(kValue, ", value: number");
-        field(kKeys, ", repeated: boolean, shift: boolean, ctrl: boolean, alt: boolean");
+        field(kKeys, ", shift: boolean, ctrl: boolean, alt: boolean");
+        field(kPad, ", pad: boolean");
+        field(kRepeated, ", repeated: boolean");
         types += " }\n";
     }
     types += "export type Event =\n";

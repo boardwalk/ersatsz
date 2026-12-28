@@ -4,6 +4,7 @@
 -- that the program can check their order.
 
 local host = require("@host")
+local keyboard = require("@game/interface/keyboard")
 local ui = require("@game/interface/ui")
 
 local failed = {}
@@ -315,7 +316,7 @@ local function check_widgets()
     send_click(get_child(4).x + 2, get_child(4).y + 2)
     ui.handle_event({ kind = "text", text = "zz" })
     ui.handle_event({ kind = "action", name = "go_back" })
-    expect(name == "abé", "going back restores the text")
+    expect(name == "abé" and get_child(4).state.edit ~= "abézz", "going back restores the text")
     send_click(get_child(4).x + 2, get_child(4).y + 2)
     ui.handle_event({ kind = "text", text = "!" })
     send_click(get_child(1).x + 2, get_child(1).y + 2)
@@ -419,6 +420,9 @@ local function check_widgets()
     expect(first.text == "kept" and first.state.edit == nil, "a field keeps its text when the focus leaves it")
     ui.handle_event({ kind = "key_down", name = "tab", repeated = false, shift = true, ctrl = false, alt = false })
     expect(second.text == "too" and first.state.edit == "kept", "both fields keep their text when the focus goes back to the first")
+    ui.handle_event({ kind = "text", text = "!" })
+    ui.handle_event({ kind = "action", name = "go_back" })
+    expect(first.text == "kept!", "going back keeps the text of a field without on_commit")
     form:close()
 
     local clicked = ""
@@ -477,12 +481,115 @@ local function check_widgets()
     binding:close()
 end
 
+local function check_keyboard()
+    local told, committed = "", ""
+    local form = ui.window({
+        x = 0,
+        y = 0,
+        modal = true,
+        on_back = function(self)
+            self.backed = true
+        end,
+        view = function()
+            return ui.column({
+                ui.field({ key = "name", on_edit = function(text)
+                    told = text
+                end }),
+                ui.field({ key = "size", text = "5", on_commit = function(text)
+                    committed = text
+                end }),
+            })
+        end,
+    })
+    local function send(e)
+        local taken = keyboard.handle_event(e) or ui.handle_event(e)
+        keyboard.update()
+        return taken
+    end
+    local function send_buttons(...)
+        for _, name in { ... } do
+            send({ kind = "pad_down", name = name })
+        end
+    end
+    local function send_select()
+        send({ kind = "action", name = "select", pad = true })
+    end
+    form:open()
+    form:focus_first()
+    local name, size = form.tree.children[1], form.tree.children[2]
+    expect(not send({ kind = "action", name = "select", pad = false }), "Return does not open the keyboard on the screen")
+    send_select()
+    for _, value in { 0.51, 0.49, 0.52, 0 } do
+        send({ kind = "pad_axis", name = "left_trigger", value = value })
+    end
+    send_select()
+    send_buttons("dpad_right")
+    send_select()
+    expect(told == "Qw", "a gamepad types into the field, and shift is for one letter")
+    send_buttons("north", "left_shoulder", "west", "right_shoulder")
+    send({ kind = "text", text = "x" })
+    expect(told == "Q x", "the buttons type a space, move and delete, and a real keyboard still types")
+    send({ kind = "pad_axis", name = "right_trigger", value = 1 })
+    expect(size.state.focused, "a trigger is Done, and goes on to the next field")
+
+    send_select()
+    send({ kind = "pad_axis", name = "right_trigger", value = 0.8 })
+    expect(size.state.focused, "a trigger that was held before does nothing in the keyboard that opens")
+    send_buttons("dpad_up", "dpad_up", "dpad_left")
+    send_select()
+    expect(name.state.focused, "the keys go round at the edges, and the last one is Done too")
+    ui.handle_event({ kind = "pad_down", name = "dpad_down", repeated = false })
+    send_select()
+    send_buttons("dpad_up")
+    send_select()
+    send({ kind = "action", name = "go_back", pad = true })
+    expect(size.state.edit == "51" and size.state.focused, "going back closes the keyboard, and keeps the text")
+    send({ kind = "action", name = "go_back", pad = true })
+    expect(size.state.edit == "5" and committed ~= "51" and not form.backed, "going back then undoes what was not committed")
+    send({ kind = "action", name = "go_back", pad = true })
+    expect(form.backed and name.text == "Q x", "and then leaves the window")
+    form:close()
+end
+
+local function check_repeats()
+    local value = 0.5
+    local win
+    win = ui.window({
+        x = 0,
+        y = 0,
+        modal = true,
+        view = function()
+            return ui.row({
+                ui.button({ "First", key = "first" }),
+                ui.slider({ key = "value", value = value, on_change = function(to)
+                    value = to
+                    win:refresh()
+                end }),
+            })
+        end,
+    })
+    win:open()
+    win:focus_first()
+    local function push(repeated)
+        ui.handle_event({ kind = "pad_down", name = "dpad_right", repeated = repeated })
+    end
+    push(false)
+    push(true)
+    expect(win.tree.children[2].state.focused and value == 0.5, "holding a button to get to a slider does not change it")
+    push(false)
+    push(true)
+    expect(value > 0.59, "holding a button that was pressed on the slider does")
+    win:close()
+end
+
 check_rows_and_columns()
 check_stacks_and_text()
 check_refresh()
 check_windows()
 check_input()
 check_widgets()
+check_keyboard()
+check_repeats()
 
 -- The first one opened has the higher level.
 local over = ui.window({ x = 0, y = 0, level = 20, ground = { 1, 0, 0 } })

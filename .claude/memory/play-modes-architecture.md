@@ -602,8 +602,8 @@ believe, the encryption step"). My split: (a) sealing; (b) accounts.
   machine; a character has a name, unique on the host, and the numbers
   are not shown; drop-in is choose an account then choose or make a
   character; "remember me" is a box the player ticks, so a guest need
-  not fear the machine's owner; logging in needs the keyboard for now
-  (no on-screen keyboard). This replaces what the notes above say of
+  not fear the machine's owner; logging in needed a keyboard until
+  2026-12-28 (see interface-toolkit). This replaces what the notes above say of
   `--player`, of the menu asking for a name and password, of the
   `saved` hint and of `ui.field`'s `hint` (removed, nothing used it).
   How it is built:

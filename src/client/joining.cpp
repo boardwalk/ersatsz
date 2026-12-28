@@ -133,6 +133,7 @@ void Joining::handle_message(const session::HostMessage& message) {
         received_characters_ = list->characters;
         if (joiner_ && joiner_->seat == list->seat) {
             joiner_->characters = list->characters;
+            joiner_->awaits_characters = false;
         }
     } else if (const auto* accounts = std::get_if<game::AccountsInfo>(&message)) {
         // Mix in the host's key, so that a login sent to an impostor is useless on
@@ -403,7 +404,7 @@ void Joining::set_joiner_device(Joiner& joiner, Device device) {
 }
 
 bool Joining::is_waiting() const {
-    return joiner_ && (joiner_->pending_proof.is_started() ||
+    return joiner_ && (joiner_->pending_proof.is_started() || joiner_->awaits_characters ||
                        (login_attempt_ && login_attempt_->seat == joiner_->seat) ||
                        pending_joins_.contains(joiner_->seat));
 }
@@ -469,6 +470,11 @@ void Joining::ask_to_join(std::optional<Device> device, session::Seat seat,
     process_messages_(true);
 }
 
+void Joining::ask_for_characters(Joiner& joiner) const {
+    joiner.awaits_characters = true;
+    state_.connection->ask(game::ListCharacters{.seat = joiner.seat});
+}
+
 void Joining::handle_refusal(const game::JoinRefused& refusal) {
     if (pending_joins_.erase(refusal.seat) == 0) {
         return;
@@ -477,7 +483,7 @@ void Joining::handle_refusal(const game::JoinRefused& refusal) {
     if (joiner_ && joiner_->seat == refusal.seat) {
         joiner_->message = refusal_message_;
         if (joiner_->page == Page::Characters) {
-            state_.connection->ask(game::ListCharacters{.seat = refusal.seat});
+            ask_for_characters(*joiner_);
         }
     }
 }
@@ -544,7 +550,7 @@ void Joining::handle_login_answer(session::Seat seat, bool accepted, bool wait) 
         }
         joiner.message.clear();
         joiner.characters.clear();
-        state_.connection->ask(game::ListCharacters{.seat = seat});
+        ask_for_characters(joiner);
         return;
     }
     if (attempt.was_saved && !wait) {

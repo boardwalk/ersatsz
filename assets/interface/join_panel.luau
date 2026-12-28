@@ -19,6 +19,8 @@ local current: host.Joining = {
 }
 -- False until the game has said something since the window closed.
 local said = false
+-- True on a new page until something on it can be selected.
+local wants_focus = false
 local name = ""
 local password = ""
 local remember = false
@@ -52,6 +54,7 @@ local function make_back_button(): ui.Node
 end
 
 local function make_field_row(words: string, field: ui.Node): ui.Node
+    field.label = words
     return ui.row({ gap = 8, ui.text({ words, width = 90, color = ui.theme.dim }), field })
 end
 
@@ -288,8 +291,11 @@ function panel.update(joining: host.Joining?)
         remember = false
         called = ""
         window:open()
-        window:focus_first()
-    elseif turned then
+        wants_focus = true
+    end
+    wants_focus = wants_focus or turned
+    if wants_focus and not current.busy then
+        wants_focus = false
         window:focus_first()
     end
 end

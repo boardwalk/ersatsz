@@ -88,6 +88,7 @@ private:
         bool remember = false;
         std::vector<user::SavedLogin> saved_logins;
         std::vector<game::CharacterInfo> characters;
+        bool awaits_characters = false;
     };
 
     struct LoginResult {
@@ -124,6 +125,7 @@ private:
     void handle_account_request(Joiner& joiner, const interface::Request& request);
     void ask_to_join(std::optional<bindings::Device> device, session::Seat seat,
                      std::optional<sim::CharacterId> character, std::string name);
+    void ask_for_characters(Joiner& joiner) const;
     void handle_refusal(const game::JoinRefused& refusal);
 
     void log_in_with_saved(const Joiner& joiner, std::string_view name);

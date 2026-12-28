@@ -71,7 +71,6 @@ Decisions and explanations belong in the code and the commits, and things that m
 
 ## Accounts and the menu
 
-- **Logging in and naming a character need a keyboard.** With only a gamepad, a player can choose a remembered account and an existing character. There is no keyboard on the screen. The user chose this for the first version (2026-12-19).
 - **While someone types their login, the keyboard player's character stands still,** as with the settings panel.
 - **A remembered account can be used by anyone at that machine,** until its password changes. Remembering is off by default. Nothing in the window can forget an account.
 - **Character names only allow the letters a to z,** 2 to 16 of them, with single spaces, hyphens or apostrophes between them. Many real names are not possible. Names on a host must differ in more than capitals. Account names are shown in lower case.
