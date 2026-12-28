@@ -47,7 +47,7 @@ const settings::Number kGameSpeed(kDebug, "game_speed", 1.0F, 0.0F, 1.0F,
                                   "speed, and 0 is a pause; it does nothing in a game that others\n"
                                   "can join");
 const settings::Boolean
-    kMarkers(kDebug, "markers", true,
+    kMarkers(kDebug, "markers", false,
              "mark places that nothing else shows with a cross: purple where a\n"
              "portal leads, and red at an object that cannot be seen");
 const settings::Number

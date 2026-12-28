@@ -125,7 +125,7 @@ The `get_look` function of a kind says what its objects look like, as a list of 
 
 ## Markers
 
-The setting `debug.markers` draws crosses on the ground at places that nothing else shows: purple where a portal leads, and red at any object without a look, such as a spawner (`src/client/markers.cpp`). They do not collide. It is separate from the debug view, so that it can stay on while playing.
+The setting `debug.markers` draws crosses on the ground at places that nothing else shows: purple where a portal leads, and red at any object without a look, such as a spawner (`src/client/markers.cpp`). They do not collide. It is off by default, and separate from the debug view, so that a developer can leave it on while playing.
 
 ## Seeing what collides
 
