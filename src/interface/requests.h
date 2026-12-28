@@ -53,23 +53,17 @@ struct ShowControls {
 struct CloseControls {
     static constexpr std::string_view kWhat = "close_controls";
 };
-// "keyboard" or "gamepad".
-struct ShowDevice {
-    static constexpr std::string_view kWhat = "show_device";
-    std::string device;
-};
-struct EditControl {
-    static constexpr std::string_view kWhat = "edit_control";
+// An action's bindings on one kind of device, "keyboard" or "gamepad".
+struct ControlPlace {
     std::string layer;
     std::string name;
-};
-struct StopEditing {
-    static constexpr std::string_view kWhat = "stop_editing";
+    std::string device;
 };
 // The next button that is pressed replaces binding number `which`, starting at
 // 1. With 0 it is added.
 struct Bind {
     static constexpr std::string_view kWhat = "bind";
+    ControlPlace place;
     std::uint64_t which = 0;
 };
 struct StopBinding {
@@ -78,19 +72,23 @@ struct StopBinding {
 // `way` is "press", "tap" or "hold".
 struct SetWay {
     static constexpr std::string_view kWhat = "set_way";
+    ControlPlace place;
     std::uint64_t which = 0;
     std::string way;
 };
 struct Unbind {
     static constexpr std::string_view kWhat = "unbind";
+    ControlPlace place;
     std::uint64_t which = 0;
 };
-// Resets only the bindings of the device on the screen.
 struct ResetControl {
     static constexpr std::string_view kWhat = "reset_control";
+    ControlPlace place;
 };
+// Resets all the bindings of one kind of device.
 struct ResetControls {
     static constexpr std::string_view kWhat = "reset_controls";
+    std::string device;
 };
 struct SwapSticks {
     static constexpr std::string_view kWhat = "swap_sticks";
@@ -186,33 +184,37 @@ template <typename Fields> void describe(Fields& /*fields*/, GoBack& /*asked*/) 
 template <typename Fields> void describe(Fields& /*fields*/, StayOut& /*asked*/) {}
 template <typename Fields> void describe(Fields& /*fields*/, ShowControls& /*asked*/) {}
 template <typename Fields> void describe(Fields& /*fields*/, CloseControls& /*asked*/) {}
-template <typename Fields> void describe(Fields& fields, ShowDevice& asked) {
-    fields("device", asked.device);
+template <typename Fields> void describe(Fields& fields, ControlPlace& place) {
+    fields("layer", place.layer);
+    fields("name", place.name);
+    fields("device", place.device);
 }
-template <typename Fields> void describe(Fields& fields, EditControl& asked) {
-    fields("layer", asked.layer);
-    fields("name", asked.name);
-}
-template <typename Fields> void describe(Fields& /*fields*/, StopEditing& /*asked*/) {}
 template <typename Fields> void describe(Fields& fields, Bind& asked) {
+    describe(fields, asked.place);
     fields("which", asked.which);
 }
 template <typename Fields> void describe(Fields& /*fields*/, StopBinding& /*asked*/) {}
 template <typename Fields> void describe(Fields& fields, SetWay& asked) {
+    describe(fields, asked.place);
     fields("which", asked.which);
     fields("way", asked.way);
 }
 template <typename Fields> void describe(Fields& fields, Unbind& asked) {
+    describe(fields, asked.place);
     fields("which", asked.which);
 }
-template <typename Fields> void describe(Fields& /*fields*/, ResetControl& /*asked*/) {}
-template <typename Fields> void describe(Fields& /*fields*/, ResetControls& /*asked*/) {}
+template <typename Fields> void describe(Fields& fields, ResetControl& asked) {
+    describe(fields, asked.place);
+}
+template <typename Fields> void describe(Fields& fields, ResetControls& asked) {
+    fields("device", asked.device);
+}
 template <typename Fields> void describe(Fields& /*fields*/, SwapSticks& /*asked*/) {}
 
-using Request = std::variant<Play, Quit, LeaveGame, HostServer, Connect, Cancel, AddPlayer,
-                             ShowLoginPage, UseSavedLogin, LogIn, Join, ShowNamePage, JoinNew,
-                             GoBack, StayOut, ShowControls, CloseControls, ShowDevice, EditControl,
-                             StopEditing, Bind, StopBinding, SetWay, Unbind, ResetControl,
-                             ResetControls, SwapSticks, UseObject, DropObject, CloseInventory>;
+using Request =
+    std::variant<Play, Quit, LeaveGame, HostServer, Connect, Cancel, AddPlayer, ShowLoginPage,
+                 UseSavedLogin, LogIn, Join, ShowNamePage, JoinNew, GoBack, StayOut, ShowControls,
+                 CloseControls, Bind, StopBinding, SetWay, Unbind, ResetControl, ResetControls,
+                 SwapSticks, UseObject, DropObject, CloseInventory>;
 
 } // namespace interface

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The controls screen. The interface draws it and sends requests, but while a
@@ -38,8 +39,15 @@ public:
 private:
     enum class DeviceKind : std::uint8_t { Keyboard, Gamepad };
 
+    // An action's bindings on one kind of device.
+    struct Place {
+        const Action* action = nullptr;
+        DeviceKind device = DeviceKind::Keyboard;
+    };
+
     // Waiting for a button.
     struct Listening {
+        Place place;
         // Nothing if a binding is added.
         std::optional<std::size_t> replaced;
         timing::Time since;
@@ -50,25 +58,29 @@ private:
     };
 
     [[nodiscard]] static DeviceKind get_device_kind(const Binding& binding);
-    // Returns the indices of the bindings for the device on the screen.
-    [[nodiscard]] std::vector<std::size_t> find_shown(const std::vector<Binding>& bound) const;
-    [[nodiscard]] std::vector<Binding> filter_shown(const std::vector<Binding>& bound) const;
-    [[nodiscard]] bool is_changed(const Action& action) const;
-    // `count` is the number of bindings for the device on the screen.
-    [[nodiscard]] bool is_binding_needed(const Action& action, std::size_t count) const;
+    [[nodiscard]] static DeviceKind parse_device_kind(std::string_view name);
+    // Returns the indices of the bindings for that kind of device.
+    [[nodiscard]] static std::vector<std::size_t> find_bindings(const std::vector<Binding>& bound,
+                                                                DeviceKind device);
+    [[nodiscard]] static std::vector<Binding> filter_bindings(const std::vector<Binding>& bound,
+                                                              DeviceKind device);
+    [[nodiscard]] static bool is_changed(const Place& place);
+    // `count` is the number of bindings that the place has.
+    [[nodiscard]] bool is_binding_needed(const Place& place, std::size_t count) const;
     [[nodiscard]] bool is_always_covered(const Layer& layer) const;
     // Returns the names of actions that use the same input.
     [[nodiscard]] std::string find_conflicts(const Action& action, const Binding& binding) const;
-    [[nodiscard]] interface::EditedControl describe_edited_control(const Action& action,
-                                                                   timing::Time now) const;
-    [[nodiscard]] std::string make_prompt(const Action& action, const Listening& listening) const;
+    [[nodiscard]] interface::DeviceBindings describe_bindings(const Place& place) const;
+    [[nodiscard]] static std::string make_prompt(const Listening& listening);
+    // Returns nothing for an unknown action.
+    [[nodiscard]] std::optional<Place> find_place(const interface::ControlPlace& asked) const;
 
-    void begin_editing(const std::string& layer, const std::string& name);
     void bind(const Action& action, const std::vector<Binding>& to);
-    void reset(const Action& action);
+    void reset(const Place& place);
     void swap_sticks();
-    void set_press_kind(std::uint64_t which, const std::string& way);
-    void unbind(std::uint64_t which);
+    void start_listening(const Place& place, std::uint64_t which, timing::Time now);
+    void set_press_kind(const Place& place, std::uint64_t which, const std::string& way);
+    void unbind(const Place& place, std::uint64_t which);
     bool handle_control_request(const interface::Request& asked, timing::Time now);
 
     void update_last_device(const SDL_Event& event);
@@ -78,17 +90,16 @@ private:
     bool handle_axis(Listening& listening, const SDL_GamepadAxisEvent& moved, timing::Time when);
     bool handle_mouse_motion(Listening& listening, const SDL_MouseMotionEvent& moved);
     void add_direction_key(Listening& listening, Button button);
-    void finish_listening(Binding binding, std::optional<std::size_t> which);
+    // Ends the listening, so `listening` is gone afterwards.
+    void finish_listening(const Listening& listening, Binding binding);
 
     std::vector<const Layer*> layers_;
     const Layer& top_layer_;
     std::vector<const Action*> required_;
     bool is_open_ = false;
-    DeviceKind shown_ = DeviceKind::Keyboard;
     // The device that was last used, and the type of the last gamepad.
     DeviceKind last_device_ = DeviceKind::Keyboard;
     SDL_GamepadType gamepad_type_ = SDL_GAMEPAD_TYPE_UNKNOWN;
-    const Action* editing_ = nullptr;
     std::optional<Listening> listening_;
     std::string message_;
 };

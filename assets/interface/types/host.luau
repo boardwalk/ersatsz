@@ -55,39 +55,39 @@ export type Inventory = {
     before: string,
     objects: { HeldObject },
 }
-export type Control = {
-    layer: string,
-    name: string,
-    title: string,
-    help: string,
-    bound: string,
-    changed: boolean,
-    shared: boolean,
-}
-export type ControlGroup = {
-    name: string,
-    help: string,
-    controls: { Control },
-}
 export type Bound = {
     label: string,
     way: string,
     shared: string,
     needed: boolean,
 }
-export type EditedControl = {
+export type DeviceBindings = {
+    label: string,
+    changed: boolean,
+    bound: { Bound },
+}
+export type Control = {
+    layer: string,
+    name: string,
     title: string,
     help: string,
-    bound: { Bound },
-    changed: boolean,
-    asked: string,
+    keyboard: DeviceBindings,
+    gamepad: DeviceBindings,
+}
+export type ControlGroup = {
+    name: string,
+    help: string,
+    controls: { Control },
+}
+export type Listening = {
+    prompt: string,
     left: number,
 }
 export type Controls = {
     device: string,
     told: string,
     groups: { ControlGroup },
-    editing: EditedControl?,
+    listening: Listening?,
 }
 export type Timing = {
     fps: number,
@@ -128,15 +128,12 @@ export type Request =
     | { what: "stay_out" }
     | { what: "show_controls" }
     | { what: "close_controls" }
-    | { what: "show_device", device: string }
-    | { what: "edit_control", layer: string, name: string }
-    | { what: "stop_editing" }
-    | { what: "bind", which: number }
+    | { what: "bind", layer: string, name: string, device: string, which: number }
     | { what: "stop_binding" }
-    | { what: "set_way", which: number, way: string }
-    | { what: "unbind", which: number }
-    | { what: "reset_control" }
-    | { what: "reset_controls" }
+    | { what: "set_way", layer: string, name: string, device: string, which: number, way: string }
+    | { what: "unbind", layer: string, name: string, device: string, which: number }
+    | { what: "reset_control", layer: string, name: string, device: string }
+    | { what: "reset_controls", device: string }
     | { what: "swap_sticks" }
     | { what: "use_object", id: number }
     | { what: "drop_object", id: number }

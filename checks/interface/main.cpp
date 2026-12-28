@@ -443,36 +443,44 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
         .name = "jump",
         .title = "Jump",
         .help = "Jump, or fly up",
-        .bound = "Cross",
-        .changed = false,
-        .shared = true,
+        .keyboard = {.label = "Space", .changed = false, .bound = {}},
+        .gamepad =
+            {
+                .label = "Cross",
+                .changed = false,
+                .bound = {{.label = "Cross", .way = "press", .shared = "Fly", .needed = false}},
+            },
     });
     expect(draw_frame(main, controls).size() > readout + 20 && main.get_error().empty(),
            "main.luau shows the controls");
     key("tab");
     static_cast<void>(select());
-    std::vector<interface::Request> changing = main.take_requests();
-    const auto* chosen = get_only_request<interface::EditControl>(changing);
-    expect(chosen != nullptr && chosen->layer == "world" && chosen->name == "jump",
-           "an action can be chosen in the list of controls");
-    controls.controls->editing.emplace();
-    controls.controls->editing->title = "Jump";
-    controls.controls->editing->bound = {
-        {.label = "Cross", .way = "press", .shared = "Fly", .needed = false},
-    };
     static_cast<void>(draw_frame(main, controls));
     static_cast<void>(select());
-    changing = main.take_requests();
-    expect(get_only_request<interface::Bind>(changing) != nullptr &&
-               get_only_request<interface::Bind>(changing)->which == 1,
-           "choosing a binding asks for a new one");
-    controls.controls->editing->asked = "Press a button.";
+    std::vector<interface::Request> changing = main.take_requests();
+    const auto* chosen = get_only_request<interface::Bind>(changing);
+    expect(chosen != nullptr && chosen->which == 1 && chosen->place.layer == "world" &&
+               chosen->place.name == "jump" && chosen->place.device == "gamepad",
+           "choosing an action and then its binding asks for a new one");
+    controls.controls->listening = {.prompt = "Press a button.", .left = 5};
     static_cast<void>(draw_frame(main, controls));
     go_back();
     changing = main.take_requests();
     expect(main.get_error().empty() &&
                get_only_request<interface::StopBinding>(changing) != nullptr,
            "choosing a new button can be cancelled");
+    controls.controls->listening.reset();
+    static_cast<void>(draw_frame(main, controls));
+    key("tab");
+    key("tab");
+    static_cast<void>(select());
+    static_cast<void>(main.take_requests());
+    controls.controls->groups.front().controls.front().gamepad.bound.front().needed = true;
+    static_cast<void>(draw_frame(main, controls));
+    static_cast<void>(select());
+    changing = main.take_requests();
+    expect(get_only_request<interface::Bind>(changing) != nullptr,
+           "when a button that was pressed goes away, the first one is selected");
     static_cast<void>(draw_frame(main, untimed));
     interface::Facts joining = untimed;
     joining.joining.emplace();

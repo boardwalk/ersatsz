@@ -97,29 +97,36 @@ Editor::DeviceKind Editor::get_device_kind(const Binding& binding) {
                : DeviceKind::Keyboard;
 }
 
-std::vector<std::size_t> Editor::find_shown(const std::vector<Binding>& bound) const {
+Editor::DeviceKind Editor::parse_device_kind(std::string_view name) {
+    return name == "gamepad" ? DeviceKind::Gamepad : DeviceKind::Keyboard;
+}
+
+std::vector<std::size_t> Editor::find_bindings(const std::vector<Binding>& bound,
+                                               DeviceKind device) {
     std::vector<std::size_t> places;
     for (std::size_t i = 0; i < bound.size(); ++i) {
-        if (get_device_kind(bound.at(i)) == shown_) {
+        if (get_device_kind(bound.at(i)) == device) {
             places.push_back(i);
         }
     }
     return places;
 }
 
-std::vector<Binding> Editor::filter_shown(const std::vector<Binding>& bound) const {
+std::vector<Binding> Editor::filter_bindings(const std::vector<Binding>& bound, DeviceKind device) {
     return bound | std::views::filter([&](const Binding& binding) {
-               return get_device_kind(binding) == shown_;
+               return get_device_kind(binding) == device;
            }) |
            std::ranges::to<std::vector>();
 }
 
-bool Editor::is_changed(const Action& action) const {
-    return filter_shown(action.get_bindings()) != filter_shown(get_default_bindings(action));
+bool Editor::is_changed(const Place& place) {
+    return filter_bindings(place.action->get_bindings(), place.device) !=
+           filter_bindings(get_default_bindings(*place.action), place.device);
 }
 
-bool Editor::is_binding_needed(const Action& action, std::size_t count) const {
-    return shown_ == DeviceKind::Gamepad && count == 1 && std::ranges::contains(required_, &action);
+bool Editor::is_binding_needed(const Place& place, std::size_t count) const {
+    return place.device == DeviceKind::Gamepad && count == 1 &&
+           std::ranges::contains(required_, place.action);
 }
 
 bool Editor::is_always_covered(const Layer& layer) const {
@@ -159,7 +166,7 @@ std::optional<interface::Controls> Editor::describe_controls(timing::Time now) c
         return std::nullopt;
     }
     interface::Controls controls;
-    controls.device = shown_ == DeviceKind::Gamepad ? "gamepad" : "keyboard";
+    controls.device = last_device_ == DeviceKind::Gamepad ? "gamepad" : "keyboard";
     controls.told = message_;
     for (const Layer* layer : layers_) {
         interface::ControlGroup group{
@@ -168,70 +175,57 @@ std::optional<interface::Controls> Editor::describe_controls(timing::Time now) c
             .controls = {},
         };
         for (const Action* action : layer->get_actions()) {
-            interface::Control control{
+            group.controls.push_back({
                 .layer = layer->get_name(),
                 .name = action->get_key(),
                 .title = make_sentence(action->get_key()),
                 .help = make_sentence(action->get_help()),
-                .bound = {},
-                .changed = is_changed(*action),
-                .shared = false,
-            };
-            for (const Binding& binding : filter_shown(action->get_bindings())) {
-                control.bound +=
-                    (control.bound.empty() ? "" : ", ") + make_label(binding, gamepad_type_);
-                control.shared = control.shared || !find_conflicts(*action, binding).empty();
-            }
-            group.controls.push_back(std::move(control));
+                .keyboard = describe_bindings({.action = action, .device = DeviceKind::Keyboard}),
+                .gamepad = describe_bindings({.action = action, .device = DeviceKind::Gamepad}),
+            });
         }
         controls.groups.push_back(std::move(group));
     }
-    if (editing_ != nullptr) {
-        controls.editing = describe_edited_control(*editing_, now);
+    if (listening_) {
+        const auto left =
+            std::chrono::ceil<std::chrono::seconds>(listening_->since + kMaxListenTime - now);
+        controls.listening = {
+            .prompt = make_prompt(*listening_),
+            .left = static_cast<std::uint64_t>(
+                std::clamp(left, std::chrono::seconds(0), kMaxListenTime).count()),
+        };
     }
     return controls;
 }
 
-interface::EditedControl Editor::describe_edited_control(const Action& action,
-                                                         timing::Time now) const {
-    interface::EditedControl edited{
-        .title = make_sentence(action.get_key()),
-        .help = make_sentence(action.get_help()),
-        .bound = {},
-        .changed = is_changed(action),
-        .asked = {},
-        .left = 0,
-    };
-    const std::vector<Binding> bound = filter_shown(action.get_bindings());
+interface::DeviceBindings Editor::describe_bindings(const Place& place) const {
+    interface::DeviceBindings described{.label = {}, .changed = is_changed(place), .bound = {}};
+    const std::vector<Binding> bound = filter_bindings(place.action->get_bindings(), place.device);
     for (const Binding& binding : bound) {
+        described.label +=
+            (described.label.empty() ? "" : ", ") + make_label(binding, gamepad_type_);
         Binding pressed = binding;
         pressed.press_kind = PressKind::Press;
-        edited.bound.push_back({
+        described.bound.push_back({
             .label = make_label(pressed, gamepad_type_),
             .way = can_be_held(binding) ? get_press_kind_name(binding.press_kind) : "",
-            .shared = find_conflicts(action, binding),
-            .needed = is_binding_needed(action, bound.size()),
+            .shared = find_conflicts(*place.action, binding),
+            .needed = is_binding_needed(place, bound.size()),
         });
     }
-    if (listening_) {
-        edited.asked = make_prompt(action, *listening_);
-        const auto left =
-            std::chrono::ceil<std::chrono::seconds>(listening_->since + kMaxListenTime - now);
-        edited.left = static_cast<std::uint64_t>(
-            std::clamp(left, std::chrono::seconds(0), kMaxListenTime).count());
-    }
-    return edited;
+    return described;
 }
 
-std::string Editor::make_prompt(const Action& action, const Listening& listening) const {
-    const bool gamepad = shown_ == DeviceKind::Gamepad;
-    if (action.get_kind() == Kind::Button) {
+std::string Editor::make_prompt(const Listening& listening) {
+    const bool gamepad = listening.place.device == DeviceKind::Gamepad;
+    const Kind kind = listening.place.action->get_kind();
+    if (kind == Kind::Button) {
         return gamepad ? "Press a button on the gamepad." : "Press a key or a mouse button.";
     }
     if (gamepad) {
         return "Push a stick, or press the D-pad.";
     }
-    if (listening.direction_keys.empty() && action.get_kind() == Kind::Look) {
+    if (listening.direction_keys.empty() && kind == Kind::Look) {
         return "Hold a button and move the mouse, or press the key for up.";
     }
     constexpr std::array<std::string_view, 4> kWays = {"up", "left", "down", "right"};
@@ -239,67 +233,59 @@ std::string Editor::make_prompt(const Action& action, const Listening& listening
            std::string(kWays.at(std::min(listening.direction_keys.size(), kWays.size() - 1))) + ".";
 }
 
+std::optional<Editor::Place> Editor::find_place(const interface::ControlPlace& asked) const {
+    for (const Layer* layer : layers_) {
+        for (const Action* action : layer->get_actions()) {
+            if (asked.layer == layer->get_name() && asked.name == action->get_key()) {
+                return Place{.action = action, .device = parse_device_kind(asked.device)};
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 bool Editor::handle_request(const interface::Request& asked, timing::Time now) {
     if (std::holds_alternative<interface::ShowControls>(asked)) {
         is_open_ = true;
-        shown_ = last_device_;
         find_gamepad();
-        editing_ = nullptr;
         listening_.reset();
         message_.clear();
-        return true;
-    }
-    if (std::holds_alternative<interface::CloseControls>(asked)) {
+    } else if (std::holds_alternative<interface::CloseControls>(asked)) {
         is_open_ = false;
-        editing_ = nullptr;
         listening_.reset();
-        return true;
-    }
-    if (const auto* device = std::get_if<interface::ShowDevice>(&asked)) {
-        shown_ = device->device == "gamepad" ? DeviceKind::Gamepad : DeviceKind::Keyboard;
-        listening_.reset();
-        return true;
-    }
-    if (const auto* control = std::get_if<interface::EditControl>(&asked)) {
-        begin_editing(control->layer, control->name);
-        return true;
-    }
-    if (std::holds_alternative<interface::ResetControls>(asked)) {
-        for (const Layer* layer : layers_) {
-            for (const Action* action : layer->get_actions()) {
-                reset(*action);
-            }
-        }
-        return true;
-    }
-    if (std::holds_alternative<interface::SwapSticks>(asked)) {
-        swap_sticks();
-        return true;
-    }
-    return handle_control_request(asked, now);
-}
-
-bool Editor::handle_control_request(const interface::Request& asked, timing::Time now) {
-    if (std::holds_alternative<interface::StopEditing>(asked)) {
-        editing_ = nullptr;
-        listening_.reset();
-    } else if (const auto* one = std::get_if<interface::Bind>(&asked)) {
-        if (editing_ != nullptr) {
-            const std::size_t count = filter_shown(editing_->get_bindings()).size();
-            listening_ = Listening{.replaced = {}, .since = now, .down = {}, .direction_keys = {}};
-            if (one->which > 0 && one->which <= count) {
-                listening_->replaced = static_cast<std::size_t>(one->which) - 1;
-            }
-        }
     } else if (std::holds_alternative<interface::StopBinding>(asked)) {
         listening_.reset();
+    } else if (const auto* all = std::get_if<interface::ResetControls>(&asked)) {
+        for (const Layer* layer : layers_) {
+            for (const Action* action : layer->get_actions()) {
+                reset({.action = action, .device = parse_device_kind(all->device)});
+            }
+        }
+    } else if (std::holds_alternative<interface::SwapSticks>(asked)) {
+        swap_sticks();
+    } else {
+        return handle_control_request(asked, now);
+    }
+    return true;
+}
+
+// Handles the requests about one action.
+bool Editor::handle_control_request(const interface::Request& asked, timing::Time now) {
+    if (const auto* one = std::get_if<interface::Bind>(&asked)) {
+        if (const std::optional<Place> place = find_place(one->place)) {
+            start_listening(*place, one->which, now);
+        }
     } else if (const auto* way = std::get_if<interface::SetWay>(&asked)) {
-        set_press_kind(way->which, way->way);
+        if (const std::optional<Place> place = find_place(way->place)) {
+            set_press_kind(*place, way->which, way->way);
+        }
     } else if (const auto* gone = std::get_if<interface::Unbind>(&asked)) {
-        unbind(gone->which);
-    } else if (std::holds_alternative<interface::ResetControl>(asked)) {
-        if (editing_ != nullptr) {
-            reset(*editing_);
+        if (const std::optional<Place> place = find_place(gone->place)) {
+            unbind(*place, gone->which);
+        }
+    } else if (const auto* changed = std::get_if<interface::ResetControl>(&asked)) {
+        if (const std::optional<Place> place = find_place(changed->place)) {
+            reset(*place);
         }
     } else {
         return false;
@@ -307,14 +293,12 @@ bool Editor::handle_control_request(const interface::Request& asked, timing::Tim
     return true;
 }
 
-void Editor::begin_editing(const std::string& layer, const std::string& name) {
-    listening_.reset();
-    for (const Layer* each : layers_) {
-        for (const Action* action : each->get_actions()) {
-            if (layer == each->get_name() && name == action->get_key()) {
-                editing_ = action;
-            }
-        }
+void Editor::start_listening(const Place& place, std::uint64_t which, timing::Time now) {
+    const std::size_t count = find_bindings(place.action->get_bindings(), place.device).size();
+    listening_ =
+        Listening{.place = place, .replaced = {}, .since = now, .down = {}, .direction_keys = {}};
+    if (which > 0 && which <= count) {
+        listening_->replaced = static_cast<std::size_t>(which) - 1;
     }
 }
 
@@ -332,19 +316,18 @@ void Editor::bind(const Action& action, const std::vector<Binding>& to) {
     }
 }
 
-// Only for the device on the screen.
-void Editor::reset(const Action& action) {
-    if (!is_changed(action)) {
+void Editor::reset(const Place& place) {
+    if (!is_changed(place)) {
         return;
     }
-    const std::vector<Binding> defaults = get_default_bindings(action);
-    std::vector<Binding> to = filter_shown(defaults);
-    to.append_range(action.get_bindings() | std::views::filter([&](const Binding& binding) {
-                        return get_device_kind(binding) != shown_;
+    const std::vector<Binding> defaults = get_default_bindings(*place.action);
+    std::vector<Binding> to = filter_bindings(defaults, place.device);
+    to.append_range(place.action->get_bindings() | std::views::filter([&](const Binding& binding) {
+                        return get_device_kind(binding) != place.device;
                     }));
     // Uses the default order if possible, so that the file shows it as
     // unchanged.
-    bind(action, std::ranges::is_permutation(to, defaults) ? defaults : to);
+    bind(*place.action, std::ranges::is_permutation(to, defaults) ? defaults : to);
 }
 
 void Editor::swap_sticks() {
@@ -363,12 +346,9 @@ void Editor::swap_sticks() {
     }
 }
 
-void Editor::set_press_kind(std::uint64_t which, const std::string& way) {
-    if (editing_ == nullptr) {
-        return;
-    }
-    std::vector<Binding> to = editing_->get_bindings();
-    const std::vector<std::size_t> shown = find_shown(to);
+void Editor::set_press_kind(const Place& place, std::uint64_t which, const std::string& way) {
+    std::vector<Binding> to = place.action->get_bindings();
+    const std::vector<std::size_t> shown = find_bindings(to, place.device);
     if (which == 0 || which > shown.size()) {
         return;
     }
@@ -380,25 +360,22 @@ void Editor::set_press_kind(std::uint64_t which, const std::string& way) {
     binding.hold_seconds = 0.0F;
     if (way == "hold") {
         binding.press_kind = PressKind::Hold;
-        const std::vector<Binding> defaults = get_default_bindings(*editing_);
+        const std::vector<Binding> defaults = get_default_bindings(*place.action);
         const auto held = std::ranges::find(defaults, PressKind::Hold, &Binding::press_kind);
         binding.hold_seconds = held == defaults.end() ? kDefaultHoldSeconds : held->hold_seconds;
     }
-    bind(*editing_, to);
+    bind(*place.action, to);
 }
 
-void Editor::unbind(std::uint64_t which) {
-    if (editing_ == nullptr) {
-        return;
-    }
-    std::vector<Binding> to = editing_->get_bindings();
-    const std::vector<std::size_t> shown = find_shown(to);
-    if (which == 0 || which > shown.size() || is_binding_needed(*editing_, shown.size())) {
+void Editor::unbind(const Place& place, std::uint64_t which) {
+    std::vector<Binding> to = place.action->get_bindings();
+    const std::vector<std::size_t> shown = find_bindings(to, place.device);
+    if (which == 0 || which > shown.size() || is_binding_needed(place, shown.size())) {
         return;
     }
     to.erase(to.begin() +
              static_cast<std::ptrdiff_t>(shown.at(static_cast<std::size_t>(which) - 1)));
-    bind(*editing_, to);
+    bind(*place.action, to);
 }
 
 void Editor::update_last_device(const SDL_Event& event) {
@@ -426,8 +403,8 @@ void Editor::find_gamepad() {
 bool Editor::handle(const SDL_Event& event) {
     update_last_device(event);
     const std::optional<Device> device = get_device(event);
-    if (!listening_ || editing_ == nullptr || !device ||
-        (*device == kKeyboard) != (shown_ == DeviceKind::Keyboard)) {
+    if (!listening_ || !device ||
+        (*device == kKeyboard) != (listening_->place.device == DeviceKind::Keyboard)) {
         return false;
     }
     Listening& listening = *listening_;
@@ -473,26 +450,24 @@ void Editor::update(timing::Time now) {
 bool Editor::handle_press(Listening& listening, Button button, timing::Time when) {
     listening.since = when;
     if (is_wheel(button)) {
-        if (editing_->get_kind() == Kind::Button) {
-            finish_listening({.input = button, .modifiers = listening.down}, listening.replaced);
+        if (listening.place.action->get_kind() == Kind::Button) {
+            finish_listening(listening, {.input = button, .modifiers = listening.down});
         }
         return true;
     }
     const bool dpad = button >= get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_UP) &&
                       button <= get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
-    if (editing_->get_kind() != Kind::Button && dpad) {
-        finish_listening(
-            {
-                .input =
-                    FourButtons{
-                        get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_UP),
-                        get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_LEFT),
-                        get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_DOWN),
-                        get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT),
-                    },
-                .modifiers = listening.down,
-            },
-            listening.replaced);
+    if (listening.place.action->get_kind() != Kind::Button && dpad) {
+        finish_listening(listening, {
+                                        .input =
+                                            FourButtons{
+                                                get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_UP),
+                                                get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_LEFT),
+                                                get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_DOWN),
+                                                get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT),
+                                            },
+                                        .modifiers = listening.down,
+                                    });
         return true;
     }
     if (!has_item(listening.down, button)) {
@@ -508,11 +483,11 @@ bool Editor::handle_release(Listening& listening, Button button) {
     if (!has_item(listening.down, button)) {
         return false;
     }
-    if (editing_->get_kind() == Kind::Button) {
+    if (listening.place.action->get_kind() == Kind::Button) {
         std::vector<Button> with = listening.down;
         const Button last = with.back();
         with.pop_back();
-        finish_listening({.input = last, .modifiers = std::move(with)}, listening.replaced);
+        finish_listening(listening, {.input = last, .modifiers = std::move(with)});
         return true;
     }
     std::erase(listening.down, button);
@@ -530,7 +505,7 @@ void Editor::add_direction_key(Listening& listening, Button button) {
     FourButtons four{};
     if (listening.direction_keys.size() == four.size()) {
         std::ranges::copy(listening.direction_keys, four.begin());
-        finish_listening({.input = four, .modifiers = {}}, listening.replaced);
+        finish_listening(listening, {.input = four, .modifiers = {}});
     }
 }
 
@@ -545,13 +520,13 @@ bool Editor::handle_axis(Listening& listening, const SDL_GamepadAxisEvent& moved
         }
         return at > kTriggerDown && handle_press(listening, trigger, when);
     }
-    if (editing_->get_kind() != Kind::Button && at >= kStickThreshold) {
+    if (listening.place.action->get_kind() != Kind::Button && at >= kStickThreshold) {
         finish_listening(
+            listening,
             {
                 .input = moved.axis <= SDL_GAMEPAD_AXIS_LEFTY ? Stick::Left : Stick::Right,
                 .modifiers = listening.down,
-            },
-            listening.replaced);
+            });
         return true;
     }
     // The game must see the stick return to its centre.
@@ -559,22 +534,25 @@ bool Editor::handle_axis(Listening& listening, const SDL_GamepadAxisEvent& moved
 }
 
 bool Editor::handle_mouse_motion(Listening& listening, const SDL_MouseMotionEvent& moved) {
-    if (editing_->get_kind() != Kind::Look || listening.down.empty()) {
+    if (listening.place.action->get_kind() != Kind::Look || listening.down.empty()) {
         return false;
     }
     listening.mouse_pixels += std::abs(moved.xrel) + std::abs(moved.yrel);
     if (listening.mouse_pixels >= kMouseThreshold) {
-        finish_listening({.input = Motion{}, .modifiers = listening.down}, listening.replaced);
+        finish_listening(listening, {.input = Motion{}, .modifiers = listening.down});
     }
     return true;
 }
 
 // Keeps the press kind of the binding that it replaces.
-void Editor::finish_listening(Binding binding, std::optional<std::size_t> which) {
+void Editor::finish_listening(const Listening& listening, Binding binding) {
+    const Place place = listening.place;
+    const std::optional<std::size_t> which = listening.replaced;
     listening_.reset();
-    std::vector<Binding> to = editing_->get_bindings();
-    const std::vector<std::size_t> shown = find_shown(to);
-    const std::vector<Binding> defaults = filter_shown(get_default_bindings(*editing_));
+    std::vector<Binding> to = place.action->get_bindings();
+    const std::vector<std::size_t> shown = find_bindings(to, place.device);
+    const std::vector<Binding> defaults =
+        filter_bindings(get_default_bindings(*place.action), place.device);
     const Binding* like = nullptr;
     if (which && *which < shown.size()) {
         like = &to.at(shown.at(*which));
@@ -597,7 +575,7 @@ void Editor::finish_listening(Binding binding, std::optional<std::size_t> which)
             once.push_back(each);
         }
     }
-    bind(*editing_, once);
+    bind(*place.action, once);
 }
 
 } // namespace bindings

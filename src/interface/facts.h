@@ -108,40 +108,6 @@ template <typename Fields> void describe(Fields& fields, Inventory& inventory) {
     fields("objects", inventory.objects);
 }
 
-// `bound` lists the buttons for an action, `changed` means they are not the
-// default, and `shared` that one of them also does something else.
-struct Control {
-    static constexpr std::string_view kType = "Control";
-    std::string layer;
-    std::string name;
-    std::string title;
-    std::string help;
-    std::string bound;
-    bool changed = false;
-    bool shared = false;
-};
-template <typename Fields> void describe(Fields& fields, Control& control) {
-    fields("layer", control.layer);
-    fields("name", control.name);
-    fields("title", control.title);
-    fields("help", control.help);
-    fields("bound", control.bound);
-    fields("changed", control.changed);
-    fields("shared", control.shared);
-}
-
-struct ControlGroup {
-    static constexpr std::string_view kType = "ControlGroup";
-    std::string name;
-    std::string help;
-    std::vector<Control> controls;
-};
-template <typename Fields> void describe(Fields& fields, ControlGroup& group) {
-    fields("name", group.name);
-    fields("help", group.help);
-    fields("controls", group.controls);
-}
-
 // `way` is "press", "tap" or "hold", or empty if it cannot be changed.
 // `shared` lists other actions on this button. `needed` ones must stay.
 struct Bound {
@@ -158,39 +124,75 @@ template <typename Fields> void describe(Fields& fields, Bound& bound) {
     fields("needed", bound.needed);
 }
 
-// While waiting for a button, `asked` says what to press, and `left` is the
-// time left in seconds.
-struct EditedControl {
-    static constexpr std::string_view kType = "EditedControl";
-    std::string title;
-    std::string help;
-    std::vector<Bound> bound;
+// An action's bindings on one kind of device. `label` names them all, and
+// `changed` means they are not the default.
+struct DeviceBindings {
+    static constexpr std::string_view kType = "DeviceBindings";
+    std::string label;
     bool changed = false;
-    std::string asked;
-    std::uint64_t left = 0;
+    std::vector<Bound> bound;
 };
-template <typename Fields> void describe(Fields& fields, EditedControl& edited) {
-    fields("title", edited.title);
-    fields("help", edited.help);
-    fields("bound", edited.bound);
-    fields("changed", edited.changed);
-    fields("asked", edited.asked);
-    fields("left", edited.left);
+template <typename Fields> void describe(Fields& fields, DeviceBindings& bindings) {
+    fields("label", bindings.label);
+    fields("changed", bindings.changed);
+    fields("bound", bindings.bound);
 }
 
-// The controls screen. `device` is "keyboard" or "gamepad".
+struct Control {
+    static constexpr std::string_view kType = "Control";
+    std::string layer;
+    std::string name;
+    std::string title;
+    std::string help;
+    DeviceBindings keyboard;
+    DeviceBindings gamepad;
+};
+template <typename Fields> void describe(Fields& fields, Control& control) {
+    fields("layer", control.layer);
+    fields("name", control.name);
+    fields("title", control.title);
+    fields("help", control.help);
+    fields("keyboard", control.keyboard);
+    fields("gamepad", control.gamepad);
+}
+
+struct ControlGroup {
+    static constexpr std::string_view kType = "ControlGroup";
+    std::string name;
+    std::string help;
+    std::vector<Control> controls;
+};
+template <typename Fields> void describe(Fields& fields, ControlGroup& group) {
+    fields("name", group.name);
+    fields("help", group.help);
+    fields("controls", group.controls);
+}
+
+// Waiting for the player to press a button to bind. `left` is in seconds.
+struct Listening {
+    static constexpr std::string_view kType = "Listening";
+    std::string prompt;
+    std::uint64_t left = 0;
+};
+template <typename Fields> void describe(Fields& fields, Listening& listening) {
+    fields("prompt", listening.prompt);
+    fields("left", listening.left);
+}
+
+// The controls screen. `device` is the kind that was used last, "keyboard" or
+// "gamepad".
 struct Controls {
     static constexpr std::string_view kType = "Controls";
     std::string device;
     std::string told;
     std::vector<ControlGroup> groups;
-    std::optional<EditedControl> editing;
+    std::optional<Listening> listening;
 };
 template <typename Fields> void describe(Fields& fields, Controls& controls) {
     fields("device", controls.device);
     fields("told", controls.told);
     fields("groups", controls.groups);
-    fields("editing", controls.editing);
+    fields("listening", controls.listening);
 }
 
 // Averages over half a second. `gpu_ms` and `screen_ms` are waiting times, and
