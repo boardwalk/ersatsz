@@ -626,7 +626,7 @@ export type Motion = {
     read on_ground: boolean,
     -- How long it has been off the ground.
     read air_seconds: number,
-    -- The world time of the object's last turn, to show how far something has gone.
+    -- The world time of the object's last turn in seconds, to show how far something has gone.
     read world_time: number,
 }
 

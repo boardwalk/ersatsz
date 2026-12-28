@@ -10,7 +10,7 @@ namespace game {
 
 // Saved in seconds, because the world may have another tick rate the next time.
 struct SavedTime {
-    double seconds = 0.0;
+    double seconds = 0.0;      // world time
     std::int64_t saved_at = 0; // in calendar seconds
 };
 

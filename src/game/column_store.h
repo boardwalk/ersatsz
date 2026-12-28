@@ -20,7 +20,7 @@ constexpr double kForgetSeconds = 600.0;
 class ColumnStore final : public sim::ColumnStorage {
 public:
     // With no `store`, everything stays in memory. `on_wake` gets each column that
-    // wakes.
+    // wakes. `now` is the world time, in seconds.
     ColumnStore(store::Store* store, double now,
                 std::function<void(const sim::ColumnContents&)> on_wake);
 
@@ -32,7 +32,8 @@ public:
     void save(store::Batch& batch, const std::vector<sim::ColumnContents>& in_simulation,
               bool lost);
 
-    // Call in every tick. Forgets at most one column, which may have to be read.
+    // Call in every tick with the world time. Forgets at most one column, which may
+    // have to be read.
     void forget_next(double now);
     // Only true for awake columns.
     [[nodiscard]] bool is_bare(world::Sector column) const;
@@ -51,6 +52,7 @@ private:
     std::set<world::Sector> unsaved_;
     std::set<world::Sector> stored_; // has a record in the store
     std::set<world::Sector> bare_;
+    // Both are world times, in seconds.
     double now_;
     std::map<world::Sector, double> forget_at_;
 };

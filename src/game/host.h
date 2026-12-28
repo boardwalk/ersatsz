@@ -233,7 +233,7 @@ private:
         script::SharedScripts client_scripts;
         sim::SharedKinds kinds;
         std::unique_ptr<Planner> planner;
-        double due = 0.0;
+        double due = 0.0; // world time, in seconds
     };
     [[nodiscard]] static script::SharedScripts choose_client_scripts(script::Scripts scripts);
     [[nodiscard]] ClockSet make_clock_change() const;
@@ -270,7 +270,7 @@ private:
     std::map<std::pair<std::string, std::string>, std::int32_t> seen_distances_;
     // The places found changed since the last tick.
     std::vector<sim::ObjectId> changed_places_;
-    // Places whose ground comes later, with the world time when it does.
+    // Places whose ground comes later, with the world time when it does, in seconds.
     std::map<sim::ObjectId, double> coming_places_;
     PlaceMaker place_maker_;
     // Raised whenever there are more places, or one is made.

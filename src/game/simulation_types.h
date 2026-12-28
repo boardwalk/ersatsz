@@ -141,7 +141,7 @@ struct ScriptsSwitched {
 };
 
 // A new tick rate from the next tick on. `tick` was the last one of the old rate, with
-// the world time `time`.
+// the world time `time`, in seconds.
 struct ClockSet {
     static constexpr std::string_view kName = "clock_set";
     std::uint32_t ticks_per_second = timing::TickRate::kDefault;

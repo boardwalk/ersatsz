@@ -55,7 +55,7 @@ public:
         // The places players have seen near a point. `reach` is in cells.
         [[nodiscard]] virtual places::Viewpoints find_remembered(world::Cell near,
                                                                  std::int32_t reach) const = 0;
-        [[nodiscard]] virtual double get_world_time() const = 0;
+        [[nodiscard]] virtual double get_world_time() const = 0; // in seconds
         // Adds the object that brings the place. `outside` has values for it.
         virtual sim::ObjectId add_place(const places::Placement& placement,
                                         const dungeon::Outside& outside) = 0;
@@ -112,7 +112,7 @@ private:
     std::unique_ptr<script::Machine> machine_;
     int step_ref_ = 0;
     int world_ref_ = 0;
-    // The world time when each player's next turn is due.
+    // The world time when each player's next turn is due, in seconds.
     std::map<sim::CharacterId, double> next_turns_;
     std::unique_ptr<Turn> turn_;
     // Destroying unfinished work would block, so it is kept until done.

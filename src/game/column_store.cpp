@@ -73,7 +73,7 @@ double get_decay_time(const sim::Object& object) {
 }
 
 // Removes the objects whose time has come. One that holds another, or is held,
-// stays as long as the other. Returns the next time that one can go, or infinity.
+// stays as long as the other. Returns the next world time that one can go, or infinity.
 double remove_forgotten(std::vector<sim::Object>& objects, double now) {
     std::map<sim::ObjectId, sim::ObjectId> owners;
     for (const sim::Object& each : objects) {
