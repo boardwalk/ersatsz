@@ -237,21 +237,36 @@ void Host::check_made_place(const places::Place& place) {
     changed_places_.push_back(place.id);
 }
 
-// Players who are now inside something solid of a changed place are put at the nearest
-// free spot. The others stay where they are.
-void Host::move_out_of_changed_places() {
-    for (const places::PlaceId id : std::exchange(changed_places_, {})) {
-        const places::KnownPlace* known = world_ ? world_->places->find(id) : nullptr;
-        if (known == nullptr || !known->made) {
+// Puts players at the nearest free spot who are lost where a place has changed, or where
+// they have just arrived: by joining, landing, a portal, or going to a remembered position.
+void Host::move_lost_players() {
+    const std::vector<places::PlaceId> changed = std::exchange(changed_places_, {});
+    if (!world_ || !level_.land) {
+        return;
+    }
+    const places::Places& places = *world_->places;
+    const world::Land& land = *level_.land;
+    for (const std::unique_ptr<ActivePlayer>& active : players_) {
+        if (active->out_of_world) {
             continue;
         }
-        const places::Place& place = *known->made;
-        for (const std::unique_ptr<ActivePlayer>& active : players_) {
-            if (active->out_of_world) {
+        const sim::CharacterView character = simulation_->get_character(active->character);
+        // Flying characters go through everything, so landing counts as arriving.
+        if ((character.modes & sim::kFlying) != 0) {
+            active->checked_travels.reset();
+            continue;
+        }
+        const std::uint32_t travels = simulation_->count_travels(active->character);
+        const bool has_arrived = active->checked_travels != travels;
+        active->checked_travels = travels;
+        const world::Cell at = world::get_cell(character.feet);
+        for (const places::KnownPlace* place : places.find_in_area(at, at + world::Cell(1, 0, 1))) {
+            if (!place->made || (!has_arrived && !std::ranges::contains(changed, place->id))) {
                 continue;
             }
-            if (const auto free = places::find_free_position(place, get_feet(*active))) {
+            if (const auto free = places::find_free_position(*place->made, land, character.feet)) {
                 move_player(*active, *free);
+                break;
             }
         }
     }
@@ -306,10 +321,11 @@ void Host::finish_coming_places() {
 
 // Returns false if a place there is still coming or not made yet.
 bool Host::fill_column(world::Sector column) {
-    if (!world_) {
+    if (!world_ || !level_.land) {
         return false;
     }
     places::Places& places = *world_->places;
+    const world::Land& land = *level_.land;
     const Square cells = get_square(column);
     static_cast<void>(places.load_area(cells.low, cells.high));
     std::vector<PartitionMessage> messages;
@@ -319,13 +335,13 @@ bool Host::fill_column(world::Sector column) {
         }
         const std::uint64_t hash = find_made_hash(place->id).value_or(0);
         messages.push_back(make_place_made_message(*place->made, hash, cells.low));
-        // Whatever lies in something solid of the place is put in the open.
+        // Whatever lies there and is lost is put at a free spot.
         for (const sim::ObjectInfo& object : simulation_->get_objects()) {
             if (object.owner != 0 || sim::is_character(object.id) ||
                 get_column(object.position) != column) {
                 continue;
             }
-            if (const auto free = places::find_free_position(*place->made, object.position)) {
+            if (const auto free = places::find_free_position(*place->made, land, object.position)) {
                 messages.push_back(make_put_message(object, *free));
             }
         }

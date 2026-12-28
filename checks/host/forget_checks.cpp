@@ -195,9 +195,10 @@ std::vector<Seen> get_sorted(const std::map<sim::ObjectId, Seen>& seen) {
 struct Visit {
     std::map<sim::ObjectId, Seen> seen;
     bool in_step = false;
-    // The way from just inside the first place to the character, a second and a half
-    // after it joined, in metres.
+    // The way from just inside the first place to the character, in metres: a second
+    // and a half after it joined, and at the end.
     world::Vec3 from_inside;
+    world::Vec3 ends_from_inside;
 };
 
 // The scripts of the small game, with the gate of its hall this far in, and the hall this
@@ -213,9 +214,18 @@ script::SharedScripts make_scripts(int gate, int width = 16) {
     return std::make_shared<const script::Scripts>(std::move(scripts));
 }
 
-// A visit ends at the end of the way out, just inside the hall, or by its north wall.
-enum class Goes : std::uint8_t { Out, Inside, Aside };
+// A visit ends at the end of the way out, just inside the hall, by its north wall, or
+// ten metres under the end of the way out, where there is neither rock nor a room.
+enum class Goes : std::uint8_t { Out, Inside, Aside, Under };
+constexpr float kUnder = 10.0F;
 constexpr world::Vec3 kAside(4.0F, 0.0F, -3.0F);
+
+// A visit can end with steps like this: go somewhere, or press a control.
+struct Step {
+    std::optional<Goes> goes;
+    const char* pressed = nullptr;
+    std::optional<bool> flies;
+};
 
 world::Position get_destination(Goes goes, const world::Land& land,
                                 const places::Placement& placement) {
@@ -224,17 +234,56 @@ world::Position get_destination(Goes goes, const world::Land& land,
         return get_place_inside(land, placement);
     case Goes::Aside:
         return world::add_offset(get_place_inside(land, placement), kAside);
+    case Goes::Under:
+        return world::add_offset(get_way_out(land, placement), {0.0F, -kUnder, 0.0F});
     case Goes::Out:
         break;
     }
     return get_way_out(land, placement);
 }
 
+world::Vec3 measure_from_inside(const session::Server& host, const world::Land& land,
+                                const places::Placement& placement) {
+    world::Vec3 from_inside;
+    for (const sim::ObjectInfo& object : host.get_simulation().get_objects()) {
+        if (sim::is_character(object.id)) {
+            from_inside = world::get_offset(get_place_inside(land, placement), object.position);
+        }
+    }
+    return from_inside;
+}
+
+// Each step gets half a second.
+void run_steps(session::Server& host, const world::Land& land, const places::Placement& placement,
+               const std::vector<Step>& steps) {
+    for (const Step& step : steps) {
+        if (step.flies) {
+            host.get_link()->to_host.emplace_back(
+                game::SetMode{.seat = 1, .mode = sim::kFlying, .on = *step.flies});
+        }
+        if (step.goes) {
+            host.get_link()->to_host.emplace_back(game::MoveCharacter{
+                .seat = 1,
+                .feet = get_destination(*step.goes, land, placement),
+            });
+        }
+        for (int tick = 0; tick < 30; ++tick) {
+            const bool is_pressing = step.pressed != nullptr && tick < 2;
+            host.get_link()->to_host.emplace_back(session::Input{
+                .seat = 1,
+                .input = is_pressing ? sim::make_input({step.pressed}) : sim::Input(),
+            });
+            host.run_tick();
+        }
+    }
+}
+
 // Opens the world, lets it run alone, and goes to the first place with the only character:
 // out by its way out, or into its rooms. The host finds `reloaded` if it is told to reload.
 Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::filesystem::path& keep,
                  int ticks_alone, const script::SharedScripts& scripts = check::get_scripts(),
-                 Goes goes = Goes::Out, const script::SharedScripts& reloaded = nullptr) {
+                 Goes goes = Goes::Out, const script::SharedScripts& reloaded = nullptr,
+                 const std::vector<Step>& steps = {}) {
     std::optional<game::OpenedWorld> opened =
         game::open_world(*map, {.start = {}, .save_folder = keep, .block = 4, .levels = 11});
     if (!opened) {
@@ -263,22 +312,16 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
     };
     // The first place takes a second to appear. Its objects are near enough to the exit.
     run(90);
-    world::Vec3 from_inside;
+    places::Placement first;
     for (const session::HostMessage& each : sort_messages(host.get_link()).said) {
         if (const auto* shown = std::get_if<game::PlaceShown>(&each)) {
-            const world::Position inside = get_place_inside(land, shown->placement);
-            for (const sim::ObjectInfo& object : host.get_simulation().get_objects()) {
-                if (sim::is_character(object.id)) {
-                    from_inside = world::get_offset(inside, object.position);
-                }
-            }
-            host.get_link()->to_host.emplace_back(game::MoveCharacter{
-                .seat = 1,
-                .feet = get_destination(goes, land, shown->placement),
-            });
+            first = shown->placement;
             break;
         }
     }
+    const world::Vec3 from_inside = measure_from_inside(host, land, first);
+    host.get_link()->to_host.emplace_back(
+        game::MoveCharacter{.seat = 1, .feet = get_destination(goes, land, first)});
     run(60);
     if (reloaded) {
         host.get_link()->to_host.emplace_back(game::Command{
@@ -288,6 +331,7 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
         });
         run(150);
     }
+    run_steps(host, land, first, steps);
     // Only what is on the ground of the first place, which is the oldest object. The
     // planner may place another meanwhile, which depends on how fast it is.
     std::map<sim::ObjectId, Seen> seen = find_all_objects(host.get_simulation());
@@ -303,6 +347,7 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
         .seen = std::move(seen),
         .in_step = follower.is_in_step(host),
         .from_inside = from_inside,
+        .ends_from_inside = measure_from_inside(host, land, first),
     };
 }
 
@@ -376,6 +421,29 @@ void check_coming_back(const std::shared_ptr<const land::MapLand>& map,
     expect(nudged > 0.5F && nudged < 3.0F && std::abs(narrow.from_inside.z) < 2.0F &&
                narrow.in_step,
            "whoever is in rock after a place changed is put at the nearest free spot");
+
+    // The character flies under the land, remembers that spot, and later goes back to it
+    // on foot. Nothing there would hold it, and the physics engine cannot help.
+    const std::vector<Step> remember = {
+        {.goes = Goes::Under, .pressed = nullptr, .flies = true},
+        {.goes = {}, .pressed = "bind", .flies = {}},
+        {.goes = Goes::Out, .pressed = nullptr, .flies = false},
+    };
+    const Visit flown = make_visit(map, keep, 5, make_scripts(42, 8), Goes::Out, nullptr, remember);
+    const Visit back = make_visit(map, keep, 5, make_scripts(42, 8), Goes::Out, nullptr,
+                                  {{.goes = {}, .pressed = "fly_down", .flies = {}}});
+    const float risen = back.ends_from_inside.y - (flown.ends_from_inside.y - kUnder);
+    expect(risen > 2.0F && get_length(back.ends_from_inside - flown.ends_from_inside) < 15.0F &&
+               back.in_step,
+           "whoever goes back to a position under the land, where there is no room, arrives "
+           "at the nearest free spot");
+    const Visit landed = make_visit(map, keep, 5, make_scripts(42, 8), Goes::Out, nullptr,
+                                    {
+                                        {.goes = Goes::Under, .pressed = nullptr, .flies = true},
+                                        {.goes = {}, .pressed = nullptr, .flies = false},
+                                    });
+    expect(landed.ends_from_inside.y - (flown.ends_from_inside.y - kUnder) > 2.0F && landed.in_step,
+           "whoever stops flying under the land is put at the nearest free spot");
 }
 
 } // namespace

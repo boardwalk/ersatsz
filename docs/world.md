@@ -46,9 +46,11 @@ A portal is an upright doorway in the air, 2 m wide and 3 m high. Whatever goes 
 - The object is there at once, and its ground a second later, when everyone has made it. Then the host tells the partitions of the objects inside.
 - **A place can change,** because other scripts make it differently, or the land under it is different. The host notices whenever it makes the ground of a place: it saves a hash of everything the scripts gave (`game::make_place_hash`), and compares. If the hash is the same, nothing happens, and whatever is there stays. If not:
   - The objects that the place put there are replaced. Each has `making`, a number from that hash, so the partition's script can tell the old ones (`place_made` in `assets/kinds/partition.luau`). What they made goes with them.
-  - Players and lying objects that are now inside something solid of the place are put at the nearest free spot (`places::find_free_position`): in a room, or beside what stands in the open. Everything else is left where it is, so a small change is a nudge at most.
+  - Players and lying objects that are now lost there are put at the nearest free spot (`places::find_free_position`). Everything else is left where it is, so a small change is a nudge at most.
   - The place's own object is told the values that `get_outside` now gives.
 - This happens when someone next comes near, so it covers a world opened with other scripts as well as scripts replaced while it runs.
+- **Lost** means, on the ground that a place claims: inside one of its solid pieces, or under the land and in none of its rooms. The nearest free spot is in a room, beside what stands in the open, or on the land straight above. If there is none, it is the place's entrance.
+- **A player who arrives somewhere lost is put at the nearest free spot too** (`Host::move_lost_players`). The host looks whenever a character has travelled: when it joins, comes through a portal, or goes back to a position that it remembered, such as where it used a bind point. So a remembered position stays usable when the place around it changes. Flying characters are left alone until they land.
 - A place is seen from 50 times the height that its script claims, up to 4 km: 2.1 km for a dungeon's tower. Within 256 m a client gets all of it.
 - Places are loaded when someone comes near or when they are asked for by id. Opening a world loads none. A loaded place has only its `Placement` until its dungeon is needed (see [dungeons.md](dungeons.md)).
 

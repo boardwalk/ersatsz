@@ -64,9 +64,10 @@ struct Place {
                                          const world::Land& land, PlaceId id,
                                          const Placement& placement);
 
-// Returns the nearest free position, if `at` is inside a solid piece of the place.
-[[nodiscard]] std::optional<world::Position> find_free_position(const Place& place,
-                                                                const world::Position& at);
+// Returns the nearest free position, if `at` is lost on the ground that the place claims:
+// inside something solid of it, or under the land and in none of its rooms.
+[[nodiscard]] std::optional<world::Position>
+find_free_position(const Place& place, const world::Land& land, const world::Position& at);
 
 // Keeps the roofed spaces of both before those open to the sky.
 void add_spaces(world::Level& level, const world::Level& dungeon);

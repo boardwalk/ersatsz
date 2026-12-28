@@ -19,7 +19,8 @@ Decisions and explanations belong in the code and the commits, and things that m
 - **A new character waits for its first places.** It starts where something can be placed nearby, and that has to be there when the player first looks. So the host's tick waits for the planner: a few ms on flat land, and well under a second on the map's land.
 - **Places cannot be removed,** and a script that destroys the object of one leaves its ground behind.
 - **A changed place is only put right near players.** The host notices when it makes the ground, within four columns of a player, and replaces the objects of a column when a player is in it or next to it. Until then old objects stay.
-- **Something in the empty ground beside a changed place is not moved.** If the rooms are now elsewhere, a lying object where they were is under the land, in neither rock nor air.
+- **Only players are looked at when they arrive.** A lying object is only checked when its column gets its objects again, and a baddie never is. The physics engine pushes a body out of a thin layer of rock, but not out of the empty ground under the land.
+- **A hollow of the land counts as under the land.** Someone standing in one, on ground that a place claims, would be put on the surface when they arrive.
 - **Every set of scripts that was read stays in memory** until the program ends, with the Lua states that made places with it.
 - **Replacing scripts makes every place near a player again,** in the background, also when no script that makes ground has changed. Nothing tells which scripts those are.
 - **The engine gives each object of a place the values `dungeon`, `index` and `making`.** A kind that uses one of those names for something else breaks, as a spawner did with `made`.

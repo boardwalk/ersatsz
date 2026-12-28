@@ -103,8 +103,9 @@ local character: types.Kind<Character> = {
         if not sim:has_body(self) then
             return
         end
+        -- `bind` makes this the position that it goes back to.
         local start: types.Position? = self.start
-        if not start then
+        if not start or sim:is_pressed(self, "bind") then
             start = sim:get_position(self)
             self.start = start
         end

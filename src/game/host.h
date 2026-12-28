@@ -136,6 +136,8 @@ private:
         sim::CharacterObjects kept;
         std::optional<bot::Walker> walker;
         std::uint64_t ticks = 0;
+        // The times it had travelled when its position was last checked, if it was.
+        std::optional<std::uint32_t> checked_travels;
     };
 
     // `accounts` holds the account each seat has logged in to.
@@ -209,7 +211,7 @@ private:
     // Puts right what no longer fits a place whose ground is not what it last was.
     void check_made_place(const places::Place& place);
     [[nodiscard]] std::optional<std::uint64_t> find_made_hash(places::PlaceId id);
-    void move_out_of_changed_places();
+    void move_lost_players();
     [[nodiscard]] std::uint32_t get_scripts_version() const;
     [[nodiscard]] std::int32_t get_seen_distance(const places::Placement& placement);
     // Adds the object that brings the place at once, and its ground a second later.

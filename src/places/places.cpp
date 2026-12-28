@@ -220,11 +220,21 @@ namespace {
 constexpr float kAboveFloor = 0.25F;
 constexpr float kFromWalls = 0.5F;
 
-bool is_in_solid(const Place& place, const world::Position& at) {
+// The depth of a position under the surface of the land, in metres. Negative above it.
+float get_depth(const world::Land& land, const world::Position& at) {
+    const world::Cell cell = world::get_cell(at);
+    const float height = world::get_offset(world::make_position({cell.x, 0, cell.z}), at).y;
+    return (static_cast<float>(land::get_ground_height(land, at)) /
+            static_cast<float>(world::kStepsPerMetre)) -
+           height;
+}
+
+// True inside something solid of the place, and under the land outside its rooms.
+bool is_lost(const Place& place, const world::Land& land, const world::Position& at) {
     const world::Position above = world::add_offset(at, {0.0F, kAboveFloor, 0.0F});
-    return std::ranges::any_of(place.dungeon.pieces, [&above](const world::Piece& piece) {
-        return world::is_inside(piece, above);
-    });
+    const auto holds = [&above](const auto& each) { return world::is_inside(each, above); };
+    return std::ranges::any_of(place.dungeon.pieces, holds) ||
+           (get_depth(land, above) > 0.0F && std::ranges::none_of(place.dungeon.spaces, holds));
 }
 
 // On the floor of the box, as near to `at` as its walls allow.
@@ -240,27 +250,19 @@ world::Position get_nearest_inside(const world::Box& box, const world::Position&
         low, {keep_inside(from_low.x, size.x), 0.0F, keep_inside(from_low.z, size.z)}));
 }
 
-} // namespace
-
-std::optional<world::Position> find_free_position(const Place& place, const world::Position& at) {
-    if (!is_in_solid(place, at)) {
-        return std::nullopt;
-    }
-    std::vector<world::Position> candidates;
-    for (const world::Space& space : place.dungeon.spaces) {
-        for (const world::Box& box : space.boxes) {
-            candidates.push_back(get_nearest_inside(box, at));
-        }
-    }
-    // Out of the sides of what stands in the open, such as a tower. Beside the rock of
-    // the rooms there is only more ground.
+// Out of the sides of what stands in the open, such as a tower. Beside the rock of the
+// rooms there is only more ground.
+void add_ways_out(std::vector<world::Position>& candidates, const Place& place,
+                  const world::Position& at) {
     const world::Position above = world::add_offset(at, {0.0F, kAboveFloor, 0.0F});
     const world::Cell in_rooms = world::get_cell(above) - place.outside.inside.low;
     const world::Cell rooms = place.outside.inside.size;
-    const bool is_in_rooms = in_rooms.x >= 0 && in_rooms.y >= 0 && in_rooms.z >= 0 &&
-                             in_rooms.x < rooms.x && in_rooms.y < rooms.y && in_rooms.z < rooms.z;
+    if (in_rooms.x >= 0 && in_rooms.y >= 0 && in_rooms.z >= 0 && in_rooms.x < rooms.x &&
+        in_rooms.y < rooms.y && in_rooms.z < rooms.z) {
+        return;
+    }
     for (const world::Piece& piece : place.dungeon.pieces) {
-        if (is_in_rooms || !world::is_inside(piece, above)) {
+        if (!world::is_inside(piece, above)) {
             continue;
         }
         const world::Bounds bounds = world::get_bounds(piece);
@@ -274,12 +276,38 @@ std::optional<world::Position> find_free_position(const Place& place, const worl
             candidates.push_back(world::normalize(world::add_offset(bounds.low, out)));
         }
     }
+}
+
+} // namespace
+
+std::optional<world::Position> find_free_position(const Place& place, const world::Land& land,
+                                                  const world::Position& at) {
+    // A hole in the land's surface is not ground to stand on, but the land goes on under it.
+    world::Land whole = land;
+    whole.holes.clear();
+    const world::Cell cell = world::get_cell(at);
+    const world::Box& area = place.placement.area;
+    const bool is_over = cell.x >= area.low.x && cell.x < area.low.x + area.size.x &&
+                         cell.z >= area.low.z && cell.z < area.low.z + area.size.z;
+    if (!is_over || !is_lost(place, whole, at)) {
+        return std::nullopt;
+    }
+    std::vector<world::Position> candidates;
+    for (const world::Space& space : place.dungeon.spaces) {
+        for (const world::Box& box : space.boxes) {
+            candidates.push_back(get_nearest_inside(box, at));
+        }
+    }
+    add_ways_out(candidates, place, at);
+    // Straight up to the surface of the land.
+    candidates.push_back(
+        world::normalize(world::add_offset(at, {0.0F, get_depth(whole, at), 0.0F})));
     std::optional<world::Position> nearest;
     float least = std::numeric_limits<float>::max();
     for (const world::Position& candidate : candidates) {
         const world::Vec3 way = world::get_offset(at, candidate);
         const float distance = (way.x * way.x) + (way.y * way.y) + (way.z * way.z);
-        if (distance < least && !is_in_solid(place, candidate)) {
+        if (distance < least && !is_lost(place, whole, candidate)) {
             nearest = candidate;
             least = distance;
         }

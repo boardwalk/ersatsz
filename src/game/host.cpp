@@ -467,7 +467,7 @@ void Host::finish_tick() {
     }
     finish_coming_places();
     load_places_near_players();
-    move_out_of_changed_places();
+    move_lost_players();
     fill_bare_columns();
     send_places();
     // Limits what is lost if the program crashes. The world only changes while
