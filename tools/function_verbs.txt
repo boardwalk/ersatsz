@@ -72,6 +72,7 @@ focus
 follow
 forget
 format
+freeze
 gather
 generate
 get

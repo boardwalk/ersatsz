@@ -9,7 +9,7 @@
 #include "game/planner.h"
 #include "interface/host.h"
 #include "interface/settings_script.h"
-#include "script/approved_math.h"
+#include "script/approved_libraries.h"
 #include "sim/scripts.h"
 
 #include "Luau/Ast.h"
@@ -338,7 +338,7 @@ bool report_unportable(const Luau::Frontend& frontend, const std::string& name) 
     const std::vector<Unportable> found = find_unportable(frontend, name);
     for (const Unportable& each : found) {
         print_problem(name, each.at, "Unportable",
-                      each.what + " may differ between machines, so scripts here cannot use it");
+                      each.what + " is not approved for scripts that must do the same everywhere");
     }
     return found.empty();
 }

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "script/approved_math.h"
+#include "script/approved_libraries.h"
 #include "script/scripts.h"
 
 #include "logging/logging.h"
@@ -11,8 +11,9 @@
 #include <vector>
 
 // Runs the game's Luau scripts: the kinds of the simulation, the generator of dungeons
-// and the planner. They do the same on every machine. An error in one stops the game,
-// as it cannot do without what the script should do.
+// and the planner. They do the same on every machine, so they can keep nothing between
+// calls: once a script has run, all its tables are read-only. An error in one stops the
+// game, as it cannot do without what the script should do.
 namespace script {
 
 class Machine {
@@ -58,7 +59,7 @@ private:
     SharedScripts scripts_;
     std::vector<std::string> types_;
     lua_State* state_;
-    ApprovedMath math_;
+    ApprovedLibraries libraries_;
     // The results of the required scripts, by path.
     int modules_ref_ = LUA_NOREF;
 };

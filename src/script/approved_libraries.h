@@ -9,21 +9,21 @@
 #include <string_view>
 #include <vector>
 
-// Numbers in the simulation must be the same on every machine, but sin, exp,
-// pow and others of the C library differ in the last bit.
+// The parts of Luau's libraries for the scripts that must do the same on every machine.
+// They have nothing else, so a new version of Luau cannot add anything unnoticed.
 namespace script {
 
-// Whatever else a library has is removed.
 struct ApprovedLibrary {
     std::string_view name;
+    lua_CFunction open;
     std::span<const std::string_view> members;
 };
 [[nodiscard]] std::span<const ApprovedLibrary> get_approved_libraries();
 
-class ApprovedMath {
+class ApprovedLibraries {
 public:
-    // Call after luaL_openlibs and before luaL_sandbox.
-    explicit ApprovedMath(lua_State* L);
+    // Opens them in a new state. Call before luaL_sandbox.
+    explicit ApprovedLibraries(lua_State* L);
 
     struct Bytecode {
         std::unique_ptr<char, decltype(&std::free)> bytes;
@@ -34,6 +34,10 @@ public:
     [[nodiscard]] Bytecode make_bytecode(std::string_view source) const;
 
 private:
+    // Removes the fields of the table on top of the stack that are not among `names`.
+    void remove_others(lua_State* L, std::span<const std::string_view> names,
+                       std::string_view prefix);
+
     std::vector<std::string> disabled_builtins_;
 };
 

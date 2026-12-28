@@ -6,18 +6,16 @@ local plans = require("@game/dungeon/plan")
 -- Makes simple random numbers (Park and Miller's method), which are good enough
 -- to vary plans.
 local function make_chance(seed)
-    local state = seed * 7919
     return {
-        choose_below = function(_, count)
-            state = state * 48271 % 2147483647
-            return state // 7 % count
+        state = seed * 7919,
+        choose_below = function(chance, count)
+            chance.state = chance.state * 48271 % 2147483647
+            return chance.state // 7 % count
         end,
     }
 end
 
 local START, GOAL = plans.START, plans.GOAL
-
-local expect
 
 local function open(from, to, lock)
     return { from = from, to = to, is_drop = false, lock = lock }
@@ -72,7 +70,7 @@ local function has_full_tour(plan)
     return at == GOAL and is_complete
 end
 
-local function check_small_plans()
+local function check_small_plans(expect)
     expect(has_full_tour(plans.make_smallest()), "the smallest plan is solvable")
     expect(
         has_full_tour(make_plan(2, { drop(START, GOAL) })),
@@ -94,7 +92,7 @@ end
 
 -- A locked door is the only way on after a drop. With the key above the drop,
 -- a player could be stuck below.
-local function check_locks()
+local function check_locks(expect)
     local function make_keyed(key_room)
         return make_plan(4, { open(START, 3), drop(3, 4), open(4, GOAL, 1) }, { key_room })
     end
@@ -169,7 +167,7 @@ local function describe(plan)
     return table.concat(words, " ") .. " " .. table.concat(plan.keys, " ")
 end
 
-local function check_made_plans()
+local function check_made_plans(expect)
     local toured, sized, linked, locked, repeats = true, true, true, true, true
     local with_drops, with_locks, different = 0, 0, 0
     local seen = {}
@@ -197,7 +195,7 @@ local function check_made_plans()
 end
 
 -- In a bigger plan, a drop more often leaves a needed key behind.
-local function check_bigger_plans()
+local function check_bigger_plans(expect)
     local toured = true
     for _, rooms in { 18, 24 } do
         for seed = 1, 200 do
@@ -209,9 +207,8 @@ local function check_bigger_plans()
 end
 
 return function(check)
-    expect = check.expect
-    check_small_plans()
-    check_locks()
-    check_made_plans()
-    check_bigger_plans()
+    check_small_plans(check.expect)
+    check_locks(check.expect)
+    check_made_plans(check.expect)
+    check_bigger_plans(check.expect)
 end

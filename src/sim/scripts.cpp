@@ -300,7 +300,7 @@ constexpr float kUseReach = 1.75F;
 struct ScriptLane;
 
 // The scripts of all kinds, loaded once for each thread that takes turns, because a
-// machine runs one script at a time. Scripts keep nothing, so any thread will do.
+// machine runs one script at a time. Any will do, as scripts cannot keep anything.
 struct ScriptLanes {
     ScriptLanes(script::SharedScripts scripts_, std::vector<std::string> paths_);
     ~ScriptLanes();

@@ -781,6 +781,7 @@ void add_object_fields(lua_State* L) {
     lua_setfield(L, -2, "__newindex");
     lua_pushcfunction(L, format_object, "tostring");
     lua_setfield(L, -2, "__tostring");
+    lua_setreadonly(L, -1, 1);
     lua_setmetatable(L, -2);
     lua_pop(L, 1);
 }

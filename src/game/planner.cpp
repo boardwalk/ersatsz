@@ -497,6 +497,7 @@ void Planner::load_script() {
         lua_setuserdatametatable(L, tag);
     }
     lua_createtable(L, 0, 0);
+    lua_setreadonly(L, -1, 1);
     lua_setuserdatametatable(L, kPositionTag);
     lua_createtable(L, 0, static_cast<int>(ScriptApi::kFunctions.size()));
     for (const ScriptApi::Function& function : ScriptApi::kFunctions) {

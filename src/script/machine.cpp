@@ -1,20 +1,17 @@
 #include "script/machine.h"
 
 #include "lualib.h"
+#include "script/kept_state.h"
 
 #include <algorithm>
 #include <cstdlib>
+#include <format>
+#include <optional>
 #include <utility>
 
 namespace script {
 
 namespace {
-
-lua_State* make_lua_state() {
-    lua_State* L = luaL_newstate();
-    luaL_openlibs(L);
-    return L;
-}
 
 // Runs where the error happened, and adds the calls that led to it.
 int add_trace(lua_State* L) {
@@ -29,8 +26,8 @@ const Machine& get_machine(lua_State* L) {
 } // namespace
 
 Machine::Machine(const logging::Tag& tag, SharedScripts scripts, std::vector<std::string> types)
-    : tag_(tag), scripts_(std::move(scripts)), types_(std::move(types)), state_(make_lua_state()),
-      math_(state_) {
+    : tag_(tag), scripts_(std::move(scripts)), types_(std::move(types)), state_(luaL_newstate()),
+      libraries_(state_) {
     lua_State* L = state_;
     lua_pushlightuserdata(L, this);
     lua_pushcclosure(L, print, "print", 1);
@@ -38,12 +35,6 @@ Machine::Machine(const logging::Tag& tag, SharedScripts scripts, std::vector<std
     lua_pushlightuserdata(L, this);
     lua_pushcclosure(L, require, "require", 1);
     lua_setglobal(L, "require");
-    // The program waits for some scripts by letting them yield, so none may start its own
-    // coroutines.
-    for (const char* gone : {"os", "debug", "coroutine"}) {
-        lua_pushnil(L);
-        lua_setglobal(L, gone);
-    }
     lua_newtable(L);
     modules_ref_ = lua_ref(L, -1);
     lua_pop(L, 1);
@@ -60,6 +51,7 @@ void Machine::run(const std::string& path) const {
         stop(message != nullptr ? message : "no message");
     }
     call(0, 1);
+    freeze(state_);
 }
 
 void Machine::call(int count, int results) const {
@@ -107,8 +99,17 @@ bool Machine::load(lua_State* L, const std::string& path) const {
         lua_pushfstring(L, "there is no script %s", path.c_str());
         return false;
     }
-    const std::string chunk_name = "=" + path.substr(path.rfind('/') + 1) + ".luau";
-    const ApprovedMath::Bytecode code = math_.make_bytecode(script->second);
+    const std::string file = path.substr(path.rfind('/') + 1) + ".luau";
+    if (const std::optional<OuterAssignment> found = find_outer_assignment(script->second)) {
+        const std::string message =
+            std::format("{}:{}: a function sets {}, a variable from outside it, but scripts may "
+                        "keep nothing between calls",
+                        file, found->line, found->variable);
+        lua_pushlstring(L, message.data(), message.size());
+        return false;
+    }
+    const std::string chunk_name = "=" + file;
+    const ApprovedLibraries::Bytecode code = libraries_.make_bytecode(script->second);
     return luau_load(L, chunk_name.c_str(), code.bytes.get(), code.size, 0) == 0;
 }
 
@@ -139,6 +140,7 @@ int Machine::require(lua_State* L) {
         lua_error(L);
     }
     lua_call(L, 0, 1);
+    freeze(L);
     lua_pushvalue(L, -1);
     lua_setfield(L, -3, script.c_str());
     return 1;

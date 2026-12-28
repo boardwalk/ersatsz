@@ -7,16 +7,16 @@ local TICKS = 6000
 local REFILL = 300 -- ticks
 
 -- Simple random numbers (Park and Miller's method).
-local state = 7919
-local function choose_below(count: number): number
-    state = state * 48271 % 2147483647
-    return state // 7 % count
+type Chance = { state: number }
+local function choose_below(chance: Chance, count: number): number
+    chance.state = chance.state * 48271 % 2147483647
+    return chance.state // 7 % count
 end
 
 -- Each part is from -1 to 1.
-local function choose_vector(): vector
+local function choose_vector(chance: Chance): vector
     local function choose_part(): number
-        return choose_below(2001) / 1000 - 1
+        return choose_below(chance, 2001) / 1000 - 1
     end
     return vector.create(choose_part(), choose_part(), choose_part())
 end
@@ -45,10 +45,11 @@ return function(check: types.Check)
     -- Objects of one kind, which changes now and then, and an id that nothing has.
     local ids = { 987654321 }
     local accepted = 0
+    local chance: Chance = { state = 7919 }
     for tick = 0, TICKS - 1 do
         if tick % REFILL == 0 then
             for index, object in OBJECTS do
-                local position = choose_vector() * 4
+                local position = choose_vector(chance) * 4
                 local values = table.clone(object.values)
                 values.dungeon, values.index = 1, index
                 world:add_object(object.kind, vector.create(position.x, 0, position.z), values)
@@ -56,18 +57,18 @@ return function(check: types.Check)
         end
         if tick % 10 == 0 then
             ids = { 987654321 }
-            for _, object in world:find_objects(OBJECTS[choose_below(#OBJECTS) + 1].kind) do
+            for _, object in world:find_objects(OBJECTS[choose_below(chance, #OBJECTS) + 1].kind) do
                 table.insert(ids, object.id)
             end
         end
         for _, who in characters do
             for _, name in check.control_names do
-                local value = if choose_below(3) == 0 then choose_vector() else vector.zero
+                local value = if choose_below(chance, 3) == 0 then choose_vector(chance) else vector.zero
                 world:set_control(who, name, value)
             end
             for _, name in { "use", "drop" } do
-                local object = ids[choose_below(#ids) + 1]
-                if choose_below(4) == 0 and world:ask(who, name, { object = { object = object } }) then
+                local object = ids[choose_below(chance, #ids) + 1]
+                if choose_below(chance, 4) == 0 and world:ask(who, name, { object = { object = object } }) then
                     accepted += 1
                 end
             end

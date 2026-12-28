@@ -2,12 +2,20 @@
 
 `src/sim` holds all shared game state and the one function that changes it, `Simulation::step`. The same state and inputs give the same next state, bit for bit, on every machine. Nothing here may read the clock, draw, or use random numbers.
 
-The C library's `sin`, `exp`, `pow` and others are not the same on every machine: their last bit depends on the library and on the processor. So C++ code here may not use them, and `script/approved_math.cpp` has a list of what scripts may use of `math` and `vector`:
+The C library's `sin`, `exp`, `pow` and others are not the same on every machine: their last bit depends on the library and on the processor. So C++ code here may not use them, and `script/approved_libraries.cpp` lists every function of Luau that scripts may use. Nothing else exists for them:
 
 - Everything on the list gives the same result everywhere. The trigonometric functions are Jolt's, which work in 32-bit floats, and the rest is plain arithmetic and `sqrt`.
-- Scripts must be compiled with `ScriptMath::make_bytecode`. Otherwise Luau's compiler calls its own `math.sin` directly, even if the library has another one or none.
+- Scripts must be compiled with `ApprovedLibraries::make_bytecode`. Otherwise Luau's compiler calls its own `math.sin` directly, even if the library has another one or none.
 - The operator `^` cannot be removed from the language, so `ersatsz-luaucheck` reports it in the kinds.
 - `ersatsz-scriptcheck` prints a checksum of the results, which must be the same on every machine.
+
+Scripts that must do the same everywhere, which are those of kinds and dungeons and the planner, may keep nothing between calls. Only the values of objects are saved, sent and rolled back, and each thread loads the scripts for itself. The engine enforces this (`src/script/kept_state.h`), and stops the game with the line of the script:
+
+- While a file loads, it can fill its tables as it likes. Then every table that it leads to becomes read-only, and so are the globals.
+- A function may not set a variable from outside it, such as one of the file or of a function around it. This is found in the source when the script loads. A function that counts something for the one around it has to return the count, or keep it in a table made in the same call.
+- There are no buffers, which cannot be made read-only, and no coroutines, `setfenv` or `newproxy`.
+
+The scripts of the interface are each client's own, and may keep what they like.
 
 The camera and the interface are outside the simulation, and run on each client for each frame. Everything else that decides what happens is inside it: the C++ code keeps objects, bodies and turns, and the scripts in `assets/kinds` hold the game's rules. No C++ code reads a control by name.
 
@@ -117,7 +125,7 @@ The numbers are at the top of each script in `assets/kinds`.
 
 The `get_look` function of a kind says what its objects look like, as a list of parts: boxes with a size, a place and a colour, and at most one model with bones, which needs an object with a body (see [render.md](render.md), Bodies). Kinds that look alike share `assets/kinds/shared/looks.luau`.
 
-- It is one of the `get_` functions of a kind, like `get_use_reach` and `get_decay_time`. They get the object's values, and cannot change them. Whoever asks notes which values the function read, and only calls it again when one of those has changed (`src/sim/answers.h`). So the result may depend on nothing else, such as a variable that the script keeps.
+- It is one of the `get_` functions of a kind, like `get_use_reach` and `get_decay_time`. They get the object's values, and cannot change them. Whoever asks notes which values the function read, and only calls it again when one of those has changed (`src/sim/answers.h`). So the result may depend on nothing else.
 - The answers are kept in `sim::Kinds`, with the kinds that gave them, so new scripts start without any. Drawing asks the same `Kinds` as the simulation (`src/client/looks.cpp`), but only through these functions, which cannot change an object. The simulation and servers never call `get_look`.
 - It says what to show, not how each frame looks. The client moves objects smoothly between ticks itself.
 - `get_animations` says what the model of a look plays: a list, in which each animation covers the ones before it. An animation is a clip, or a list of clips for walking and running. A clip can be for only a part of the body, and can keep time with a value of the object, such as the start of an attack. It gets the object's values, the motion of its body (its speed, whether it is on the ground, and for how long it has not been) and the world time. Its answer is remembered in the same way, so nothing is called for an object at rest, or one that runs at the same speed. `assets/kinds/shared/animations.luau` has the rules for moving, attacking and dying.

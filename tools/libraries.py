@@ -119,7 +119,7 @@ LIBRARIES = [
         licence="LICENSE.txt",
         sources=tuple(f"{part}/src/*.cpp" for part in LUAU_PARTS),
         include_dirs=tuple(f"{part}/include" for part in LUAU_PARTS),
-        public_include_dirs=("VM/include", "Compiler/include"),
+        public_include_dirs=("VM/include", "Compiler/include", "Ast/include", "Common/include"),
         flags=("-fno-math-errno",),
     ),
     # Luau's type checker and linter, from the same source. Only ersatsz-luaucheck uses

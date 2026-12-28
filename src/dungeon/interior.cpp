@@ -350,11 +350,14 @@ Designer::Designer(script::SharedScripts scripts)
     lua_createtable(L, 0, 1);
     lua_pushcfunction(L, choose_below, "choose_below");
     lua_setfield(L, -2, "choose_below");
+    lua_setreadonly(L, -1, 1);
     lua_setfield(L, -2, "__index");
+    lua_setreadonly(L, -1, 1);
     lua_setuserdatametatable(L, kChanceTag);
     lua_createtable(L, 0, 1);
     lua_pushcfunction(L, get_land_field, "index");
     lua_setfield(L, -2, "__index");
+    lua_setreadonly(L, -1, 1);
     lua_setuserdatametatable(L, kLandTag);
     // The kinds that have ground are those with a function for what stands outside.
     lua_createtable(L, 0, 1);

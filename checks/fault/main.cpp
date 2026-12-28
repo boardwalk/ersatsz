@@ -11,9 +11,11 @@
 #include "sim/scripts.h"
 #include "sim/sim.h"
 
+#include <array>
 #include <csignal>
 #include <cstdio>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <stdexcept>
 #include <string>
@@ -85,8 +87,10 @@ const settings::Boolean kShown(kSection, "shown", true, "whether it is shown");
 
 // Runs a script as the partition's for a tick.
 void run_script(const std::string& source) {
-    const auto scripts =
-        std::make_shared<const script::Scripts>(script::Scripts{{"kinds/partition", source}});
+    const auto scripts = std::make_shared<const script::Scripts>(script::Scripts{
+        {"kinds/partition", source},
+        {"kinds/shared/other", "return {}"},
+    });
     const physics::Runtime runtime;
     sim::Simulation simulation({}, {}, {}, sim::load_kinds(scripts));
     simulation.send_to_partition({}, "wake", {{"at", world::Position()}});
@@ -135,9 +139,95 @@ void check_script_errors(const check::Folder& folder) {
         "a program is stopped by abort when a kind declares an unknown type");
 }
 
+// Scripts may keep nothing between calls, so each of these must stop the program.
+void check_kept_state(const check::Folder& folder) {
+    struct Case {
+        std::string_view way;
+        const char* source;
+        std::string_view said;
+    };
+    constexpr std::string_view kReadOnly = "partition.luau:2: attempt to modify a readonly table";
+    constexpr std::string_view kSet = "a variable from outside it";
+    const auto cases = std::to_array<Case>({
+        {
+            .way = "a global",
+            .source = "return { step = function()\n"
+                      "    count = 1 end }\n",
+            .said = kReadOnly,
+        },
+        {
+            .way = "a table of the file",
+            .source = "local kept = {} return { step = function()\n"
+                      "    kept[1] = 1 end }\n",
+            .said = kReadOnly,
+        },
+        {
+            .way = "a table inside another, which only a second function uses",
+            .source = "local kept = { { {} } } local function get() return kept[1][1] end\n"
+                      "    return { step = function() get().count = 1 end }\n",
+            .said = kReadOnly,
+        },
+        {
+            .way = "the kind itself",
+            .source = "local kind = {} function kind.step()\n"
+                      "    kind.count = 1 end return kind\n",
+            .said = kReadOnly,
+        },
+        {
+            .way = "a table of another script",
+            .source =
+                "local other = require('@game/kinds/shared/other') return { step = function()\n"
+                "    other.count = 1 end }\n",
+            .said = kReadOnly,
+        },
+        {
+            .way = "the metatable of objects",
+            .source = "return { step = function(self)\n"
+                      "    (getmetatable(self) :: any).count = 1 end }\n",
+            .said = kReadOnly,
+        },
+        {
+            .way = "a variable of the file",
+            .source = "local count = 0\n"
+                      "return { step = function() count += 1 end }\n",
+            .said = kSet,
+        },
+        {
+            .way = "a variable of the function around it",
+            .source = "local function make() local count = 0\n"
+                      "    return function() count = count + 1 end end\n"
+                      "return { step = make() }\n",
+            .said = kSet,
+        },
+        {
+            .way = "a function put in a variable of the file",
+            .source = "local kept\n"
+                      "return { step = function() function kept() end end }\n",
+            .said = kSet,
+        },
+        {
+            .way = "a buffer",
+            .source = "local kept = buffer.create(8)\n"
+                      "return { step = function() buffer.writeu8(kept, 0, 1) end }\n",
+            .said = "partition.luau:1: attempt to index nil with 'create'",
+        },
+        {
+            .way = "the environment of a function",
+            .source = "local function count() end setfenv(count, {}) return { step = count }\n",
+            .said = "attempt to call a nil value",
+        },
+    });
+    for (const Case& each : cases) {
+        const std::filesystem::path log = folder / std::format("kept_{}.log", &each - cases.data());
+        expect_told(log, run_in_child(log, [&] { run_script(each.source); }), SIGABRT, each.said,
+                    std::format("a script cannot keep something in {}", each.way).c_str());
+    }
+}
+
 int run() {
     const check::Folder folder("faultcheck");
     check_script_errors(folder);
+    check_kept_state(folder);
 
     const std::filesystem::path crashed = folder / "crashed.log";
     expect_told(crashed, run_in_child(crashed, [] { read_through(nullptr); }), SIGSEGV,
