@@ -80,7 +80,7 @@ std::unique_ptr<session::Server> create_switching_host(script::SharedScripts fou
 // This host has no accounts, so everyone may send commands.
 void send_reload(session::Link& link) {
     link.to_host.emplace_back(game::Command{
-        .seat = 1,
+        .seat = {1},
         .number = 1,
         .value = record::make_variant_value(game::AdminCommand(game::ReloadScripts())),
     });
@@ -103,7 +103,7 @@ void check_scripts_switched() {
     };
     const std::unique_ptr<Far> far = make_far(5);
     far->lag.get_link()->to_host.emplace_back(
-        game::Join{.seat = 1, .character = std::nullopt, .name = {}});
+        game::Join{.seat = {1}, .character = std::nullopt, .name = {}});
     std::unique_ptr<Far> late;
     std::uint64_t switched_at = 0;
     for (int tick = 0; tick < 260; ++tick) {
@@ -116,7 +116,7 @@ void check_scripts_switched() {
         if (late) {
             late->run_tick();
         }
-        far->run_both(*host, {{1, walk_square(tick, 25)}});
+        far->run_both(*host, {{{1}, walk_square(tick, 25)}});
         if (switched_at == 0 && host->get_simulation().get_kinds()->version == 1) {
             switched_at = host->get_simulation().get_tick();
         }

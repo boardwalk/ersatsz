@@ -29,9 +29,9 @@ namespace {
 // Joins on seat 1 of the host's own client, which follows the simulation.
 void join(session::Server& host) {
     host.get_link()->to_host.emplace_back(
-        game::Login{.seat = 1, .name = "ann", .proof = {1, 2, 3}});
+        game::Login{.seat = {1}, .name = "ann", .proof = {1, 2, 3}});
     host.get_link()->to_host.emplace_back(session::Follow{});
-    host.get_link()->to_host.emplace_back(game::Join{.seat = 1, .character = {}, .name = "Ann"});
+    host.get_link()->to_host.emplace_back(game::Join{.seat = {1}, .character = {}, .name = "Ann"});
     host.run_tick();
 }
 
@@ -113,8 +113,9 @@ void check_world_time(const std::shared_ptr<const land::MapLand>& map,
            "the time of a world goes on while it is closed, also with another tick rate");
     Far far(host, {.delay = 3, .jitter = 1, .loss = 0.05F, .seed = 4});
     far.lag.get_link()->to_host.emplace_back(
-        game::Login{.seat = 1, .name = "ann", .proof = {1, 2, 3}});
-    far.lag.get_link()->to_host.emplace_back(game::Join{.seat = 1, .character = {}, .name = "Ann"});
+        game::Login{.seat = {1}, .name = "ann", .proof = {1, 2, 3}});
+    far.lag.get_link()->to_host.emplace_back(
+        game::Join{.seat = {1}, .character = {}, .name = "Ann"});
     for (int tick = 0; tick < 120; ++tick) {
         far.run_both(host);
     }
@@ -148,7 +149,7 @@ void check_invalid_requests(const std::shared_ptr<const land::MapLand>& map) {
     const auto ask = [&](std::string name, sim::Values values) {
         host.get_link()->to_client.clear();
         host.get_link()->to_host.emplace_back(
-            game::AskCharacter{.seat = 1, .name = std::move(name), .values = std::move(values)});
+            game::AskCharacter{.seat = {1}, .name = std::move(name), .values = std::move(values)});
         host.run_tick();
         // True if the clients are told of it.
         return std::ranges::any_of(host.get_link()->to_client, [](const auto& message) {
@@ -176,7 +177,8 @@ void check_coming_from_far_away(const std::shared_ptr<const land::MapLand>& map)
     session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
                                            check::get_scripts(), false));
     Far far(host, {.delay = 3, .jitter = 1, .loss = 0.05F, .seed = 4});
-    far.lag.get_link()->to_host.emplace_back(game::Join{.seat = 1, .character = {}, .name = "Ann"});
+    far.lag.get_link()->to_host.emplace_back(
+        game::Join{.seat = {1}, .character = {}, .name = "Ann"});
     const auto ticks = [&](int count) {
         for (int tick = 0; tick < count; ++tick) {
             far.run_both(host);
@@ -190,13 +192,13 @@ void check_coming_from_far_away(const std::shared_ptr<const land::MapLand>& map)
     const sim::CharacterId who = far.welcomes.front().character;
     const sim::Simulation& simulation = host.get_simulation();
     const world::Position start = far.welcomes.front().feet;
-    far.lag.get_link()->to_host.emplace_back(game::MoveCharacter{.seat = 1, .feet = away});
+    far.lag.get_link()->to_host.emplace_back(game::MoveCharacter{.seat = {1}, .feet = away});
     ticks(60);
     const float furthest = measure_distance(start, simulation.get_character(who).feet);
     // `fly_down` takes the small game's character back.
-    far.run_both(host, {{1, sim::make_input({"fly_down"})}});
+    far.run_both(host, {{{1}, sim::make_input({"fly_down"})}});
     for (int tick = 0; tick < 60; ++tick) {
-        far.run_both(host, {{1, sim::Input{}}});
+        far.run_both(host, {{{1}, sim::Input{}}});
     }
     expect(furthest > 2900.0F && simulation.count_travels(who) == 1 &&
                measure_distance(start, simulation.get_character(who).feet) < 1.0F,

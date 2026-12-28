@@ -92,7 +92,7 @@ bool decode(const record::Value& value, AccountsInfo& accounts) {
 
 record::Value encode(const Login& login) {
     record::Map map;
-    map.set("seat", record::Value(std::uint64_t{login.seat}));
+    map.set("seat", record::Value(std::uint64_t{login.seat.value}));
     map.set("name", record::Value(login.name));
     map.set("proof", record::Value(account::convert_to_bytes(login.proof)));
     return record::Value(std::move(map));

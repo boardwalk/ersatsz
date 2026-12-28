@@ -127,8 +127,8 @@ private:
     // A player in the game, and the character they play.
     struct ActivePlayer {
         places::Player player;
-        session::ClientId client = 0;
-        Seat seat = 0;
+        session::ClientId client;
+        Seat seat;
         sim::CharacterId character;
         // The character is not in the simulation, and `kept` has it and what
         // it holds.

@@ -277,11 +277,11 @@ template <typename Done> bool Joining::run_ticks_until(Done done) {
 }
 
 session::Seat Joining::find_free_seat() const {
-    session::Seat seat = 1;
+    session::Seat seat{1};
     while (std::ranges::any_of(state_.seats,
                                [&](const auto& each) { return each->get_seat() == seat; }) ||
            pending_joins_.contains(seat) || (joiner_ && joiner_->seat == seat)) {
-        seat += 1;
+        seat.value += 1;
     }
     return seat;
 }

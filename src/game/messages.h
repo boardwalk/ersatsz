@@ -30,13 +30,13 @@ using session::Seat;
 
 struct ListCharacters {
     static constexpr std::string_view kName = "list_characters";
-    Seat seat = 0;
+    Seat seat;
 };
 
 // Joins as an existing character, or as a new one called `name`.
 struct Join {
     static constexpr std::string_view kName = "join";
-    Seat seat = 0;
+    Seat seat;
     std::optional<sim::CharacterId> character;
     std::string name;
 };
@@ -44,13 +44,13 @@ struct Join {
 // Also logs the seat out.
 struct Leave {
     static constexpr std::string_view kName = "leave";
-    Seat seat = 0;
+    Seat seat;
 };
 
 // Turns a mode such as sim::kFlying on or off. The host may ignore it.
 struct SetMode {
     static constexpr std::string_view kName = "set_mode";
-    Seat seat = 0;
+    Seat seat;
     std::uint8_t mode = 0;
     bool on = false;
 };
@@ -58,7 +58,7 @@ struct SetMode {
 // The host may ignore this too.
 struct MoveCharacter {
     static constexpr std::string_view kName = "move_character";
-    Seat seat = 0;
+    Seat seat;
     world::Position feet;
 };
 
@@ -66,7 +66,7 @@ struct MoveCharacter {
 // `object`. The host ignores it unless the character's script declares it.
 struct AskCharacter {
     static constexpr std::string_view kName = "ask_character";
-    Seat seat = 0;
+    Seat seat;
     std::string name;
     sim::Values values;
 };
@@ -74,7 +74,7 @@ struct AskCharacter {
 // Logs a seat in. An unknown name creates an account with this proof.
 struct Login {
     static constexpr std::string_view kName = "login";
-    Seat seat = 0;
+    Seat seat;
     std::string name;
     account::Proof proof{};
 };
@@ -82,7 +82,7 @@ struct Login {
 // Only for admins. The value is one of game/commands.h, and the answer has the same number.
 struct Command {
     static constexpr std::string_view kName = "command";
-    Seat seat = 0;
+    Seat seat;
     std::uint32_t number = 0;
     record::Value value;
 };
@@ -118,13 +118,13 @@ struct AccountsInfo {
 // `flags` are the account's special permissions.
 struct LoginAccepted {
     static constexpr std::string_view kName = "login_accepted";
-    Seat seat = 0;
+    Seat seat;
     std::string name;
     std::vector<std::string> flags;
 };
 struct LoginDenied {
     static constexpr std::string_view kName = "login_denied";
-    Seat seat = 0;
+    Seat seat;
     // The proof was not checked, because of too many wrong ones. Try later.
     bool wait = false;
 };
@@ -132,7 +132,7 @@ struct LoginDenied {
 // Only one of `error` and `value` is set.
 struct CommandAnswer {
     static constexpr std::string_view kName = "command_answer";
-    Seat seat = 0;
+    Seat seat;
     std::uint32_t number = 0;
     std::string error;
     record::Value value;
@@ -148,13 +148,13 @@ struct CharacterInfo {
 
 struct CharacterList {
     static constexpr std::string_view kName = "character_list";
-    Seat seat = 0;
+    Seat seat;
     std::vector<CharacterInfo> characters;
 };
 
 struct Welcome {
     static constexpr std::string_view kName = "welcome";
-    Seat seat = 0;
+    Seat seat;
     sim::CharacterId number;
     std::string name;
     Entity character;
@@ -165,7 +165,7 @@ struct Welcome {
 // `reason` is one of the words below, or empty for anything else.
 struct JoinRefused {
     static constexpr std::string_view kName = "join_refused";
-    Seat seat = 0;
+    Seat seat;
     std::string reason;
 
     static constexpr std::string_view kPlaying = "in_use";

@@ -28,7 +28,7 @@ using check::expect;
 
 // Logs a client in, as a new account if there is none with the name.
 void log_in(session::Server& host, session::Link& link, const std::string& name) {
-    link.to_host.emplace_back(game::Login{.seat = 1, .name = name, .proof = {1, 2, 3}});
+    link.to_host.emplace_back(game::Login{.seat = {1}, .name = name, .proof = {1, 2, 3}});
     host.receive_messages();
     link.to_client.clear();
 }
@@ -36,7 +36,7 @@ void log_in(session::Server& host, session::Link& link, const std::string& name)
 // Returns the answer as text, or "error".
 std::string send_command(session::Server& host, session::Link& link, std::string_view text) {
     link.to_host.emplace_back(game::Command{
-        .seat = 1,
+        .seat = {1},
         .number = 7,
         .value = record::read_text(text).value_or(record::Value()),
     });

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <format>
 #include <map>
 #include <memory>
 #include <optional>
@@ -16,8 +17,24 @@ namespace session {
 
 class Server;
 
-// Never used again for another client.
-using ClientId = std::uint64_t;
+// The id of a client that has connected, which is never used again for another. Zero is
+// no client.
+struct ClientId {
+    std::uint64_t value = 0;
+
+    constexpr auto operator<=>(const ClientId&) const = default;
+};
+
+} // namespace session
+
+// Written as its number.
+template <> struct std::formatter<session::ClientId> : std::formatter<std::uint64_t> {
+    auto format(session::ClientId id, std::format_context& context) const {
+        return std::formatter<std::uint64_t>::format(id.value, context);
+    }
+};
+
+namespace session {
 
 // The server's view of the game. It must not depend on the clock or on
 // devices, or machines would differ.
@@ -111,7 +128,7 @@ private:
     };
 
     struct Client {
-        ClientId id = 0;
+        ClientId id;
         std::shared_ptr<Link> link;
         bool trusted = false;
         bool following = false;
@@ -130,8 +147,8 @@ private:
     };
 
     struct SeatedPlayer {
-        ClientId client = 0;
-        Seat seat = 0;
+        ClientId client;
+        Seat seat;
         game::Entity entity;
         game::Input input;
         // Its inputs name their tick, so they wait in upcoming_inputs.
@@ -167,7 +184,7 @@ private:
 
     std::unique_ptr<Game> game_;
     std::vector<Client> clients_;
-    ClientId last_client_id_ = 0;
+    ClientId last_client_id_;
     std::vector<SeatedPlayer> players_;
     struct RecordedChange {
         game::Change change;

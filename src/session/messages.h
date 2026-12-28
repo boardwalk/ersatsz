@@ -11,14 +11,27 @@
 // game/messages.h. docs/session.md explains how they work together.
 namespace session {
 
-// Chosen by the client, for each of its players.
-using Seat = std::uint32_t;
+// The number of one of a client's players, which the client chooses. Zero is no seat.
+struct Seat {
+    std::uint32_t value = 0;
+
+    constexpr auto operator<=>(const Seat&) const = default;
+};
+
+// Saved and sent as its number.
+[[nodiscard]] inline record::Value encode(Seat seat) {
+    return record::make_value(seat.value);
+}
+
+[[nodiscard]] inline bool decode(const record::Value& value, Seat& seat) {
+    return record::read_value(value, seat.value);
+}
 
 // Without a `tick`, it is for the next one. A client that runs ahead names the
 // tick, and late inputs are used in the next one.
 struct Input {
     static constexpr std::string_view kName = "input";
-    Seat seat = 0;
+    Seat seat;
     game::Input input;
     std::uint64_t tick = 0;
 };
@@ -26,7 +39,7 @@ struct Input {
 // Sent every tick. The host only passes it on to clients near the character.
 struct LookUpdate {
     static constexpr std::string_view kName = "look_update";
-    Seat seat = 0;
+    Seat seat;
     game::Look look;
 };
 
@@ -48,12 +61,12 @@ struct FollowProgress {
 
 struct SeatAssigned {
     static constexpr std::string_view kName = "seat_assigned";
-    Seat seat = 0;
+    Seat seat;
     game::Entity entity;
 };
 struct SeatCleared {
     static constexpr std::string_view kName = "seat_cleared";
-    Seat seat = 0;
+    Seat seat;
 };
 
 struct CharacterLook {

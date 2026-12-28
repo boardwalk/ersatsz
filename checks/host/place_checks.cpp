@@ -173,15 +173,15 @@ Placements check_player_progress(const std::shared_ptr<const land::MapLand>& map
         told(receive_all(host));
     };
     const auto put = [&](const world::Position& feet) {
-        told(send_request(host, game::MoveCharacter{.seat = 1, .feet = feet}));
+        told(send_request(host, game::MoveCharacter{.seat = {1}, .feet = feet}));
         ticks(3);
     };
     const auto done = [&] {
-        const std::vector<game::CharacterInfo> all = request_characters(host, 1);
+        const std::vector<game::CharacterInfo> all = request_characters(host, {1});
         return all.size() == 1 ? all.front().places_finished : std::size_t{99};
     };
-    if (log_in(host, 1, "ann")) {
-        told(send_request(host, game::Join{.seat = 1, .character = {}, .name = "Ann"}));
+    if (log_in(host, {1}, "ann")) {
+        told(send_request(host, game::Join{.seat = {1}, .character = {}, .name = "Ann"}));
     }
     ticks(10);
     if (places.size() != 2) {
@@ -276,7 +276,7 @@ void check_place_range(const std::shared_ptr<const land::MapLand>& map) {
         return now;
     };
     const Heard joined =
-        told(send_request(host, game::Join{.seat = 1, .character = {}, .name = "Ann"}));
+        told(send_request(host, game::Join{.seat = {1}, .character = {}, .name = "Ann"}));
     if (joined.welcomes.size() != 1 || shown.size() != 2) {
         expect(false, "a player joins a world, and sees the two places ahead");
         return;
@@ -293,7 +293,7 @@ void check_place_range(const std::shared_ptr<const land::MapLand>& map) {
         return std::hypot(east, south) / world::kCellsPerMetre;
     };
     const auto put = [&](const world::Position& feet) {
-        told(send_request(host, game::MoveCharacter{.seat = 1, .feet = feet}));
+        told(send_request(host, game::MoveCharacter{.seat = {1}, .feet = feet}));
         for (int tick = 0; tick < 3; ++tick) {
             host.run_tick();
         }

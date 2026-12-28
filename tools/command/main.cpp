@@ -44,7 +44,7 @@ namespace {
 using Answer =
     std::variant<game::AccountsInfo, game::LoginAccepted, game::LoginDenied, game::CommandAnswer>;
 
-constexpr session::Seat kSeat = 1;
+constexpr session::Seat kSeat{1};
 
 using UserFolder = std::optional<std::filesystem::path>;
 

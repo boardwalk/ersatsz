@@ -259,18 +259,18 @@ void run_steps(session::Server& host, const world::Land& land, const places::Pla
     for (const Step& step : steps) {
         if (step.flies) {
             host.get_link()->to_host.emplace_back(
-                game::SetMode{.seat = 1, .mode = sim::kFlying, .on = *step.flies});
+                game::SetMode{.seat = {1}, .mode = sim::kFlying, .on = *step.flies});
         }
         if (step.goes) {
             host.get_link()->to_host.emplace_back(game::MoveCharacter{
-                .seat = 1,
+                .seat = {1},
                 .feet = get_destination(*step.goes, land, placement),
             });
         }
         for (int tick = 0; tick < 30; ++tick) {
             const bool is_pressing = step.pressed != nullptr && tick < 2;
             host.get_link()->to_host.emplace_back(session::Input{
-                .seat = 1,
+                .seat = {1},
                 .input = is_pressing ? sim::make_input({step.pressed}) : sim::Input(),
             });
             host.run_tick();
@@ -299,9 +299,9 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
     }
     const bool is_new = host.get_simulation().get_tick() == 0;
     host.get_link()->to_host.emplace_back(
-        game::Login{.seat = 1, .name = "ann", .proof = {1, 2, 3}});
+        game::Login{.seat = {1}, .name = "ann", .proof = {1, 2, 3}});
     host.get_link()->to_host.emplace_back(game::Join{
-        .seat = 1,
+        .seat = {1},
         .character = is_new ? std::nullopt : std::optional<sim::CharacterId>({1}),
         .name = is_new ? "Ann" : "",
     });
@@ -321,11 +321,11 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
     }
     const world::Vec3 from_inside = measure_from_inside(host, land, first);
     host.get_link()->to_host.emplace_back(
-        game::MoveCharacter{.seat = 1, .feet = get_destination(goes, land, first)});
+        game::MoveCharacter{.seat = {1}, .feet = get_destination(goes, land, first)});
     run(60);
     if (reloaded) {
         host.get_link()->to_host.emplace_back(game::Command{
-            .seat = 1,
+            .seat = {1},
             .number = 1,
             .value = record::make_variant_value(game::AdminCommand(game::ReloadScripts())),
         });

@@ -77,7 +77,7 @@ private:
     // A player who is logging in or choosing a character.
     struct Joiner {
         std::optional<bindings::Device> device;
-        session::Seat seat = 0;
+        session::Seat seat;
         Page page = Page::Accounts;
         std::vector<Page> previous_pages;
         std::string message;
@@ -97,7 +97,7 @@ private:
 
     // A login sent to the host and not answered yet.
     struct LoginAttempt {
-        session::Seat seat = 0;
+        session::Seat seat;
         std::string name;
         account::Proof proof{};
         bool was_saved = false;

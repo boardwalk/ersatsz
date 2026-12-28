@@ -61,7 +61,7 @@ std::string build_wire_dictionary() {
     TickUpdate update;
     update.inputs[{1}] = game::make_sample_input();
     all += encode_message(HostMessage(update));
-    all += encode_message(ClientMessage(Input{.seat = 1, .input = game::make_sample_input()}));
+    all += encode_message(ClientMessage(Input{.seat = {1}, .input = game::make_sample_input()}));
     all += encode_message(ClientMessage(LookUpdate{}));
     all += encode_message(ClientMessage(FollowProgress{}));
     return all;

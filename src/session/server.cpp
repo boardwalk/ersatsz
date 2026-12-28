@@ -45,7 +45,8 @@ Server::~Server() {
 
 std::shared_ptr<Link> Server::connect(bool trusted) {
     Client client;
-    client.id = ++last_client_id_;
+    last_client_id_.value += 1;
+    client.id = last_client_id_;
     client.link = std::make_shared<Link>();
     client.trusted = trusted;
     const ClientId id = client.id;

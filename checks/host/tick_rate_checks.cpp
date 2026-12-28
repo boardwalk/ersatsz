@@ -40,12 +40,12 @@ void check_tick_rate_changed(const std::shared_ptr<const land::MapLand>& map,
         session::Server host(std::move(game));
         Far far(host, {.delay = 3, .jitter = 1, .loss = 0.05F, .seed = 3});
         std::deque<session::ClientMessage>& asks = far.lag.get_link()->to_host;
-        asks.emplace_back(game::Login{.seat = 1, .name = "ann", .proof = {1, 2, 3}});
-        asks.emplace_back(game::Join{.seat = 1, .character = {}, .name = "Ann"});
+        asks.emplace_back(game::Login{.seat = {1}, .name = "ann", .proof = {1, 2, 3}});
+        asks.emplace_back(game::Join{.seat = {1}, .character = {}, .name = "Ann"});
         int tick = 0;
         const auto run = [&](std::uint32_t ticks) {
             for (std::uint32_t count = 0; count < ticks; ++count) {
-                far.run_both(host, {{1, walk_square(tick, 25)}});
+                far.run_both(host, {{{1}, walk_square(tick, 25)}});
                 tick += 1;
             }
         };

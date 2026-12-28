@@ -433,7 +433,7 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
         game::create_host(std::move(opened->level), std::move(opened->state),
                           std::shared_ptr<const land::MapLand>(std::shared_ptr<void>(), &map),
                           check::get_scripts(), false));
-    host.get_link()->to_host.emplace_back(game::Join{.seat = 1, .character = {}, .name = {}});
+    host.get_link()->to_host.emplace_back(game::Join{.seat = {1}, .character = {}, .name = {}});
     host.receive_messages();
     for (const session::HostMessage& told : host.get_link()->to_client) {
         if (const game::PlaceShown* placed = std::get_if<game::PlaceShown>(&told)) {
