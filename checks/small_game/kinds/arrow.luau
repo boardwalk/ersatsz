@@ -11,15 +11,15 @@ type Arrow = {
 
 local arrow: types.Kind<Arrow> = {
     step = function(self, sim)
-        local place = sim:get_place(self)
-        if not place or not sim:has_ground(self) then
+        local position = sim:get_position(self)
+        if not position or not sim:has_ground(self) then
             return
         end
         local offset = self.motion * sim.turn_seconds
-        if sim:find_path_hit(self, place, offset, 0.1, 0.2) then
+        if sim:find_path_hit(self, position, offset, 0.1, 0.2) then
             sim:destroy(self)
         else
-            sim:give(self, sim:add_offset(place, offset))
+            sim:give(self, sim:add_offset(position, offset))
         end
     end,
 }

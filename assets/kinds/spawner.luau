@@ -43,8 +43,8 @@ local spawner: types.Kind<Spawner> = {
             end
             return
         end
-        local place = sim:get_place(self)
-        if not place or not is_character_near(self, sim) then
+        local position = sim:get_position(self)
+        if not position or not is_character_near(self, sim) then
             return
         end
         if made and not self.due then
@@ -53,12 +53,12 @@ local spawner: types.Kind<Spawner> = {
         if self.due and sim:get_world_time() < self.due then
             return
         end
-        self.made = sim:make(self.makes, place, {
+        self.made = sim:make(self.makes, position, {
             walks = true,
-            home = place,
+            home = position,
             dungeon = self.dungeon,
             made_by = self,
-            made_at = place,
+            made_at = position,
         })
         self.due = nil
     end,

@@ -17,23 +17,23 @@ local EAST, WEST = vector.create(1, 0, 0), vector.create(-1, 0, 0)
 type Hall = { world: types.World, who: number }
 type Key = "lying" | "carried"
 
-local function get_place(east: number): vector
+local function get_position(east: number): vector
     return vector.create(east, 0, 0)
 end
 
 -- Without a key, the door is barred.
 local function make_hall(check: types.Check, key: Key?): Hall
     local world = check.make_world({ { low = vector.create(-20, -1, -10), size = vector.create(40, 1, 20) } })
-    local who = world:add_character(get_place(AWAY))
-    world:add_object("lock", get_place(DOOR), {
+    local who = world:add_character(get_position(AWAY))
+    world:add_object("lock", get_position(DOOR), {
         door_size = vector.create(1, 3, 1),
         into = EAST,
         dungeon = DUNGEON,
         lock = if key then 0 else nil,
     })
     if key then
-        world:add_object("key_place", get_place(KEY), {
-            door_offset = get_place(DOOR - KEY),
+        world:add_object("key_place", get_position(KEY), {
+            door_offset = get_position(DOOR - KEY),
             is_carried = key == "carried",
             lock = 0,
             dungeon = DUNGEON,
@@ -49,7 +49,7 @@ local function skip_minutes(hall: Hall, minutes: number)
 end
 
 local function move_to(hall: Hall, east: number)
-    hall.world:move_character(hall.who, get_place(east))
+    hall.world:move_character(hall.who, get_position(east))
     hall.world:step(2)
 end
 
@@ -144,9 +144,9 @@ local function check_left_over(check: types.Check)
     for _, kind in { "key", "baddie" } do
         for _, distance in { 2000, 20 } do
             local hall = make_hall(check)
-            hall.world:add_object(kind, get_place(AWAY), {
+            hall.world:add_object(kind, get_position(AWAY), {
                 lock = 0,
-                made_at = { place = get_place(distance) },
+                made_at = { position = get_position(distance) },
                 made_by = { object = 2 ^ 40 },
                 walks = true,
             })

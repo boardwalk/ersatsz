@@ -48,10 +48,10 @@ return function(check: types.Check)
     for tick = 0, TICKS - 1 do
         if tick % REFILL == 0 then
             for index, object in OBJECTS do
-                local place = choose_vector() * 4
+                local position = choose_vector() * 4
                 local values = table.clone(object.values)
                 values.dungeon, values.index = 1, index
-                world:add_object(object.kind, vector.create(place.x, 0, place.z), values)
+                world:add_object(object.kind, vector.create(position.x, 0, position.z), values)
             end
         end
         if tick % 10 == 0 then

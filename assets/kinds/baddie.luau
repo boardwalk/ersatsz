@@ -14,11 +14,11 @@ local melee_attack = require("@game/kinds/shared/melee_attack")
 local movement = require("@game/kinds/shared/movement")
 
 type Baddie = movement.Moving & melee_attack.Attacking & health.Living & made.Made & {
-    -- The place that it goes back to.
-    home: types.Place?,
+    -- The position that it goes back to.
+    home: types.Position?,
     -- The character that it is after, and where that was when last seen.
     chased: types.Object?,
-    chased_at: types.Place?,
+    chased_at: types.Position?,
     -- The world time when it gives up, unless it sees the character again.
     chase_ends: number?,
     -- The world time when its body goes, once it is dead.
@@ -84,8 +84,8 @@ local function get_ground_distance(to: vector): number
 end
 
 -- Walls, floors and closed doors are in the way.
-local function can_see(self: Self, sim: types.Sim, place: types.Place, to: vector): boolean
-    local eyes = sim:add_offset(place, vector.create(0, EYES, 0))
+local function can_see(self: Self, sim: types.Sim, position: types.Position, to: vector): boolean
+    local eyes = sim:add_offset(position, vector.create(0, EYES, 0))
     return sim:measure_clear(self, eyes, to, SIGHT_RADIUS) >= vector.magnitude(to) - SIGHT_RADIUS
 end
 
@@ -93,7 +93,7 @@ end
 local function find_target(
     self: Self,
     sim: types.Sim,
-    place: types.Place,
+    position: types.Position,
     from_home: vector
 ): (types.Object?, vector?)
     local nearest: vector?
@@ -104,7 +104,7 @@ local function find_target(
             if
                 get_ground_distance(from_home + to) <= MAX_FROM_HOME
                 and (not nearest or get_ground_distance(to) < get_ground_distance(nearest))
-                and can_see(self, sim, place, to)
+                and can_see(self, sim, position, to)
             then
                 nearest, target = to, other
             end
@@ -115,7 +115,7 @@ end
 
 local function start_chase(self: Self, sim: types.Sim, who: types.Object)
     self.chased = who
-    self.chased_at = sim:get_place(who)
+    self.chased_at = sim:get_position(who)
     self.chase_ends = sim:get_world_time() + MEMORY
 end
 
@@ -129,7 +129,7 @@ end
 
 -- Goes on with a chase, or starts one after a hit. Returns the offset to where it last
 -- saw the character, or nil if it is after nobody.
-local function find_chased(self: Self, sim: types.Sim, place: types.Place, from_home: vector): vector?
+local function find_chased(self: Self, sim: types.Sim, position: types.Position, from_home: vector): vector?
     local attacker = health.find_attacker(self, sim)
     if attacker and attacker.kind ~= nil then
         start_chase(self, sim, attacker)
@@ -147,12 +147,12 @@ local function find_chased(self: Self, sim: types.Sim, place: types.Place, from_
         stop_chase(self)
         return nil
     end
-    if vector.magnitude(to) <= CHASE_SIGHT and can_see(self, sim, place, to) then
+    if vector.magnitude(to) <= CHASE_SIGHT and can_see(self, sim, position, to) then
         start_chase(self, sim, chased)
     elseif sim:get_world_time() >= (self.chase_ends or 0) then
         stop_chase(self)
     end
-    return if self.chased_at then sim:get_place_offset(place, self.chased_at) else nil
+    return if self.chased_at then sim:get_position_offset(position, self.chased_at) else nil
 end
 
 -- Returns the push to walk along an offset, until it is within `close` metres.
@@ -165,8 +165,8 @@ local function get_push(to: vector, close: number): vector
     return vector.create(to.x * pace, 0, to.z * pace)
 end
 
-local function is_edge(self: Self, sim: types.Sim, place: types.Place, push: vector): boolean
-    local from = sim:add_offset(place, vector.create(0, STEP, 0))
+local function is_edge(self: Self, sim: types.Sim, position: types.Position, push: vector): boolean
+    local from = sim:add_offset(position, vector.create(0, STEP, 0))
     local ahead = vector.normalize(push) * AHEAD
     -- A wall is no edge, and the ground cannot be found from inside it.
     if sim:measure_clear(self, from, ahead, SIGHT_RADIUS) < AHEAD - ROUNDING then
@@ -177,19 +177,19 @@ end
 
 -- Returns the push without the part that goes over an edge. Checks each part by itself,
 -- because the whole push can meet a wall and slide along it to an edge.
-local function keep_off_edges(self: Self, sim: types.Sim, place: types.Place, push: vector): vector
+local function keep_off_edges(self: Self, sim: types.Sim, position: types.Position, push: vector): vector
     if not sim:is_on_ground(self) then
         return push
     end
     local x, z = vector.create(push.x, 0, 0), vector.create(0, 0, push.z)
-    if x ~= NO_PUSH and is_edge(self, sim, place, x) then
+    if x ~= NO_PUSH and is_edge(self, sim, position, x) then
         x = NO_PUSH
     end
-    if z ~= NO_PUSH and is_edge(self, sim, place, z) then
+    if z ~= NO_PUSH and is_edge(self, sim, position, z) then
         z = NO_PUSH
     end
     -- At an outer corner, only both together go over the edge.
-    if x ~= NO_PUSH and z ~= NO_PUSH and is_edge(self, sim, place, push) then
+    if x ~= NO_PUSH and z ~= NO_PUSH and is_edge(self, sim, position, push) then
         return if math.abs(push.x) > math.abs(push.z) then x else z
     end
     return x + z
@@ -226,12 +226,12 @@ local baddie: types.Kind<Baddie> = {
             sim:destroy(self)
             return
         end
-        local place = sim:get_place(self)
+        local position = sim:get_position(self)
         -- It has no body in its first turn after waking up.
-        if not place or not sim:has_body(self) then
+        if not position or not sim:has_body(self) then
             return
         end
-        local home: types.Place = self.home or place
+        local home: types.Position = self.home or position
         if not self.home then
             self.home = home
         end
@@ -239,13 +239,13 @@ local baddie: types.Kind<Baddie> = {
             sim:make("coins", self, { amount = COINS })
             self.has_loot = true
         end
-        local from_home = sim:get_place_offset(home, place)
-        local who, target = find_target(self, sim, place, from_home)
+        local from_home = sim:get_position_offset(home, position)
+        local who, target = find_target(self, sim, position, from_home)
         local way = target
         if who then
             start_chase(self, sim, who)
         else
-            way = find_chased(self, sim, place, from_home)
+            way = find_chased(self, sim, position, from_home)
         end
         local push = NO_PUSH
         -- It stands still and keeps facing the same way until the strike's last test, which
@@ -254,7 +254,7 @@ local baddie: types.Kind<Baddie> = {
         local still_for = STRIKE.hits_until + sim.turn_seconds
         if not began_at or sim:get_seconds_since(began_at) >= still_for then
             push = if way then get_push(way, CLOSE) else get_push(-from_home, AT_HOME)
-            push = keep_off_edges(self, sim, place, push)
+            push = keep_off_edges(self, sim, position, push)
         end
         local near = target ~= nil
             and get_ground_distance(target) <= STRIKE_REACH

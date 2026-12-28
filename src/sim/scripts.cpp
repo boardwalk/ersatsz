@@ -513,7 +513,7 @@ std::string get_script_types() {
 
 -- A position in the world. Scripts can pass it on but not look inside: the
 -- field does not exist, and only keeps other tables from being accepted.
-export type Place = { read __place: true }
+export type Position = { read __position: true }
 
 -- Any object or character.
 export type Handle = {
@@ -538,11 +538,11 @@ export type Object = {
 export type Self<Carrying = {}> = Handle & Carrying
 
 -- The values that objects and messages can have.
-export type Value = boolean | number | string | vector | Handle | Place
+export type Value = boolean | number | string | vector | Handle | Position
 export type Values = { [string]: Value? }
 
--- A place to lie at, or an object or character to hold it.
-export type Where = Place | Handle
+-- A position to lie at, or an object or character to hold it.
+export type Where = Position | Handle
 
 -- A message, with its values by name. They are not type-checked.
 export type Message = { read what: string, read from: Object?, read [string]: any }
@@ -559,7 +559,7 @@ export type Box = {
     shape: "box",
     -- In metres.
     size: vector,
-    -- From the object's place, or zero. If the object has a body, x is the way
+    -- From the object's position, or zero. If the object has a body, x is the way
     -- that it faces, and otherwise east.
     middle: vector?,
     -- Red, green and blue, from 0 to 1.

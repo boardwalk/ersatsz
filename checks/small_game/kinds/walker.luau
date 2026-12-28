@@ -15,12 +15,12 @@ local MIDDLE = vector.create(0, 0.8, 0)
 
 local walker: types.Kind<Walker> = {
     step = function(self, sim)
-        local place = sim:get_place(self)
-        if not sim:has_body(self) or not place then
+        local position = sim:get_position(self)
+        if not sim:has_body(self) or not position then
             return
         end
         local facing: vector = self.facing or EAST
-        if sim:measure_clear(self, sim:add_offset(place, MIDDLE), facing, 0.2) < 1 then
+        if sim:measure_clear(self, sim:add_offset(position, MIDDLE), facing, 0.2) < 1 then
             facing = -facing
         end
         self.facing = facing

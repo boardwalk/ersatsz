@@ -1,6 +1,6 @@
 -- The rule of each partition of the world. The host tells it which objects there are,
 -- and may tell it again. So an object that belongs to a dungeon is not made again while
--- it is here. The message is make_object, with the object's kind, its place `at`, and
+-- it is here. The message is make_object, with the object's kind, its position `at`, and
 -- its values.
 
 local types = require("@sim")
@@ -34,7 +34,7 @@ local partition: types.Kind = {
         local made = {}
         local function make(
             kind: string,
-            at: types.Place,
+            at: types.Position,
             dungeon: types.Object?,
             index: number?,
             values: types.Values

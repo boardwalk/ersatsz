@@ -5,7 +5,7 @@
 
 -- A position in the world. Scripts can pass it on but not look inside: the
 -- field does not exist, and only keeps other tables from being accepted.
-export type Place = { read __place: true }
+export type Position = { read __position: true }
 
 -- Any object or character.
 export type Handle = {
@@ -30,11 +30,11 @@ export type Object = {
 export type Self<Carrying = {}> = Handle & Carrying
 
 -- The values that objects and messages can have.
-export type Value = boolean | number | string | vector | Handle | Place
+export type Value = boolean | number | string | vector | Handle | Position
 export type Values = { [string]: Value? }
 
--- A place to lie at, or an object or character to hold it.
-export type Where = Place | Handle
+-- A position to lie at, or an object or character to hold it.
+export type Where = Position | Handle
 
 -- A message, with its values by name. They are not type-checked.
 export type Message = { read what: string, read from: Object?, read [string]: any }
@@ -51,7 +51,7 @@ export type Box = {
     shape: "box",
     -- In metres.
     size: vector,
-    -- From the object's place, or zero. If the object has a body, x is the way
+    -- From the object's position, or zero. If the object has a body, x is the way
     -- that it faces, and otherwise east.
     middle: vector?,
     -- Red, green and blue, from 0 to 1.
@@ -164,17 +164,17 @@ export type Sim = {
     read set_velocity: (self: Sim, me: Handle, velocity: vector) -> (),
     -- Returns true once the body is below all the ground there is.
     read has_fallen: (self: Sim, me: Handle) -> boolean,
-    -- Puts the body's feet at a place, through anything in the way. Use `travel` for
-    -- a place that is not close by.
-    read set_place: (self: Sim, me: Handle, place: Place) -> (),
-    -- Sends the body to a place anywhere in the world, at rest, when the tick ends.
+    -- Puts the body's feet at a position, through anything in the way. Use `travel` for
+    -- a position that is not close by.
+    read set_position: (self: Sim, me: Handle, position: Position) -> (),
+    -- Sends the body to a position anywhere in the world, at rest, when the tick ends.
     -- Adds 1 to `me.travels`, as going through a portal does.
-    read travel: (self: Sim, me: Handle, place: Place) -> (),
-    -- Finds the ground straight below a place, within `reach` metres.
-    read find_ground: (self: Sim, me: Handle, from: Place, reach: number) -> Place?,
+    read travel: (self: Sim, me: Handle, position: Position) -> (),
+    -- Finds the ground straight below a position, within `reach` metres.
+    read find_ground: (self: Sim, me: Handle, from: Position, reach: number) -> Position?,
     -- Returns how many metres a ball can move along an offset before it hits the
     -- ground or a wall.
-    read measure_clear: (self: Sim, me: Handle, from: Place, offset: vector, radius: number) -> number,
+    read measure_clear: (self: Sim, me: Handle, from: Position, offset: vector, radius: number) -> number,
     -- Returns true if `find_path_hit` works now. An object without a body gets the
     -- ground around it while `me.needs_ground` is true, from the tick after it is
     -- set or the object wakes up.
@@ -184,15 +184,15 @@ export type Sim = {
     -- nothing is in the way, and the character or walking object if it is one. For
     -- those, the ball has the size `body_radius`, and they are where they were when
     -- the tick began. The way must stay within 16 m of this object.
-    read find_path_hit: (self: Sim, me: Handle, from: Place, offset: vector, radius: number, body_radius: number, ignored: Handle?) -> (number?, Object?),
+    read find_path_hit: (self: Sim, me: Handle, from: Position, offset: vector, radius: number, body_radius: number, ignored: Handle?) -> (number?, Object?),
     -- Returns the characters and walking objects that a hit shape touches, lowest id
     -- first. The shape is a capsule around the line between two offsets from the feet.
     -- They are where they were when the tick began, and this body is where it is now.
     read find_hits: (self: Sim, me: Handle, from: vector, to: vector, radius: number) -> { Object },
-    -- Returns the place of an object, at its feet.
-    read get_place: (self: Sim, object: Handle) -> Place?,
-    -- Returns the place at an offset in metres from another.
-    read add_offset: (self: Sim, place: Place, offset: vector) -> Place,
+    -- Returns the position of an object, at its feet.
+    read get_position: (self: Sim, object: Handle) -> Position?,
+    -- Returns the position at an offset in metres from another.
+    read add_offset: (self: Sim, position: Position, offset: vector) -> Position,
     -- Returns the world's time in seconds, which goes on while this object sleeps and
     -- while the world is closed.
     read get_world_time: (self: Sim) -> number,
@@ -200,8 +200,8 @@ export type Sim = {
     -- Use this to measure short times, because 0.3 seconds are exactly 0.3 here, and
     -- subtracting world times leaves an error that can cost a turn.
     read get_seconds_since: (self: Sim, moment: number) -> number,
-    -- Returns the offset in metres from one place to another.
-    read get_place_offset: (self: Sim, from: Place, to: Place) -> vector,
+    -- Returns the offset in metres from one position to another.
+    read get_position_offset: (self: Sim, from: Position, to: Position) -> vector,
     -- Returns how far away the object can be used from, in metres, or nil if it cannot
     -- be used now. Its kind says so (`get_use_reach`).
     read get_use_reach: (self: Sim, object: Handle) -> number?,
@@ -216,7 +216,7 @@ export type Sim = {
     -- Creates an object, which exists from the next tick. Returns nil if the kind
     -- does not exist.
     read make: (self: Sim, kind: string, where: Where, carrying: Values?) -> Object?,
-    -- Gives an object to another holder, or puts it down at a place.
+    -- Gives an object to another holder, or puts it down at a position.
     read give: (self: Sim, object: Handle, where: Where) -> (),
     -- Destroys an object and everything it holds.
     read destroy: (self: Sim, object: Handle) -> (),

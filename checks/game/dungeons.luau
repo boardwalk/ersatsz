@@ -37,9 +37,9 @@ local function has_overlaps(boxes: { types.Box }): boolean
     return false
 end
 
-local function is_in_any(boxes: { types.Box }, place: vector): boolean
+local function is_in_any(boxes: { types.Box }, position: vector): boolean
     for _, box in boxes do
-        if vector.clamp(place, box.low, box.low + box.size) == place then
+        if vector.clamp(position, box.low, box.low + box.size) == position then
             return true
         end
     end
@@ -56,14 +56,14 @@ local function has_matching_locks(dungeon: types.Dungeon): boolean
             if doors[lock] then
                 return false
             end
-            doors[lock] = object.place
+            doors[lock] = object.position
             count += 1
         end
     end
     for _, object in dungeon.objects do
         if object.kind == "key_place" then
             local lock = object.values.lock
-            if doors[lock] ~= object.place + object.values.door_offset then
+            if doors[lock] ~= object.position + object.values.door_offset then
                 return false
             end
             doors[lock] = nil
@@ -77,9 +77,9 @@ end
 local function has_objects_in_place(dungeon: types.Dungeon, air: { types.Box }): boolean
     for _, object in dungeon.objects do
         if object.kind == "key_place" or object.kind == "chest" or object.kind == "spawner" then
-            local middle = object.place + (object.values.box or vector.zero) / 2
+            local middle = object.position + (object.values.box or vector.zero) / 2
             -- A little to one side, as it may be on the line between two boxes.
-            local above = vector.create(middle.x + 0.1, object.place.y + 0.3, middle.z + 0.1)
+            local above = vector.create(middle.x + 0.1, object.position.y + 0.3, middle.z + 0.1)
             local below = above - vector.create(0, 0.5, 0)
             if
                 not is_in_any(air, above)
@@ -115,7 +115,7 @@ local function is_same(a: types.Dungeon, b: types.Dungeon): boolean
     end
     for index, object in a.objects do
         local other = b.objects[index]
-        if not other or object.kind ~= other.kind or object.place ~= other.place then
+        if not other or object.kind ~= other.kind or object.position ~= other.position then
             return false
         end
     end

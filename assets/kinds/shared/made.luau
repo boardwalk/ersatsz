@@ -9,9 +9,9 @@ local types = require("@sim")
 local made = {}
 
 export type Made = {
-    -- Its maker, and the maker's place.
+    -- Its maker, and the maker's position.
     made_by: types.Object?,
-    made_at: types.Place?,
+    made_at: types.Position?,
 }
 
 -- Everything this near a character is awake, in metres. Further away, an object
@@ -30,11 +30,11 @@ end
 
 -- Returns true if its maker is gone, so that a new maker makes another one.
 function made.is_left_over(self: types.Self<Made>, sim: types.Sim): boolean
-    local maker, place = self.made_by, sim:get_place(self)
-    if not maker or maker.kind ~= nil or not self.made_at or not place then
+    local maker, position = self.made_by, sim:get_position(self)
+    if not maker or maker.kind ~= nil or not self.made_at or not position then
         return false
     end
-    return made.is_awake(self, sim, sim:get_place_offset(place, self.made_at))
+    return made.is_awake(self, sim, sim:get_position_offset(position, self.made_at))
 end
 
 return made

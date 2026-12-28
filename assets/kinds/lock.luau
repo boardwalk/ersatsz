@@ -38,8 +38,8 @@ local function is_doorway_clear(self: Self, sim: types.Sim): boolean
     return true
 end
 
-local function make_door(self: Self, sim: types.Sim, place: types.Place)
-    self.door = sim:make("door", place, {
+local function make_door(self: Self, sim: types.Sim, position: types.Position)
+    self.door = sim:make("door", position, {
         box = self.door_size,
         into = self.into,
         lock = self.lock,
@@ -50,19 +50,19 @@ end
 
 local lock: types.Kind<Lock> = {
     step = function(self, sim)
-        local place = sim:get_place(self)
-        if not place then
+        local position = sim:get_position(self)
+        if not position then
             return
         end
         local door = self.door
         if not door then
-            make_door(self, sim, place)
+            make_door(self, sim, position)
         elseif door.kind ~= nil then
             return
         elseif not self.door_due then
             self.door_due = sim:get_world_time() + DOOR_WAIT
         elseif sim:get_world_time() >= self.door_due and is_doorway_clear(self, sim) then
-            make_door(self, sim, place)
+            make_door(self, sim, position)
         end
     end,
 }

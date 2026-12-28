@@ -10,16 +10,16 @@ export type Object = {
     read kind: string,
     -- The id of its holder, if it is held.
     read owner: number?,
-    read place: vector,
-    -- Objects are ids here, and places are offsets from the middle.
+    read position: vector,
+    -- Objects are ids here, and positions are offsets from the middle.
     read values: { [string]: any },
 }
 
 -- A world of its own, with the game's kinds.
 export type World = {
     -- Returns the character's id.
-    read add_character: (self: World, place: vector) -> number,
-    read move_character: (self: World, id: number, place: vector) -> (),
+    read add_character: (self: World, position: vector) -> number,
+    read move_character: (self: World, id: number, position: vector) -> (),
     -- Holds the named buttons down, and no others, until this is called again.
     read hold: (self: World, id: number, buttons: { string }) -> (),
     -- Pushes the stick until this is called again. Zero lets go of it.
@@ -29,13 +29,13 @@ export type World = {
     -- Sends a request to the character, as a panel does. Returns false if its kind does
     -- not take it.
     read ask: (self: World, id: number, name: string, values: { [string]: any }) -> boolean,
-    -- A bot walks to each place in turn, and uses what it can on its way. Returns false
+    -- A bot walks to each position in turn, and uses what it can on its way. Returns false
     -- if it takes longer than `seconds`.
-    read walk: (self: World, id: number, places: { vector }, seconds: number) -> boolean,
+    read walk: (self: World, id: number, positions: { vector }, seconds: number) -> boolean,
 
-    -- The object is there after a step. For a value that is an object or a place, use
-    -- { object = id } or { place = place }.
-    read add_object: (self: World, kind: string, place: vector, values: { [string]: any }?) -> (),
+    -- The object is there after a step. For a value that is an object or a position, use
+    -- { object = id } or { position = position }.
+    read add_object: (self: World, kind: string, position: vector, values: { [string]: any }?) -> (),
     -- Returns those of one kind, lowest id first.
     read find_objects: (self: World, kind: string) -> { Object },
 
@@ -44,7 +44,7 @@ export type World = {
     read skip_seconds: (self: World, seconds: number) -> (),
 }
 
--- A way between two places, on foot.
+-- A way between two positions, on foot.
 export type Way = { read from: vector, read to: vector }
 
 -- A generated dungeon under a field. The scripts in assets/dungeon describe the parts.
@@ -61,7 +61,7 @@ export type Dungeon = {
     read pieces: { Box },
     -- The air of each room and passage.
     read spaces: { { Box } },
-    read objects: { { read kind: string, read place: vector, read values: { [string]: any } } },
+    read objects: { { read kind: string, read position: vector, read values: { [string]: any } } },
     -- Returns a world with the dungeon in it, as it is for a bot that only walks.
     read make_world: () -> World,
 }

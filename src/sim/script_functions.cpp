@@ -30,7 +30,7 @@ Turn* replace_turn(lua_State* L, Turn* turn) {
 
 namespace {
 
-constexpr int kPlaceTag = 1;
+constexpr int kPositionTag = 1;
 
 } // namespace
 
@@ -46,7 +46,7 @@ void push_value(lua_State* L, const Value& value) {
     } else if (const ObjectRef* object = std::get_if<ObjectRef>(&value)) {
         push_object(L, object->id);
     } else if (const auto* position = std::get_if<world::Position>(&value)) {
-        void* memory = lua_newuserdatatagged(L, sizeof(world::Position), kPlaceTag);
+        void* memory = lua_newuserdatatagged(L, sizeof(world::Position), kPositionTag);
         new (memory) world::Position(*position);
     } else {
         lua_pushnil(L);
@@ -89,14 +89,14 @@ Value get_value(lua_State* L, int index) {
     case LUA_TLIGHTUSERDATA:
         return ObjectRef{.id = get_object(L, index)};
     case LUA_TUSERDATA:
-        if (const void* position = lua_touserdatatagged(L, index, kPlaceTag)) {
+        if (const void* position = lua_touserdatatagged(L, index, kPositionTag)) {
             return *static_cast<const world::Position*>(position);
         }
         break;
     default:
         break;
     }
-    luaL_error(L, "a value must be a boolean, number, string, vector, object or place");
+    luaL_error(L, "a value must be a boolean, number, string, vector, object or position");
 }
 
 Values get_values(lua_State* L, int index) {
@@ -170,10 +170,10 @@ Destination get_destination(lua_State* L, int index) {
     if (lua_type(L, index) == LUA_TLIGHTUSERDATA) {
         return get_object(L, index);
     }
-    if (const void* position = lua_touserdatatagged(L, index, kPlaceTag)) {
+    if (const void* position = lua_touserdatatagged(L, index, kPositionTag)) {
         return *static_cast<const world::Position*>(position);
     }
-    luaL_error(L, "expected a place, or an object that will hold it");
+    luaL_error(L, "expected a position, or an object that will hold it");
 }
 
 void push_objects(lua_State* L, const std::vector<ObjectId>& ids) {
@@ -255,10 +255,10 @@ void push_vector(lua_State* L, world::Vec3 vector) {
     lua_pushvector(L, vector.x, vector.y, vector.z);
 }
 
-const world::Position& get_place(lua_State* L, int index) {
-    const void* position = lua_touserdatatagged(L, index, kPlaceTag);
+const world::Position& get_position(lua_State* L, int index) {
+    const void* position = lua_touserdatatagged(L, index, kPositionTag);
     if (position == nullptr) {
-        luaL_error(L, "expected a place");
+        luaL_error(L, "expected a position");
     }
     return *static_cast<const world::Position*>(position);
 }
@@ -349,20 +349,20 @@ int check_body_fallen(lua_State* L) {
     return 1;
 }
 
-// sim:set_place(self, place)
-int set_body_place(lua_State* L) {
-    get_body(L).set_position(get_place(L, 3));
+// sim:set_position(self, position)
+int set_body_position(lua_State* L) {
+    get_body(L).set_position(get_position(L, 3));
     return 0;
 }
 
-// sim:travel(self, place)
+// sim:travel(self, position)
 int travel(lua_State* L) {
-    get_body(L).travel(get_place(L, 3));
+    get_body(L).travel(get_position(L, 3));
     return 0;
 }
 
-// sim:get_place(object)
-int get_object_place(lua_State* L) {
+// sim:get_position(object)
+int get_object_position(lua_State* L) {
     const Turn& turn = get_turn(L);
     if (const std::optional<ObjectInfo> info = turn.find_object(get_object(L, 2))) {
         push_value(L, info->position);
@@ -372,15 +372,15 @@ int get_object_place(lua_State* L) {
     return 1;
 }
 
-// sim:add_offset(place, offset)
-int add_place_offset(lua_State* L) {
-    push_value(L, world::normalize(world::add_offset(get_place(L, 2), get_vector(L, 3))));
+// sim:add_offset(position, offset)
+int add_position_offset(lua_State* L) {
+    push_value(L, world::normalize(world::add_offset(get_position(L, 2), get_vector(L, 3))));
     return 1;
 }
 
-// sim:get_place_offset(from, to)
-int get_place_offset(lua_State* L) {
-    push_vector(L, world::get_offset(get_place(L, 2), get_place(L, 3)));
+// sim:get_position_offset(from, to)
+int get_position_offset(lua_State* L) {
+    push_vector(L, world::get_offset(get_position(L, 2), get_position(L, 3)));
     return 1;
 }
 
@@ -397,19 +397,19 @@ int get_seconds_since(lua_State* L) {
     return 1;
 }
 
-// sim:find_ground(self, place, reach)
+// sim:find_ground(self, position, reach)
 int find_ground(lua_State* L) {
     const std::optional<world::Position> ground =
-        get_body(L).find_ground(get_place(L, 3), static_cast<float>(luaL_checknumber(L, 4)));
+        get_body(L).find_ground(get_position(L, 3), static_cast<float>(luaL_checknumber(L, 4)));
     push_value(L, ground ? Value(world::normalize(*ground)) : Value());
     return 1;
 }
 
-// sim:measure_clear(self, place, offset, radius)
+// sim:measure_clear(self, position, offset, radius)
 int measure_clear(lua_State* L) {
     lua_pushnumber(
         L, static_cast<double>(get_body(L).measure_clear_distance(
-               get_place(L, 3), get_vector(L, 4), static_cast<float>(luaL_checknumber(L, 5)))));
+               get_position(L, 3), get_vector(L, 4), static_cast<float>(luaL_checknumber(L, 5)))));
     return 1;
 }
 
@@ -431,7 +431,7 @@ int find_path_hit(lua_State* L) {
     }
     const ObjectId ignored = lua_isnoneornil(L, 7) ? 0 : get_object(L, 7);
     const std::optional<PathHit> hit = solids->find_path_hit(
-        get_place(L, 3), get_vector(L, 4), static_cast<float>(luaL_checknumber(L, 5)),
+        get_position(L, 3), get_vector(L, 4), static_cast<float>(luaL_checknumber(L, 5)),
         static_cast<float>(luaL_checknumber(L, 6)), ignored);
     push_value(L, hit ? Value(static_cast<double>(hit->distance)) : Value());
     push_value(L, hit && hit->object != 0 ? Value(ObjectRef{.id = hit->object}) : Value());
@@ -609,29 +609,31 @@ constexpr std::array<ScriptFunction, 34> kFunctions = {
         .about = "Returns true once the body is below all the ground there is.",
     },
     ScriptFunction{
-        .name = "set_place",
-        .function = set_body_place,
-        .type = "(self: Sim, me: Handle, place: Place) -> ()",
-        .about = "Puts the body's feet at a place, through anything in the way. Use `travel` for\n"
-                 "a place that is not close by.",
+        .name = "set_position",
+        .function = set_body_position,
+        .type = "(self: Sim, me: Handle, position: Position) -> ()",
+        .about =
+            "Puts the body's feet at a position, through anything in the way. Use `travel` for\n"
+            "a position that is not close by.",
     },
     ScriptFunction{
         .name = "travel",
         .function = travel,
-        .type = "(self: Sim, me: Handle, place: Place) -> ()",
-        .about = "Sends the body to a place anywhere in the world, at rest, when the tick ends.\n"
-                 "Adds 1 to `me.travels`, as going through a portal does.",
+        .type = "(self: Sim, me: Handle, position: Position) -> ()",
+        .about =
+            "Sends the body to a position anywhere in the world, at rest, when the tick ends.\n"
+            "Adds 1 to `me.travels`, as going through a portal does.",
     },
     ScriptFunction{
         .name = "find_ground",
         .function = find_ground,
-        .type = "(self: Sim, me: Handle, from: Place, reach: number) -> Place?",
-        .about = "Finds the ground straight below a place, within `reach` metres.",
+        .type = "(self: Sim, me: Handle, from: Position, reach: number) -> Position?",
+        .about = "Finds the ground straight below a position, within `reach` metres.",
     },
     ScriptFunction{
         .name = "measure_clear",
         .function = measure_clear,
-        .type = "(self: Sim, me: Handle, from: Place, offset: vector, radius: number) -> number",
+        .type = "(self: Sim, me: Handle, from: Position, offset: vector, radius: number) -> number",
         .about = "Returns how many metres a ball can move along an offset before it hits the\n"
                  "ground or a wall.",
     },
@@ -646,7 +648,7 @@ constexpr std::array<ScriptFunction, 34> kFunctions = {
     ScriptFunction{
         .name = "find_path_hit",
         .function = find_path_hit,
-        .type = "(self: Sim, me: Handle, from: Place, offset: vector, radius: number, "
+        .type = "(self: Sim, me: Handle, from: Position, offset: vector, radius: number, "
                 "body_radius: number, ignored: Handle?) -> (number?, Object?)",
         .about =
             "Finds the first thing that a ball hits along an offset: ground, a wall, a door, a\n"
@@ -665,16 +667,16 @@ constexpr std::array<ScriptFunction, 34> kFunctions = {
             "They are where they were when the tick began, and this body is where it is now.",
     },
     ScriptFunction{
-        .name = "get_place",
-        .function = get_object_place,
-        .type = "(self: Sim, object: Handle) -> Place?",
-        .about = "Returns the place of an object, at its feet.",
+        .name = "get_position",
+        .function = get_object_position,
+        .type = "(self: Sim, object: Handle) -> Position?",
+        .about = "Returns the position of an object, at its feet.",
     },
     ScriptFunction{
         .name = "add_offset",
-        .function = add_place_offset,
-        .type = "(self: Sim, place: Place, offset: vector) -> Place",
-        .about = "Returns the place at an offset in metres from another.",
+        .function = add_position_offset,
+        .type = "(self: Sim, position: Position, offset: vector) -> Position",
+        .about = "Returns the position at an offset in metres from another.",
     },
     ScriptFunction{
         .name = "get_world_time",
@@ -693,10 +695,10 @@ constexpr std::array<ScriptFunction, 34> kFunctions = {
             "subtracting world times leaves an error that can cost a turn.",
     },
     ScriptFunction{
-        .name = "get_place_offset",
-        .function = get_place_offset,
-        .type = "(self: Sim, from: Place, to: Place) -> vector",
-        .about = "Returns the offset in metres from one place to another.",
+        .name = "get_position_offset",
+        .function = get_position_offset,
+        .type = "(self: Sim, from: Position, to: Position) -> vector",
+        .about = "Returns the offset in metres from one position to another.",
     },
     ScriptFunction{
         .name = "get_use_reach",
@@ -737,7 +739,7 @@ constexpr std::array<ScriptFunction, 34> kFunctions = {
         .name = "give",
         .function = give_object,
         .type = "(self: Sim, object: Handle, where: Where) -> ()",
-        .about = "Gives an object to another holder, or puts it down at a place.",
+        .about = "Gives an object to another holder, or puts it down at a position.",
     },
     ScriptFunction{
         .name = "destroy",

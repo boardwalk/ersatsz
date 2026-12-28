@@ -9,8 +9,8 @@ type Character = {
     facing: vector?,
     -- The object that `use` would use now.
     usable: types.Object?,
-    -- The place that it was first at.
-    start: types.Place?,
+    -- The position that it was first at.
+    start: types.Position?,
     falls: number?,
     flying: boolean?,
 }
@@ -43,11 +43,11 @@ local function get_push(self: Self, sim: types.Sim): vector
 end
 
 local function fly(self: Self, sim: types.Sim, push: vector)
-    local place = sim:get_place(self)
+    local position = sim:get_position(self)
     local up = (if sim:is_held(self, "jump") then 1 else 0) - (if sim:is_held(self, "fly_down") then 1 else 0)
     local velocity = (push + UP * up) * FLY_SPEED
-    if place then
-        sim:set_place(self, sim:add_offset(place, velocity * sim.turn_seconds))
+    if position then
+        sim:set_position(self, sim:add_offset(position, velocity * sim.turn_seconds))
     end
     sim:set_velocity(self, velocity)
 end
@@ -88,9 +88,9 @@ end
 
 -- Puts down an object that it holds, at its feet.
 local function drop(self: Self, sim: types.Sim, held: types.Object?)
-    local place = sim:get_place(self)
-    if held and held.owner == self and place then
-        local ground = sim:find_ground(self, sim:add_offset(place, UP / 2), SEARCH)
+    local position = sim:get_position(self)
+    if held and held.owner == self and position then
+        local ground = sim:find_ground(self, sim:add_offset(position, UP / 2), SEARCH)
         if ground then
             sim:give(held, ground)
         end
@@ -103,9 +103,9 @@ local character: types.Kind<Character> = {
         if not sim:has_body(self) then
             return
         end
-        local start: types.Place? = self.start
+        local start: types.Position? = self.start
         if not start then
-            start = sim:get_place(self)
+            start = sim:get_position(self)
             self.start = start
         end
         for _, request in sim:get_requests(self) do

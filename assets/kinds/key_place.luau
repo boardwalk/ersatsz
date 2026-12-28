@@ -56,27 +56,27 @@ local function is_key_there(self: Self, sim: types.Sim): boolean
     return key.owner == nil and vector.magnitude(sim:get_offset(self, key)) < 0.1
 end
 
-local function make_key(self: Self, sim: types.Sim, place: types.Place, door: types.Object)
+local function make_key(self: Self, sim: types.Sim, position: types.Position, door: types.Object)
     local holder: types.Object?
     if is_carried(self) then
         holder = self.carrier
         if not holder or holder.kind == nil or health.is_dead(holder) then
-            holder = sim:make("baddie", place, {
+            holder = sim:make("baddie", position, {
                 walks = true,
-                home = place,
+                home = position,
                 dungeon = self.dungeon,
                 key_lock = self.lock,
                 made_by = self,
-                made_at = place,
+                made_at = position,
             })
         end
         self.carrier = holder
     end
-    self.key = sim:make("key", holder or place, {
+    self.key = sim:make("key", holder or position, {
         lock = self.lock,
         opens = door,
         made_by = self,
-        made_at = place,
+        made_at = position,
         dungeon = self.dungeon,
     })
     self.door = door
@@ -85,10 +85,10 @@ end
 
 local key_place: types.Kind<KeyPlace> = {
     step = function(self, sim)
-        local place = sim:get_place(self)
+        local position = sim:get_position(self)
         local door = find_door(self, sim)
         -- Without a door in reach, it may only be asleep.
-        if not place or not door or door.lock ~= self.lock then
+        if not position or not door or door.lock ~= self.lock then
             return
         end
         local is_there = is_key_there(self, sim)
@@ -97,7 +97,7 @@ local key_place: types.Kind<KeyPlace> = {
             if is_there and self.key then
                 sim:destroy(self.key)
             end
-            make_key(self, sim, place, door)
+            make_key(self, sim, position, door)
         elseif is_there then
             if self.due then
                 self.due = nil
@@ -105,7 +105,7 @@ local key_place: types.Kind<KeyPlace> = {
         elseif not self.due then
             self.due = sim:get_world_time() + WAIT
         elseif sim:get_world_time() >= self.due then
-            make_key(self, sim, place, door)
+            make_key(self, sim, position, door)
         end
     end,
 }

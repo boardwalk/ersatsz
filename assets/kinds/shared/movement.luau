@@ -16,9 +16,9 @@ export type Moving = {
     jump_pressed_at: number?,
     -- Rising from a jump that is still held.
     jumping: boolean?,
-    -- The place its feet go back to after falling out of the world.
-    safe_place: types.Place?,
-    -- The count of travels when safe_place was last set.
+    -- The position its feet go back to after falling out of the world.
+    safe_position: types.Position?,
+    -- The count of travels when safe_position was last set.
     safe_travels: number?,
     -- Times it was put back after a fall.
     falls: number?,
@@ -62,7 +62,7 @@ local SHORT_HOP_SPEED = 3.77
 local LATE_JUMP = 0.08 -- seconds
 -- A press this long before landing jumps on landing.
 local EARLY_JUMP = 0.13 -- seconds
--- Standing this long on solid ground makes it a safe place.
+-- Standing this long on solid ground makes it a safe position.
 local SAFE_AFTER = 0.31 -- seconds
 -- Ledges up to this high are walked up without a jump: a cell and a bit.
 local STEP_UP = 0.55 -- metres
@@ -104,9 +104,9 @@ local function fly(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
     local push = take_push(self, wish.push)
     local up = (if wish.jump then 1 else 0) - (if wish.down then 1 else 0)
     local speed = vector.create(push.x, up, push.z) * FLY_SPEED
-    local place = sim:get_place(self)
-    if place then
-        sim:set_place(self, sim:add_offset(place, speed * sim.turn_seconds))
+    local position = sim:get_position(self)
+    if position then
+        sim:set_position(self, sim:add_offset(position, speed * sim.turn_seconds))
     end
     sim:set_velocity(self, speed)
     keep(self, "jumping", nil)
@@ -118,8 +118,8 @@ end
 -- Moves the body of `self` for one turn. Call it every turn, with no push to
 -- stand still, or the body hangs in the air.
 function movement.step(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
-    local place = sim:get_place(self)
-    if not sim:has_body(self) or not place then
+    local position = sim:get_position(self)
+    if not sim:has_body(self) or not position then
         return
     end
     if self.flying then
@@ -132,11 +132,11 @@ function movement.step(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
     local left_ground_at = self.left_ground_at
     local jump_pressed_at = self.jump_pressed_at
     local jumping = self.jumping == true
-    -- The place where it arrives is the new safe place.
-    local safe_place: types.Place = self.safe_place or place
-    if not self.safe_place or self.safe_travels ~= self.travels then
-        safe_place = place
-        self.safe_place = place
+    -- The position where it arrives is the new safe position.
+    local safe_position: types.Position = self.safe_position or position
+    if not self.safe_position or self.safe_travels ~= self.travels then
+        safe_position = position
+        self.safe_position = position
         self.safe_travels = self.travels
     end
     -- Left the ground without jumping.
@@ -214,13 +214,13 @@ function movement.step(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
         local way = vector.magnitude(along) * seconds
         sim:stick_to_ground(self, math.max(STICK_DOWN, way * STICK_DOWN_SLOPE))
     end
-    local now = sim:get_place(self) or place
+    local now = sim:get_position(self) or position
     -- The velocity does not change by itself when something overhead stops a
     -- jump.
     if
         not walking
         and move.y > 1
-        and sim:get_place_offset(place, now).y < 0.25 * move.y * seconds
+        and sim:get_position_offset(position, now).y < 0.25 * move.y * seconds
     then
         velocity = vector.create(velocity.x, 0, velocity.z)
         jumping = false
@@ -228,7 +228,7 @@ function movement.step(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
     sim:set_velocity(self, velocity)
 
     if sim:has_fallen(self) then
-        sim:set_place(self, safe_place)
+        sim:set_position(self, safe_position)
         sim:set_velocity(self, NO_PUSH)
         self.falls = (self.falls or 0) + 1
         landed_at = nil
@@ -238,10 +238,10 @@ function movement.step(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
     elseif
         landed_at
         and sim:get_seconds_since(landed_at) >= SAFE_AFTER
-        and vector.magnitude(sim:get_place_offset(safe_place, now)) > 0
+        and vector.magnitude(sim:get_position_offset(safe_position, now)) > 0
         and sim:find_ground(self, sim:add_offset(now, vector.create(0, 0.25, 0)), 0.75)
     then
-        self.safe_place = now
+        self.safe_position = now
     end
     keep(self, "landed_at", landed_at)
     keep(self, "left_ground_at", left_ground_at)

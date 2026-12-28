@@ -1,5 +1,5 @@
 -- Melee attacks, for characters and baddies. An attack tests a hit shape (see
--- `find_hits`) at places in front, and sends `hurt` to what it touches.
+-- `find_hits`) at positions in front, and sends `hurt` to what it touches.
 
 local types = require("@sim")
 
@@ -37,14 +37,14 @@ local START = 0.3
 -- The size of the ball that looks for walls. It has to be thinner than the
 -- attacker, who can stand against one.
 local CLEAR = 0.2
--- About this many tests are made in a second of an attack. They are at the same places
+-- About this many tests are made in a second of an attack. They are at the same positions
 -- at every tick rate, so a long turn makes several and a short one may make none.
 local TESTS_A_SECOND = 60
 
 -- Hurts whatever the hit shape touches at an angle from the front, once in each attack. The
 -- shape stays along the ground, and goes no further than the first wall.
 local function send_hurt_at(self: types.Self<Attacking>, sim: types.Sim, style: Style, angle: number)
-    local feet = sim:get_place(self)
+    local feet = sim:get_position(self)
     if not feet then
         return
     end

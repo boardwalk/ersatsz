@@ -24,7 +24,7 @@ namespace {
 const logging::Tag kLog("game.planner");
 
 // The tags of the userdata types passed to the script.
-constexpr int kAtTag = 1;
+constexpr int kPositionTag = 1;
 constexpr int kPlayerTag = 2;
 constexpr int kPlaceTag = 3;
 constexpr int kSpotTag = 4;
@@ -54,11 +54,11 @@ template <typename T> T& get_value(lua_State* L, int index, int tag, const char*
 }
 
 const world::Position& get_position_at(lua_State* L, int index) {
-    return get_value<world::Position>(L, index, kAtTag, "a position");
+    return get_value<world::Position>(L, index, kPositionTag, "a position");
 }
 
 void push_position(lua_State* L, const world::Position& at) {
-    push(L, kAtTag, at);
+    push(L, kPositionTag, at);
 }
 
 // `height` is in cells.
@@ -323,14 +323,15 @@ struct Planner::ScriptApi {
         Function{
             .name = "find_near",
             .function = find_near,
-            .type = "(self: World, at: At, metres: number) -> { Place }",
+            .type = "(self: World, at: Position, metres: number) -> { Place }",
             .about = "Returns the places within a distance, nearest first.",
         },
         Function{
             .name = "find",
             .function = find_spots,
-            .type = "(self: World, kind: string, plans: { string }, from: At, nearest: number, "
-                    "furthest: number) -> { Spot }",
+            .type =
+                "(self: World, kind: string, plans: { string }, from: Position, nearest: number, "
+                "furthest: number) -> { Spot }",
             .about = "Returns the spots where an object of this kind could go with one of its "
                      "plans, between\n"
                      "two distances in metres. The script of the kind says how much ground each "
@@ -340,7 +341,7 @@ struct Planner::ScriptApi {
         Function{
             .name = "can_walk",
             .function = find_way,
-            .type = "(self: World, from: At, spot: Spot) -> boolean",
+            .type = "(self: World, from: Position, spot: Spot) -> boolean",
             .about = "Returns true if the player could walk to the spot. Slow, like find.",
         },
         Function{
@@ -362,16 +363,16 @@ std::string Planner::get_script_types() {
 
 -- A position in the world. Scripts can pass it on but not look inside: the
 -- field does not exist, and only keeps other tables from being accepted.
-export type At = { read __at: true }
+export type Position = { read __position: true }
 
 -- A place that is in the world.
 export type Place = {
     -- The plan of its dungeon.
     read plan: string,
     -- The middle of the place.
-    read at: At,
+    read at: Position,
     -- Where a walk to it ends.
-    read entrance: At,
+    read entrance: Position,
 }
 
 -- Ground where a place could go.
@@ -379,7 +380,7 @@ export type Spot = {
     -- The plan that fits here.
     read plan: string,
     -- The middle of the spot.
-    read at: At,
+    read at: Position,
     -- How many seconds players have seen this ground empty, or 100,000 if
     -- one can see it now.
     read noticed: number,
@@ -394,7 +395,7 @@ export type Spot = {
 -- The player whose turn it is. Fields give their current values, which can
 -- change while a turn waits.
 export type Player = {
-    read at: At,
+    read at: Position,
     -- Only admins can fly.
     read flying: boolean,
     -- The place that the player is inside, if any.
@@ -494,7 +495,7 @@ void Planner::load_script() {
         lua_setuserdatametatable(L, tag);
     }
     lua_createtable(L, 0, 0);
-    lua_setuserdatametatable(L, kAtTag);
+    lua_setuserdatametatable(L, kPositionTag);
     lua_createtable(L, 0, static_cast<int>(ScriptApi::kFunctions.size()));
     for (const ScriptApi::Function& function : ScriptApi::kFunctions) {
         lua_pushcfunction(L, function.function, function.name);

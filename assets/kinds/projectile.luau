@@ -36,21 +36,21 @@ local LOOK: types.Look = { { shape = "box", size = SIZE, color = vector.create(1
 
 local projectile: types.Kind<Projectile> = {
     step = function(self, sim)
-        local place = sim:get_place(self)
-        if not self.needs_ground or not place or not sim:has_ground(self) then
+        local position = sim:get_position(self)
+        if not self.needs_ground or not position or not sim:has_ground(self) then
             return
         end
         local before = self.motion
         local after = before - vector.create(0, self.gravity * sim.turn_seconds, 0)
         local offset = (before + after) * (sim.turn_seconds / 2)
         local range = self.range - vector.magnitude(offset)
-        local distance, other = sim:find_path_hit(self, place, offset, CLEAR, self.radius, self.attacker)
+        local distance, other = sim:find_path_hit(self, position, offset, CLEAR, self.radius, self.attacker)
         if other and health.is_enemy(other) then
             sim:send(other, "hurt", { damage = self.damage, attacker = self.attacker })
         end
         if distance and not other then
             local way = vector.normalize(offset)
-            sim:give(self, sim:add_offset(place, way * (distance + DEPTH)))
+            sim:give(self, sim:add_offset(position, way * (distance + DEPTH)))
             self.needs_ground = false
             return
         end
@@ -60,7 +60,7 @@ local projectile: types.Kind<Projectile> = {
         end
         self.motion = after
         self.range = range
-        sim:give(self, sim:add_offset(place, offset))
+        sim:give(self, sim:add_offset(position, offset))
     end,
     get_decay_time = function()
         return STAYS

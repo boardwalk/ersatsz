@@ -17,7 +17,7 @@ local function is_safe_at_edge(world: types.World, middle: vector, swing: number
         world:move_character(who, middle + vector.create(0, 0, swing * turn))
         world:step(1)
         local baddie = world:find_objects("baddie")[1]
-        if not baddie or baddie.place.y < -0.5 then
+        if not baddie or baddie.position.y < -0.5 then
             return false
         end
     end

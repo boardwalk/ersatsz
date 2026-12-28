@@ -47,7 +47,7 @@ world::Vec3 get_vector(lua_State* L, int index) {
     return {parts[0], parts[1], parts[2]}; // NOLINT(*-pointer-arithmetic)
 }
 
-// A size or place in whole cells.
+// A size or position in whole cells.
 world::Cell get_cell_field(lua_State* L, int index, const char* name) {
     const auto convert = [](float metres) {
         return static_cast<std::int32_t>(std::lround(metres / world::kCellSize));
@@ -62,12 +62,12 @@ void push_vector(lua_State* L, world::Vec3 vector) {
     lua_pushvector(L, vector.x, vector.y, vector.z);
 }
 
-world::Position get_place(world::Vec3 offset) {
+world::Position get_position(world::Vec3 offset) {
     return world::normalize(world::add_offset(world::make_position(kMiddle), offset));
 }
 
-world::Vec3 get_offset(const world::Position& place) {
-    return world::get_offset(world::make_position(kMiddle), place);
+world::Vec3 get_offset(const world::Position& position) {
+    return world::get_offset(world::make_position(kMiddle), position);
 }
 
 sim::Value get_value(lua_State* L, int index) {
@@ -82,10 +82,10 @@ sim::Value get_value(lua_State* L, int index) {
         return get_vector(L, index);
     case LUA_TTABLE: {
         const int table = lua_absindex(L, index);
-        if (lua_getfield(L, table, "place"); !lua_isnil(L, -1)) {
-            const world::Position place = get_place(get_vector(L, -1));
+        if (lua_getfield(L, table, "position"); !lua_isnil(L, -1)) {
+            const world::Position position = get_position(get_vector(L, -1));
             lua_pop(L, 1);
-            return place;
+            return position;
         }
         lua_getfield(L, table, "object");
         const auto id = static_cast<sim::ObjectId>(luaL_checknumber(L, -1));
@@ -108,8 +108,8 @@ void push_value(lua_State* L, const sim::Value& value) {
         push_vector(L, *vector);
     } else if (const auto* object = std::get_if<sim::ObjectRef>(&value)) {
         lua_pushnumber(L, static_cast<double>(object->id));
-    } else if (const auto* place = std::get_if<world::Position>(&value)) {
-        push_vector(L, get_offset(*place));
+    } else if (const auto* position = std::get_if<world::Position>(&value)) {
+        push_vector(L, get_offset(*position));
     } else {
         lua_pushnil(L);
     }
@@ -144,16 +144,16 @@ sim::CharacterId get_character(lua_State* L, int index) {
 int add_character(lua_State* L) {
     World& world = get_world(L);
     world.last_character += 1;
-    world.simulation.add_character(world.last_character, get_place(get_vector(L, 2)));
+    world.simulation.add_character(world.last_character, get_position(get_vector(L, 2)));
     lua_pushnumber(L, static_cast<double>(world.last_character));
     return 1;
 }
 
 int move_character(lua_State* L) {
     World& world = get_world(L);
-    const world::Position place = get_place(get_vector(L, 3));
+    const world::Position position = get_position(get_vector(L, 3));
     sim::CharacterObjects moved = world.simulation.remove_character(get_character(L, 2));
-    moved.character.position = place;
+    moved.character.position = position;
     world.simulation.add_character(std::move(moved));
     return 0;
 }
@@ -212,29 +212,29 @@ int walk(lua_State* L) {
     World& world = get_world(L);
     const sim::CharacterId who = get_character(L, 2);
     luaL_checktype(L, 3, LUA_TTABLE);
-    std::vector<world::Position> places;
+    std::vector<world::Position> positions;
     for (int index = 1; index <= lua_objlen(L, 3); ++index) {
         lua_rawgeti(L, 3, index);
-        places.push_back(get_place(get_vector(L, -1)));
+        positions.push_back(get_position(get_vector(L, -1)));
         lua_pop(L, 1);
     }
     const std::uint64_t ticks =
         world.simulation.get_tick_rate().convert_to_ticks(luaL_checknumber(L, 4));
-    bot::Walker walker(places);
-    for (std::uint64_t tick = 0; tick < ticks && walker.count_places_reached() < places.size();
+    bot::Walker walker(positions);
+    for (std::uint64_t tick = 0; tick < ticks && walker.count_places_reached() < positions.size();
          ++tick) {
         world.inputs[who] = walker.choose_input(world.simulation, who);
         world.simulation.step(world.inputs, {.characters_collide = true});
     }
     world.inputs[who] = {};
-    lua_pushboolean(L, walker.count_places_reached() >= places.size() ? 1 : 0);
+    lua_pushboolean(L, walker.count_places_reached() >= positions.size() ? 1 : 0);
     return 1;
 }
 
 int add_object(lua_State* L) {
     sim::Values values = get_values(L, 4);
-    get_world(L).send(game::make_object_message(luaL_checkstring(L, 2), get_place(get_vector(L, 3)),
-                                                std::move(values)));
+    get_world(L).send(game::make_object_message(luaL_checkstring(L, 2),
+                                                get_position(get_vector(L, 3)), std::move(values)));
     return 0;
 }
 
@@ -249,7 +249,7 @@ void push_object(lua_State* L, const sim::Simulation& simulation, const sim::Obj
         lua_setfield(L, -2, "owner");
     }
     push_vector(L, get_offset(object.position));
-    lua_setfield(L, -2, "place");
+    lua_setfield(L, -2, "position");
     lua_newtable(L);
     if (const sim::Values* values = simulation.get_values(object.id)) {
         for (const auto& [name, value] : *values) {
@@ -396,7 +396,7 @@ void push_level_object(lua_State* L, const world::LevelObject& object) {
     lua_pushlstring(L, object.kind.data(), object.kind.size());
     lua_setfield(L, -2, "kind");
     push_vector(L, get_offset(object.position));
-    lua_setfield(L, -2, "place");
+    lua_setfield(L, -2, "position");
     lua_newtable(L);
     for (const auto& [name, value] : object.values) {
         std::visit([&](const auto& each) { push_value(L, sim::Value(each)); }, value);
@@ -417,7 +417,7 @@ void push_dungeon(lua_State* L, dungeon::GeneratedDungeon made) {
     push_vector(L, get_offset(level.start));
     lua_setfield(L, -2, "start");
     set_list(L, "circuit", level.circuit,
-             [&](const world::Position& place) { push_vector(L, get_offset(place)); });
+             [&](const world::Position& position) { push_vector(L, get_offset(position)); });
     set_list(L, "drops", made.drops, [&](const auto& way) { push_way(L, way); });
     set_list(L, "doors", made.doors, [&](const auto& way) { push_way(L, way); });
     set_list(L, "pieces", level.pieces, [&](const world::Piece& piece) {

@@ -48,7 +48,7 @@ function ranged_attack.stop(self: types.Self<Attacking>)
 end
 
 local function make_projectile(self: types.Self<Attacking>, sim: types.Sim, style: Style, way: vector, up: number)
-    local feet = sim:get_place(self)
+    local feet = sim:get_position(self)
     if feet then
         sim:make("projectile", sim:add_offset(feet, vector.create(0, HEIGHT, 0)), {
             motion = (way * math.cos(up) + vector.create(0, math.sin(up), 0)) * style.speed,

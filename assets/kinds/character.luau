@@ -2,7 +2,7 @@
 -- objects, and attacks. The skill in slot 1 is a melee attack, which sweeps
 -- across the front and hurts what it touches. The one in slot 2 is a ranged
 -- attack, which goes where the camera looks. When its health runs out, it lies
--- there for a moment, and then goes back to its bind place with full health.
+-- there for a moment, and then goes back to its bind position with full health.
 
 local types = require("@sim")
 local animations = require("@game/kinds/shared/animations")
@@ -17,9 +17,9 @@ type Character = movement.Moving & melee_attack.Attacking & ranged_attack.Attack
     usable: types.Object?,
     -- The world time when health comes back, while some is missing.
     heals_at: number?,
-    -- The place it goes back to when its health runs out: where it started, or
+    -- The position it goes back to when its health runs out: where it started, or
     -- where it last used a bind point.
-    bind_place: types.Place?,
+    bind_position: types.Position?,
     -- True if a melee attack started during the ranged attack that still goes on. Its
     -- animation is over then.
     ranged_attack_covered: boolean?,
@@ -234,15 +234,15 @@ local function use_held(self: Self, sim: types.Sim, held: types.Object?, faced: 
     end
 end
 
-local function find_ground_below(self: Self, sim: types.Sim, place: types.Place): types.Place?
-    local from = sim:add_offset(place, vector.create(0, DROP_FROM, 0))
+local function find_ground_below(self: Self, sim: types.Sim, position: types.Position): types.Position?
+    local from = sim:add_offset(position, vector.create(0, DROP_FROM, 0))
     return sim:find_ground(self, from, DROP_FROM + DROP_REACH)
 end
 
 -- Puts down an object that the character holds. It keeps it if there is no
 -- ground.
 local function drop(self: Self, sim: types.Sim, held: types.Object?)
-    local feet = sim:get_place(self)
+    local feet = sim:get_position(self)
     if not held or held.owner ~= self or not feet then
         return
     end
@@ -253,7 +253,7 @@ local function drop(self: Self, sim: types.Sim, held: types.Object?)
     local clear = sim:measure_clear(self, over, offset, DROP_ROUND)
     local ahead = find_ground_below(self, sim, sim:add_offset(feet, offset * (clear / DROP_BEFORE)))
     local at = below
-    if below and ahead and math.abs(sim:get_place_offset(below, ahead).y) <= DROP_STEP then
+    if below and ahead and math.abs(sim:get_position_offset(below, ahead).y) <= DROP_STEP then
         at = ahead
     end
     if at then
@@ -261,19 +261,19 @@ local function drop(self: Self, sim: types.Sim, held: types.Object?)
     end
 end
 
--- Remembers where it stands now if it has no bind place, or if a bind point says
+-- Remembers where it stands now if it has no bind position, or if a bind point says
 -- so.
-local function update_bind_place(self: Self, sim: types.Sim)
-    local wanted = self.bind_place == nil
+local function update_bind_position(self: Self, sim: types.Sim)
+    local wanted = self.bind_position == nil
     for _, message in sim:get_messages(self) do
         wanted = wanted or message.what == "bind"
     end
     if wanted then
-        self.bind_place = sim:get_place(self)
+        self.bind_position = sim:get_position(self)
     end
 end
 
--- Lies there, and then goes to the bind place. The body still falls to the ground.
+-- Lies there, and then goes to the bind position. The body still falls to the ground.
 local function step_dead(self: Self, sim: types.Sim)
     local now = sim:get_world_time()
     local returns_at = self.returns_at
@@ -290,8 +290,8 @@ local function step_dead(self: Self, sim: types.Sim)
         self.returns_at = nil
         self.health = MAX_HEALTH
         health.remove_lying_shape(self)
-        if self.bind_place then
-            sim:travel(self, self.bind_place)
+        if self.bind_position then
+            sim:travel(self, self.bind_position)
         end
         return
     end
@@ -325,7 +325,7 @@ local character: types.Kind<Character> = {
         if not sim:has_body(self) then
             return
         end
-        update_bind_place(self, sim)
+        update_bind_position(self, sim)
         step_health(self, sim)
         if self.health == 0 then
             step_dead(self, sim)
