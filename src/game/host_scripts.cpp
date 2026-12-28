@@ -36,9 +36,9 @@ void Host::check_coming_scripts() {
 
 // Loads them at once, so that a mistake in one ends the program before anyone else has
 // them. The switch is a second later, so that clients have them by then.
-std::uint32_t Host::prepare_scripts(script::Scripts scripts) {
+script::Version Host::prepare_scripts(script::Scripts scripts) {
     const auto all = std::make_shared<const script::Scripts>(std::move(scripts));
-    const std::uint32_t version = get_scripts_version() + 1;
+    const script::Version version = get_scripts_version().get_next();
     shared_places_->add_scripts(version, all);
     ComingScripts coming{
         .scripts = all,
@@ -76,7 +76,7 @@ void Host::send_coming_scripts(session::ClientId client) {
 void Host::replace_scripts(ComingScripts coming) {
     scripts_ = std::move(coming.scripts);
     client_scripts_ = std::move(coming.client_scripts);
-    const std::uint32_t version = coming.kinds->version;
+    const script::Version version = coming.kinds->version;
     simulation_->use_kinds(std::move(coming.kinds));
     planner_ = std::move(coming.planner);
     dungeons_ = shared_places_->find_dungeons(version);

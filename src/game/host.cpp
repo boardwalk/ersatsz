@@ -363,9 +363,9 @@ Host::Host(world::Level level, std::optional<WorldState> world,
     : map_(std::move(map)), level_(std::move(level)), recipe_(std::move(recipe)),
       scripts_(std::move(scripts)), client_scripts_(choose_client_scripts(*scripts_)),
       script_source_(std::move(script_source)),
-      shared_places_(
-          std::make_shared<SharedPlaces>(0, scripts_, level_.land.value_or(world::Land{}))),
-      dungeons_(shared_places_->find_dungeons(0)), world_(std::move(world)), bot_(bot),
+      shared_places_(std::make_shared<SharedPlaces>(script::Version(), scripts_,
+                                                    level_.land.value_or(world::Land{}))),
+      dungeons_(shared_places_->find_dungeons({})), world_(std::move(world)), bot_(bot),
       place_maker_(shared_places_) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? game::make_land_ground(*level_.land)
@@ -1077,7 +1077,7 @@ bool Host::is_clear_of_others(const ActivePlayer& active, const world::Position&
     });
 }
 
-std::uint32_t Host::get_scripts_version() const {
+script::Version Host::get_scripts_version() const {
     return simulation_->get_kinds()->version;
 }
 

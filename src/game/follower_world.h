@@ -27,7 +27,7 @@ public:
     explicit FollowerWorld(const WorldInfo& world);
 
     // Loads them, so that a later change can switch to them.
-    void add_scripts(std::uint32_t version, const script::SharedScripts& scripts);
+    void add_scripts(script::Version version, const script::SharedScripts& scripts);
 
     // False while the scripts that it switches to have not come.
     [[nodiscard]] bool has_scripts_for(const Change& change) const;
@@ -57,12 +57,12 @@ public:
 private:
     [[nodiscard]] bool put_place(const PlaceAdded& sited);
     void update_places();
-    [[nodiscard]] bool replace_scripts(std::uint32_t version);
+    [[nodiscard]] bool replace_scripts(script::Version version);
 
     world::Level level_;
     places::Places places_;
     PlaceMaker place_maker_;
-    std::map<std::uint32_t, sim::SharedKinds> coming_kinds_;
+    std::map<script::Version, sim::SharedKinds> coming_kinds_;
     std::unique_ptr<Simulation> simulation_;
 };
 

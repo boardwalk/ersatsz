@@ -117,7 +117,7 @@ void check_scripts_switched() {
             late->run_tick();
         }
         far->run_both(*host, {{{1}, walk_square(tick, 25)}});
-        if (switched_at == 0 && host->get_simulation().get_kinds()->version == 1) {
+        if (switched_at == 0 && host->get_simulation().get_kinds()->version == script::Version{1}) {
             switched_at = host->get_simulation().get_tick();
         }
     }
@@ -125,7 +125,7 @@ void check_scripts_switched() {
     for (const Far* each : {far.get(), late.get()}) {
         const session::PredictionStats stats = each->ahead.get_stats();
         expect(stats.mismatches == 0 && stats.confirmed > 200 &&
-                   each->ahead.get_simulation()->get_kinds()->version == 1,
+                   each->ahead.get_simulation()->get_kinds()->version == script::Version{1},
                "clients change to the host's new scripts at the same tick as the host");
     }
 }

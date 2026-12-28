@@ -212,7 +212,7 @@ private:
     void check_made_place(const places::Place& place);
     [[nodiscard]] std::optional<std::uint64_t> find_made_hash(sim::ObjectId id);
     void move_lost_players();
-    [[nodiscard]] std::uint32_t get_scripts_version() const;
+    [[nodiscard]] script::Version get_scripts_version() const;
     [[nodiscard]] std::int32_t get_seen_distance(const places::Placement& placement);
     // Adds the object that brings the place at once, and its ground a second later.
     sim::ObjectId add_place(const places::Placement& placement, const dungeon::Outside& outside);
@@ -237,7 +237,7 @@ private:
     [[nodiscard]] ClockSet make_clock_change() const;
     void check_coming_scripts();
     // Returns their version.
-    std::uint32_t prepare_scripts(script::Scripts scripts);
+    script::Version prepare_scripts(script::Scripts scripts);
     void send_coming_scripts(session::ClientId client);
     void replace_scripts(ComingScripts coming);
     // Sends each client the places that its players can see.

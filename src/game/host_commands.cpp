@@ -102,7 +102,7 @@ Host::CommandResult Host::run_command(const ReloadScripts& /*reload*/) {
     if (coming_scripts_) {
         return std::unexpected("the last new scripts are not in use yet; try again in a second");
     }
-    const std::uint32_t version = prepare_scripts(*script_source_());
+    const script::Version version = prepare_scripts(*script_source_());
     record::Map answer;
     answer.set("version", record::make_value(version));
     return record::Value(std::move(answer));

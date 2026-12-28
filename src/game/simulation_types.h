@@ -137,7 +137,7 @@ struct IdsGranted {
 // does not have them yet has to wait for them.
 struct ScriptsSwitched {
     static constexpr std::string_view kName = "scripts_switched";
-    std::uint32_t version = 0;
+    script::Version version;
 };
 
 // A new tick rate from the next tick on. `tick` was the last one of the old rate, with

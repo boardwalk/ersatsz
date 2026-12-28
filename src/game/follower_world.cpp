@@ -76,7 +76,7 @@ bool FollowerWorld::put_place(const PlaceAdded& sited) {
     return true;
 }
 
-void FollowerWorld::add_scripts(std::uint32_t version, const script::SharedScripts& scripts) {
+void FollowerWorld::add_scripts(script::Version version, const script::SharedScripts& scripts) {
     coming_kinds_[version] = std::make_shared<sim::Kinds>(sim::load_kinds(scripts, version));
     // The places are made again with them, in time for the switch.
     place_maker_.get_places().add_scripts(version, scripts);
@@ -91,7 +91,7 @@ bool FollowerWorld::has_scripts_for(const Change& change) const {
            coming_kinds_.contains(switched->version);
 }
 
-bool FollowerWorld::replace_scripts(std::uint32_t version) {
+bool FollowerWorld::replace_scripts(script::Version version) {
     if (version == simulation_->get_kinds()->version) {
         return true;
     }

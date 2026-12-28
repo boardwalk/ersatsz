@@ -38,7 +38,7 @@ public:
 
     // Makes the places again with the scripts of another version, on another thread.
     // Those that come out the same keep their meshes.
-    void use_scripts(std::uint32_t version);
+    void use_scripts(script::Version version);
 
     // Replaces any place with the same id. With `aside`, it is made on
     // another thread.
@@ -71,7 +71,7 @@ private:
     void rebuild_level();
 
     StageState& state_;
-    std::uint32_t scripts_version_ = 0;
+    script::Version scripts_version_;
     std::deque<PendingPlace> pending_places_;
     // Work that was cancelled but has not finished.
     std::vector<work::Task<std::optional<MadePlace>>> abandoned_places_;

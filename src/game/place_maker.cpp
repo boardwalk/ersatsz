@@ -24,13 +24,13 @@ std::shared_ptr<const places::Place> make_or_log(sim::ObjectId id, const Make& m
 
 } // namespace
 
-SharedPlaces::SharedPlaces(std::uint32_t version, const script::SharedScripts& scripts,
+SharedPlaces::SharedPlaces(script::Version version, const script::SharedScripts& scripts,
                            world::Land land)
     : land_(std::move(land)) {
     add_scripts(version, scripts);
 }
 
-void SharedPlaces::add_scripts(std::uint32_t version, const script::SharedScripts& scripts) {
+void SharedPlaces::add_scripts(script::Version version, const script::SharedScripts& scripts) {
     if (find_dungeons(version)) {
         return;
     }
@@ -40,14 +40,14 @@ void SharedPlaces::add_scripts(std::uint32_t version, const script::SharedScript
     dungeons_.try_emplace(version, dungeons);
 }
 
-dungeon::SharedGenerator SharedPlaces::find_dungeons(std::uint32_t version) const {
+dungeon::SharedGenerator SharedPlaces::find_dungeons(script::Version version) const {
     const std::scoped_lock lock(mutex_);
     const auto found = dungeons_.find(version);
     return found == dungeons_.end() ? nullptr : found->second;
 }
 
 std::shared_ptr<const places::Place>
-SharedPlaces::make_exterior(std::uint32_t version, sim::ObjectId id,
+SharedPlaces::make_exterior(script::Version version, sim::ObjectId id,
                             const places::Placement& placement) const {
     const dungeon::SharedGenerator dungeons = find_dungeons(version);
     if (!dungeons) {
@@ -57,7 +57,7 @@ SharedPlaces::make_exterior(std::uint32_t version, sim::ObjectId id,
         id, [&] { return places::make_placed_exterior(*dungeons, land_, id, placement); });
 }
 
-std::shared_ptr<const places::Place> SharedPlaces::make(std::uint32_t version, sim::ObjectId id,
+std::shared_ptr<const places::Place> SharedPlaces::make(script::Version version, sim::ObjectId id,
                                                         const places::Placement& placement) {
     const dungeon::SharedGenerator dungeons = find_dungeons(version);
     if (!dungeons) {
@@ -88,7 +88,7 @@ std::shared_ptr<const places::Place> SharedPlaces::make(std::uint32_t version, s
     return made;
 }
 
-void PlaceMaker::start(std::uint32_t version, sim::ObjectId id,
+void PlaceMaker::start(script::Version version, sim::ObjectId id,
                        const places::Placement& placement) {
     if (const auto job = jobs_.find(id); job != jobs_.end() && job->second.version == version &&
                                          job->second.placement == placement) {
@@ -104,7 +104,7 @@ void PlaceMaker::start(std::uint32_t version, sim::ObjectId id,
             });
 }
 
-std::shared_ptr<const places::Place> PlaceMaker::finish(std::uint32_t version, sim::ObjectId id,
+std::shared_ptr<const places::Place> PlaceMaker::finish(script::Version version, sim::ObjectId id,
                                                         const places::Placement& placement) {
     const auto job = jobs_.extract(id);
     if (job.empty() || job.mapped().version != version || job.mapped().placement != placement) {

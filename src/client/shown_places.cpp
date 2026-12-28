@@ -17,7 +17,7 @@ const work::Kind kPlaceWork("client.place");
 
 // Works on any thread. Returns nothing if this build cannot make the dungeon. Makes no
 // meshes for one with the hash `shown_hash`, which is what is drawn already.
-std::optional<MadePlace> make_shown(game::SharedPlaces& places, std::uint32_t version,
+std::optional<MadePlace> make_shown(game::SharedPlaces& places, script::Version version,
                                     const game::PlaceShown& shown,
                                     std::optional<std::uint64_t> shown_hash) {
     std::shared_ptr<const places::Place> place =
@@ -41,7 +41,7 @@ void ShownPlaces::set_base_level() {
     base_piece_count_ = state_.level_meshes.pieces.size();
 }
 
-void ShownPlaces::use_scripts(std::uint32_t version) {
+void ShownPlaces::use_scripts(script::Version version) {
     if (version == scripts_version_) {
         return;
     }

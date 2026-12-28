@@ -1,5 +1,6 @@
 #pragma once
 
+#include "script/scripts.h"
 #include "sim/answers.h"
 #include "sim/object.h"
 
@@ -18,7 +19,7 @@ namespace sim {
 struct Kinds {
     std::map<std::string, std::unique_ptr<Kind>, std::less<>> by_name;
     // The host counts the sets of scripts that it has used. Clients use its numbers.
-    std::uint32_t version = 0;
+    script::Version version;
 
     // Whoever asks one of these for its objects also makes it forget the others.
     Answers<std::optional<float>> use_reaches{&Kind::get_use_reach};

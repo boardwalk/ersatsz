@@ -693,7 +693,7 @@ return nil
     return types;
 }
 
-Kinds load_kinds(const script::SharedScripts& scripts, std::uint32_t version) {
+Kinds load_kinds(const script::SharedScripts& scripts, script::Version version) {
     constexpr std::string_view kFolder = "kinds/";
     Kinds kinds;
     kinds.version = version;
