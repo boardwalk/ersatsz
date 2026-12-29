@@ -137,7 +137,7 @@ struct Followed {
         host.run_tick();
         const timing::Tick now = host.get_simulation().get_tick();
         for (const session::HostMessage& each : link->to_client) {
-            if (const auto* ticked = std::get_if<session::TickUpdate>(&each)) {
+            if (const session::TickUpdate* ticked = session::find_update(each)) {
                 tellings += 1;
                 times[ticked->tick] += 1;
                 if (!dark && (ticked->tick != lost || times[ticked->tick] > 1)) {

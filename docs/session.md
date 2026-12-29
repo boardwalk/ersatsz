@@ -52,6 +52,12 @@ Every tick still has its own `TickUpdate`, but packets leave for each client onl
 
 Anyone can connect to a server, and some requests are slow, such as one that creates an account. So the server handles only two requests of each client in a tick, and the rest later (`Server::receive_from`). A client with more than 1,000 waiting is disconnected. Inputs and reports are always handled, and the host's own client has no limit.
 
+## Crowds
+
+Clients that held the same parts in the last tick, and hold the same now, need the same `TickUpdate`. They share one (`SharedUpdate`), which is worked out once and turned into bytes once. What the clients of a group have been told follows from the parts alone, so the host remembers the inputs of the last tick only once for everyone. A client that has something of its own to hear, such as a new place, gets a copy with that added. The number of ticks that a client is ahead goes into a small message of its own (`Lead`).
+
+Compressing and sealing are still done for each client, since each has its own key.
+
 ## Lost messages
 
 `Input`, `FollowProgress` and `TickUpdate` can be lost or arrive out of order, because each is soon out of date. Everything else arrives, in order.

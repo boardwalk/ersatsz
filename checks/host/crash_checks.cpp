@@ -153,7 +153,7 @@ void check_invalid_requests(const std::shared_ptr<const land::MapLand>& map) {
         host.run_tick();
         // True if the clients are told of it.
         return std::ranges::any_of(host.get_link()->to_client, [](const auto& message) {
-            const auto* update = std::get_if<session::TickUpdate>(&message);
+            const session::TickUpdate* update = session::find_update(message);
             return update != nullptr &&
                    std::ranges::any_of(update->changes, [](const game::Change& change) {
                        return std::holds_alternative<game::RequestMade>(change);

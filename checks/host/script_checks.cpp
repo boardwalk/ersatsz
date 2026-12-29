@@ -155,7 +155,7 @@ void check_waiting_for_scripts() {
                 good = replica->start(*started) && good;
             } else if (std::holds_alternative<game::ScriptsComing>(each)) {
                 coming = each;
-            } else if (const auto* update = std::get_if<session::TickUpdate>(&each)) {
+            } else if (const session::TickUpdate* update = session::find_update(each)) {
                 if (coming && !replica->can_apply(*update)) {
                     has_waited = true;
                     replica->prepare(*std::exchange(coming, std::nullopt));

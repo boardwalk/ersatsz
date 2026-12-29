@@ -15,7 +15,7 @@ With no options it opens a window and starts at the menu. "The user's folder" be
 
 ## Playing with others
 
-- `--serve WHERE`: run a server without a window, until it is stopped. WHERE is a port (24642 is the usual one) or ADDRESS:PORT. With only a port, it listens on every address of the machine; `127.0.0.1:24642` lets in only programs on the same machine. It serves the same saved world that you play alone, unless `--keep` says otherwise. It ends with an exit code other than 0 if a script fails or the world cannot be saved, for example because the disk is full. The log says why. It takes 64 clients, and refuses more as full (`kMaxClients` in `src/session/transport.cpp`).
+- `--serve WHERE`: run a server without a window, until it is stopped. WHERE is a port (24642 is the usual one) or ADDRESS:PORT. With only a port, it listens on every address of the machine; `127.0.0.1:24642` lets in only programs on the same machine. It serves the same saved world that you play alone, unless `--keep` says otherwise. It ends with an exit code other than 0 if a script fails or the world cannot be saved, for example because the disk is full. The log says why. It takes 128 clients, and refuses more as full (`kMaxClients` in `src/session/transport.cpp`).
 - `--open WHERE`: play as usual and let others join. WHERE is as for `--serve`.
 - `--join HOST`: join a server, given as HOST or HOST:PORT.
 - `--login NAME`: log the first player in as NAME instead of asking. This is enough if the login was saved on this machine. Without a window, the password is read as a line from standard input.

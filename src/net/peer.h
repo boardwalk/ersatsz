@@ -80,6 +80,7 @@ private:
         Key key{};
     };
 
+    [[nodiscard]] std::size_t count_connected() const;
     void handle_hello(const Address& from, std::string_view datagram);
     void handle_finish(const Address& from, std::string_view datagram);
     void handle_packet(const Address& from, std::string_view datagram);

@@ -36,7 +36,21 @@ template <typename Fields> void describe(Fields& fields, TickUpdate& update) {
     fields.add_unless_empty("rules", update.rules);
     fields.add_unless_empty("full_parts_after", update.full_parts_after);
     fields("hash", update.hash);
-    fields.add_unless_empty("ticks_early", update.ticks_early);
+}
+
+[[nodiscard]] inline record::Value encode(const SharedUpdate& shared) {
+    return record::make_value(*shared.update);
+}
+
+[[nodiscard]] inline bool decode(const record::Value& value, SharedUpdate& shared) {
+    auto update = std::make_shared<TickUpdate>();
+    const bool is_read = record::read_value(value, *update);
+    shared = {.update = std::move(update), .wire = std::make_shared<std::string>()};
+    return is_read;
+}
+
+template <typename Fields> void describe(Fields& fields, Lead& lead) {
+    fields("ticks", lead.ticks);
 }
 
 template <typename Fields> void describe(Fields& fields, SeatAssigned& assigned) {

@@ -58,7 +58,7 @@ private:
     std::unique_ptr<Replica> confirmed_;
     std::unique_ptr<Replica> predicted_;
     // Updates that arrived before an earlier one.
-    std::map<timing::Tick, TickUpdate> pending_updates_;
+    std::map<timing::Tick, std::shared_ptr<const TickUpdate>> pending_updates_;
     timing::Tick newest_tick_;
     std::map<game::Entity, Seat> seats_;
     // Inputs of this client's players, by tick.
@@ -74,9 +74,9 @@ private:
     timing::Tick last_received_;
     timing::Tick last_sent_;
     bool mispredicted_ = false;
-    // The lowest number that the host reported lately, from this many reports.
+    // The lowest that the host reported lately, over this many ticks.
     std::optional<std::int64_t> min_ticks_early_;
-    std::uint64_t samples_ = 0;
+    std::uint64_t ticks_waited_ = 0;
     // Ticks to wait for reports that reflect the last adjustment.
     int cooldown_ = 0;
     PredictionStats stats_;

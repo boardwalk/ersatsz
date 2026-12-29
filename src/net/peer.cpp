@@ -101,6 +101,12 @@ Server::~Server() {
     }
 }
 
+std::size_t Server::count_connected() const {
+    return static_cast<std::size_t>(std::ranges::count_if(clients_, [](const auto& each) {
+        return each.second->connected && !each.second->disconnected;
+    }));
+}
+
 void Server::handle_hello(const Address& from, std::string_view datagram) {
     if (datagram.size() < kHelloSize) {
         return;
@@ -125,10 +131,7 @@ void Server::handle_hello(const Address& from, std::string_view datagram) {
         }
         return;
     }
-    const auto connected =
-        static_cast<std::size_t>(std::ranges::count_if(clients_, [](const auto& each) {
-            return each.second->connected && !each.second->disconnected;
-        }));
+    const std::size_t connected = count_connected();
     if (connected >= max_clients_) {
         datagrams_->send(from, make_refusal(hello_id, Refusal::Full));
         return;
@@ -198,6 +201,14 @@ void Server::handle_finish(const Address& from, std::string_view datagram) {
     client.key = handshake->get_their_key();
     client.handshake.reset();
     client.welcome.clear();
+    // Others may have taken the last places since its hello.
+    if (count_connected() >= max_clients_) {
+        for (int count = 0; count < kGoodbyeCount; ++count) {
+            datagrams_->send(from, client.connection.make_goodbye());
+        }
+        clients_.erase(found);
+        return;
+    }
     client.connected = true;
     connected_.push_back(id);
 }

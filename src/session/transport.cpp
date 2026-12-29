@@ -15,7 +15,8 @@ const logging::Tag kLog("session");
 
 // In bytes. Anything larger does not fit in a packet, so it is sent in order.
 constexpr std::size_t kMaxLooseSize = 1000;
-constexpr std::size_t kMaxClients = 64;
+// A tick with 128 in one spot takes 6 ms, and one with 200 takes 12 (2026-12-29).
+constexpr std::size_t kMaxClients = 128;
 // The host takes a few in each tick, and the game never sends this many.
 constexpr std::size_t kMaxWaitingRequests = 1000;
 
@@ -95,7 +96,7 @@ void HostTransport::send() {
                 connection->send_loose(std::move(wire));
                 continue;
             }
-            if (const auto* update = std::get_if<TickUpdate>(&message)) {
+            if (const TickUpdate* update = find_update(message)) {
                 if (update->tick <= remote.newest_ordered) {
                     continue; // already on its way
                 }

@@ -6,6 +6,7 @@
 #include "session/encoding.h"
 
 #include <cstddef>
+#include <memory>
 #include <utility>
 #include <variant>
 
@@ -23,6 +24,12 @@ std::optional<ClientMessage> decode_client_message(std::string_view wire) {
 }
 
 std::string encode_message(const HostMessage& message) {
+    if (const auto* shared = std::get_if<SharedUpdate>(&message)) {
+        if (shared->wire->empty()) {
+            *shared->wire = record::write_cbor(record::make_variant_value(message));
+        }
+        return *shared->wire;
+    }
     return game::can_encode(message) ? record::write_cbor(record::make_variant_value(message))
                                      : std::string();
 }
@@ -46,8 +53,11 @@ std::string build_wire_dictionary() {
     // have the names of the controls.
     TickUpdate update;
     update.inputs[{1}] = game::make_sample_input();
-    update.ticks_early = 2;
-    all += encode_message(HostMessage(update));
+    all += encode_message(HostMessage(Lead{.ticks = 2}));
+    all += encode_message(HostMessage(SharedUpdate{
+        .update = std::make_shared<const TickUpdate>(update),
+        .wire = std::make_shared<std::string>(),
+    }));
     all += encode_message(
         ClientMessage(Input{.seat = {1}, .input = game::make_sample_input(), .tick = {}}));
     all += encode_message(ClientMessage(FollowProgress{}));

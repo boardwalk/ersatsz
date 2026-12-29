@@ -67,7 +67,7 @@ inline Sorted& sort_messages(const std::shared_ptr<session::Link>& link) {
         if (std::holds_alternative<game::WorldInfo>(each) ||
             std::holds_alternative<game::ScriptsComing>(each) ||
             std::holds_alternative<session::FollowStarted>(each) ||
-            std::holds_alternative<session::TickUpdate>(each)) {
+            std::holds_alternative<session::SharedUpdate>(each)) {
             piles.following.push_back(each);
         }
         piles.said.push_back(std::move(each));
@@ -120,7 +120,7 @@ struct Follower {
                 replica->prepare(each);
             } else if (const auto* began = std::get_if<session::FollowStarted>(&each)) {
                 good = replica->start(*began) && good;
-            } else if (const auto* ticked = std::get_if<session::TickUpdate>(&each)) {
+            } else if (const session::TickUpdate* ticked = session::find_update(each)) {
                 good = replica->apply_tick(*ticked) && good;
                 ticks += 1;
                 measure_notice(ticked->changes);

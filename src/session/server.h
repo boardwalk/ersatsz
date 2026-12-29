@@ -134,7 +134,7 @@ public:
 private:
     // A tick that the client has not reported yet.
     struct UnconfirmedTick {
-        TickUpdate update;
+        SharedUpdate update;
         timing::Tick sent_at;
         std::uint32_t times_sent = 0;
     };
@@ -145,10 +145,8 @@ private:
         bool trusted = false;
         bool following = false;
         std::vector<game::PartId> held_parts;
-        // The inputs and rules of the last tick it was told, for the characters in its
-        // parts. A tick only has what differs from them.
-        game::Inputs told_inputs;
-        std::optional<game::Rules> told_rules;
+        // False in the first tick after its FollowStarted, which has no inputs or rules.
+        bool is_told = false;
         // The first few of changes_ were already in its FollowStarted.
         std::size_t known_changes = 0;
         bool resend = false;
@@ -158,7 +156,7 @@ private:
         std::uint32_t faster_replies = 0;
         timing::Tick last_measured;
         timing::Tick last_heard;
-        // By its last report.
+        // From its last report, until it is told.
         std::optional<std::int64_t> ticks_early;
     };
 
@@ -182,17 +180,32 @@ private:
     void handle_follower_message(Client& client, const ClientMessage& message);
     void start_following(Client& client);
     [[nodiscard]] game::Input take_input(SeatedPlayer& player, timing::Tick tick);
-    void send_with_resends(Client& client, TickUpdate update) const;
+    void send_with_resends(Client& client, const SharedUpdate& update) const;
     [[nodiscard]] std::uint64_t convert_to_ticks(double seconds) const;
     // For each client that follows, in order.
     [[nodiscard]] std::vector<std::vector<game::PartId>> find_held_parts() const;
-    // One for each client, and empty for those that do not follow.
-    [[nodiscard]] std::vector<TickUpdate> begin_updates(const game::Inputs& inputs);
-    // These two fill in what comes before and after the step.
-    [[nodiscard]] TickUpdate begin_update(const Client& client,
-                                          const std::vector<game::PartId>& old_parts) const;
-    void finish_update(const Client& client, TickUpdate& update) const;
-    void send_updates(std::vector<TickUpdate> updates, const game::Rules& rules);
+    // Clients that held the same parts before, and hold the same now, get the same update.
+    struct Group {
+        std::vector<game::PartId> old_parts;
+        std::vector<game::PartId> parts;
+        bool is_told = false;
+        std::size_t known_changes = 0;
+
+        auto operator<=>(const Group&) const = default;
+    };
+    struct GroupUpdate {
+        TickUpdate update;
+        std::vector<ClientId> clients;
+        // Changes for one client only, which then gets a copy with them.
+        std::map<ClientId, std::vector<game::Change>> own_changes;
+    };
+    using Updates = std::map<Group, GroupUpdate>;
+    [[nodiscard]] Updates begin_updates(const game::Inputs& inputs, const game::Rules& rules);
+    // These fill in what comes before and after the step.
+    [[nodiscard]] TickUpdate begin_update(const Group& group) const;
+    void finish_update(const std::vector<game::PartId>& parts, TickUpdate& update) const;
+    void send_updates(Updates updates);
+    void send_update(Client& client, const SharedUpdate& update) const;
 
     std::unique_ptr<Game> game_;
     std::vector<Client> clients_;
@@ -204,6 +217,13 @@ private:
         bool during_tick = false;
     };
     std::vector<RecordedChange> changes_;
+    // From the last tick. Every client was told those in the parts that it held.
+    struct ToldInput {
+        game::PartId part;
+        game::Input input;
+    };
+    std::map<game::Entity, ToldInput> told_inputs_;
+    std::optional<game::Rules> told_rules_;
     bool stepping_ = false;
 };
 

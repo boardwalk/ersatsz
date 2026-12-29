@@ -70,12 +70,16 @@ std::vector<HostMessage> Predictor::receive_messages() {
             pending_updates_.clear();
             link_->to_host.emplace_back(Follow{.resend = true});
             continue;
-        } else if (auto* update = std::get_if<TickUpdate>(&message)) {
+        } else if (const auto* lead = std::get_if<Lead>(&message)) {
+            min_ticks_early_ = std::min(min_ticks_early_.value_or(lead->ticks), lead->ticks);
+            continue;
+        } else if (const auto* shared = std::get_if<SharedUpdate>(&message)) {
+            const TickUpdate* const update = shared->update.get();
             newest_tick_ = std::max(newest_tick_, update->tick);
             // The host may send a tick again before it hears that it arrived.
             if (confirmed_->is_started() &&
                 update->tick > confirmed_->get_simulation().get_tick()) {
-                pending_updates_.emplace(update->tick, std::move(*update));
+                pending_updates_.emplace(update->tick, shared->update);
             }
             continue;
         } else if (const auto* assigned = std::get_if<SeatAssigned>(&message)) {
@@ -106,8 +110,9 @@ void Predictor::count_mismatch() {
 }
 
 void Predictor::apply_updates() {
-    while (!pending_updates_.empty() && confirmed_->can_apply(pending_updates_.begin()->second)) {
-        const TickUpdate& update = pending_updates_.begin()->second;
+    while (!pending_updates_.empty() && confirmed_->can_apply(*pending_updates_.begin()->second)) {
+        const std::shared_ptr<const TickUpdate> kept = pending_updates_.begin()->second;
+        const TickUpdate& update = *kept;
         // Predictions assume that nothing else happens. The hash does not cover
         // all of what else can, such as new places.
         const bool only_inputs = update.dropped_parts.empty() && update.changes.empty() &&
@@ -124,11 +129,6 @@ void Predictor::apply_updates() {
         }
         if (!confirmed_->apply_tick(update)) {
             count_mismatch();
-        }
-        if (update.ticks_early) {
-            min_ticks_early_ =
-                std::min(min_ticks_early_.value_or(*update.ticks_early), *update.ticks_early);
-            samples_ += 1;
         }
         own_inputs_.erase(own_inputs_.begin(), own_inputs_.upper_bound(update.tick));
         predicted_hashes_.erase(predicted_hashes_.begin(),
@@ -188,14 +188,14 @@ int Predictor::choose_tick_count() {
     if (cooldown_ > 0) {
         cooldown_ -= 1;
         min_ticks_early_.reset();
-        samples_ = 0;
+        ticks_waited_ = 0;
         return 1;
     }
     if (!min_ticks_early_) {
         return 1;
     }
-    // The host reports once a tick.
-    const bool has_waited = samples_ >= convert_to_ticks(kSecondsToSlowDown);
+    ticks_waited_ += 1;
+    const bool has_waited = ticks_waited_ >= convert_to_ticks(kSecondsToSlowDown);
     const auto most = static_cast<std::int64_t>(convert_to_ticks(kMaxExtraSeconds));
     const auto least =
         static_cast<std::int64_t>(std::max<std::uint64_t>(convert_to_ticks(kMinSecondsEarly), 1));
@@ -209,7 +209,7 @@ int Predictor::choose_tick_count() {
     }
     if (ticks != 1 || has_waited) {
         min_ticks_early_.reset();
-        samples_ = 0;
+        ticks_waited_ = 0;
     }
     if (ticks != 1) {
         const std::uint64_t lead =

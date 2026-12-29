@@ -272,6 +272,26 @@ void check_refusing() {
            "a packet from another address is not accepted as the client's");
 }
 
+// Both say hello before either has finished connecting.
+void check_last_place() {
+    Wires wires;
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1), 1);
+    net::Client first(std::make_unique<End>(wires, net::Address{.ip = 4, .port = 9}), kServerAt,
+                      kBuild, 4, make_own_keys(4));
+    net::Client second(std::make_unique<End>(wires, net::Address{.ip = 5, .port = 9}), kServerAt,
+                       kBuild, 5, make_own_keys(5));
+    std::size_t came = 0;
+    for (int ticks = 0; ticks < 60; ++ticks) {
+        wires.now += 1;
+        first.run_tick();
+        second.run_tick();
+        server.run_tick();
+        came += server.take_connected().size();
+    }
+    expect(came == 1 && first.is_gone() != second.is_gone(),
+           "only one of two clients gets the last place, and the other is told to leave");
+}
+
 // Makes a packet for a connection that is not sealed.
 std::string make_packet(std::uint32_t id, std::uint32_t number, std::string_view frames) {
     net::Writer head;
@@ -907,6 +927,7 @@ int main() {
     return check::run_checks([] {
         check_sending();
         check_refusing();
+        check_last_place();
         check_stream_limits();
         check_long_bursts();
         check_outage();

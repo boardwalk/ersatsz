@@ -19,7 +19,13 @@ struct Link {
            std::holds_alternative<FollowProgress>(message);
 }
 [[nodiscard]] inline bool can_be_lost(const HostMessage& message) {
-    return std::holds_alternative<TickUpdate>(message);
+    return std::holds_alternative<SharedUpdate>(message) || std::holds_alternative<Lead>(message);
+}
+
+// Returns null for any other message.
+[[nodiscard]] inline const TickUpdate* find_update(const HostMessage& message) {
+    const auto* shared = std::get_if<SharedUpdate>(&message);
+    return shared != nullptr ? shared->update.get() : nullptr;
 }
 
 } // namespace session

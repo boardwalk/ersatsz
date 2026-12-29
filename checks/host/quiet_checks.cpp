@@ -17,7 +17,6 @@
 #include <cstddef>
 #include <optional>
 #include <utility>
-#include <variant>
 
 namespace hostcheck {
 
@@ -46,7 +45,7 @@ void check_quiet_ticks() {
                 session::Input{.seat = {1}, .input = input, .tick = {}});
             host.run_tick();
             for (const session::HostMessage& each : sort_messages(host.get_link()).following) {
-                if (const auto* update = std::get_if<session::TickUpdate>(&each)) {
+                if (const session::TickUpdate* update = session::find_update(each)) {
                     with_inputs += update->inputs.empty() ? 0 : 1;
                     if (update->inputs.empty() && !update->rules) {
                         quiet_size = session::encode_message(each).size();

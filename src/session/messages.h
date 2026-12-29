@@ -3,7 +3,9 @@
 #include "game/simulation_types.h"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -80,7 +82,6 @@ struct FollowStarted {
 // The fields are in the order to apply them, up to `hash`, for the parts that the
 // client holds. `inputs` and `rules` have only what differs from the tick before.
 struct TickUpdate {
-    static constexpr std::string_view kName = "tick_update";
     timing::Tick tick;
     std::vector<game::PartId> dropped_parts;
     std::vector<game::Change> changes;
@@ -91,8 +92,19 @@ struct TickUpdate {
     std::optional<game::Rules> rules;
     std::vector<game::Part> full_parts_after;
     std::uint32_t hash = 0;
-    // Ticks that the client was ahead of this one, if the host knows.
-    std::optional<std::int64_t> ticks_early;
+};
+
+// A TickUpdate for all clients that hold the same parts. It is turned into bytes once.
+struct SharedUpdate {
+    static constexpr std::string_view kName = "shared_update";
+    std::shared_ptr<const TickUpdate> update = std::make_shared<const TickUpdate>();
+    std::shared_ptr<std::string> wire = std::make_shared<std::string>();
+};
+
+// The ticks between the client's last report and the tick that it predicted.
+struct Lead {
+    static constexpr std::string_view kName = "lead";
+    std::int64_t ticks = 0;
 };
 
 // The client was silent for too long, and must ask to follow again.

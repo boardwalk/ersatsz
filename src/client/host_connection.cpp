@@ -59,7 +59,8 @@ net::KeyPair load_client_keys(const std::optional<std::filesystem::path>& user_f
 
 bool is_simulation_message(const session::HostMessage& told) {
     return std::holds_alternative<session::FollowStarted>(told) ||
-           std::holds_alternative<session::TickUpdate>(told) ||
+           std::holds_alternative<session::SharedUpdate>(told) ||
+           std::holds_alternative<session::Lead>(told) ||
            std::holds_alternative<session::FollowStopped>(told);
 }
 
