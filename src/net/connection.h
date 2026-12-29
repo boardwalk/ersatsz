@@ -36,9 +36,9 @@ struct ReceiveLimits {
 // caller sends and receives the packets. docs/network.md explains the format.
 class Connection {
 public:
-    explicit Connection(std::uint64_t id, ReceiveLimits limits = {});
+    explicit Connection(std::uint32_t id, ReceiveLimits limits = {});
 
-    [[nodiscard]] std::uint64_t get_id() const {
+    [[nodiscard]] std::uint32_t get_id() const {
         return id_;
     }
 
@@ -131,7 +131,7 @@ private:
     [[nodiscard]] std::optional<Piece> take_next_piece(std::size_t room);
     [[nodiscard]] std::vector<Piece> write_stream(Writer& frames);
 
-    std::uint64_t id_;
+    std::uint32_t id_;
     ReceiveLimits limits_;
     timing::TickRate tick_rate_;
     // The end of the outgoing stream, from the first byte that is not

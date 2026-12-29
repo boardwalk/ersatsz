@@ -51,6 +51,7 @@ private:
     void step_predicted(timing::Tick tick);
     [[nodiscard]] std::uint64_t convert_to_ticks(double seconds) const;
     [[nodiscard]] int choose_tick_count();
+    void send_to_host(int new_ticks);
 
     std::shared_ptr<Link> link_;
     std::unique_ptr<Replica> confirmed_;
@@ -61,9 +62,16 @@ private:
     std::map<game::Entity, Seat> seats_;
     // Inputs of this client's players, by tick.
     std::map<timing::Tick, std::map<Seat, game::Input>> own_inputs_;
-    std::map<timing::Tick, std::uint64_t> predicted_hashes_;
+    std::map<timing::Tick, std::uint32_t> predicted_hashes_;
     // Inputs from ticks when nothing was predicted.
     std::map<Seat, game::Input> unsent_inputs_;
+    std::map<Seat, game::Input> last_inputs_;
+    // By the tick when they changed. Sent a few times, in case one is lost.
+    std::map<timing::Tick, std::map<Seat, game::Input>> recent_changes_;
+    // From the last report, and the tick when it was sent.
+    timing::Tick last_reported_;
+    timing::Tick last_received_;
+    timing::Tick last_sent_;
     bool mispredicted_ = false;
     // The lowest number that the host reported lately, from this many reports.
     std::optional<std::int64_t> min_ticks_early_;

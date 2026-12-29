@@ -49,19 +49,19 @@ std::string make_hello(std::uint64_t build, std::uint64_t hello_id, std::string_
     return hello.take();
 }
 
-std::string make_welcome(std::uint64_t hello_id, std::uint64_t id, std::string_view second) {
+std::string make_welcome(std::uint64_t hello_id, std::uint32_t id, std::string_view second) {
     Writer welcome;
     welcome.write_u8(static_cast<std::uint8_t>(DatagramType::Welcome));
     welcome.write_u64(hello_id);
-    welcome.write_u64(id);
+    welcome.write_u32(id);
     welcome.write_bytes(second);
     return welcome.take();
 }
 
-std::string make_finish(std::uint64_t id, std::string_view third) {
+std::string make_finish(std::uint32_t id, std::string_view third) {
     Writer finish;
     finish.write_u8(static_cast<std::uint8_t>(DatagramType::Finish));
-    finish.write_u64(id);
+    finish.write_u32(id);
     finish.write_bytes(third);
     return finish.take();
 }
@@ -155,9 +155,9 @@ void Server::handle_hello(const Address& from, std::string_view datagram) {
             clients_.erase(oldest);
         }
     }
-    std::uint64_t id = chance_.get_next();
+    auto id = static_cast<std::uint32_t>(chance_.get_next());
     while (id == 0 || clients_.contains(id)) {
-        id = chance_.get_next();
+        id = static_cast<std::uint32_t>(chance_.get_next());
     }
     auto client = std::make_unique<Client>(Client{
         .address = from,
@@ -178,7 +178,7 @@ void Server::handle_hello(const Address& from, std::string_view datagram) {
 
 void Server::handle_finish(const Address& from, std::string_view datagram) {
     Reader reader(datagram.substr(1));
-    const std::uint64_t id = reader.read_u64();
+    const std::uint64_t id = reader.read_u32();
     const auto found = clients_.find(id);
     // From another address, it could make the server send to someone who never asked.
     if (found == clients_.end() || found->second->connected || found->second->address != from ||
@@ -203,8 +203,8 @@ void Server::handle_finish(const Address& from, std::string_view datagram) {
 }
 
 void Server::handle_packet(const Address& from, std::string_view datagram) {
-    Reader reader(datagram.substr(1, 8));
-    const auto found = clients_.find(reader.read_u64());
+    Reader reader(datagram.substr(1, 4));
+    const auto found = clients_.find(reader.read_u32());
     if (found == clients_.end() || !found->second->connected || found->second->disconnected) {
         return;
     }
@@ -334,7 +334,7 @@ Connection* Client::get_connection() {
 void Client::handle_welcome(const Address& from, std::string_view datagram) {
     Reader reader(datagram.substr(1));
     const std::uint64_t hello_id = reader.read_u64();
-    const std::uint64_t id = reader.read_u64();
+    const std::uint32_t id = reader.read_u32();
     if (!reader.is_valid() || hello_id != hello_id_ || id == 0) {
         return;
     }

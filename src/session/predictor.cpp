@@ -16,8 +16,10 @@ constexpr std::int64_t kExtraTicksEarly = 1;
 constexpr double kSecondsToSlowDown = 1.0;
 // The most to catch up at once.
 constexpr double kMaxExtraSeconds = 0.2;
-// Each tick, send the inputs of the latest ticks again, in case some were lost.
-constexpr std::size_t kInputTicksSent = 3;
+// Send the inputs of the latest ticks again after a change, in case some were lost.
+constexpr std::uint64_t kInputTicksSent = 3;
+// Tell the host this often that nothing changed. It lets go of all controls after silence.
+constexpr double kQuietSeconds = 0.1;
 // Without news from the host for this long, stop and wait.
 constexpr double kMaxPredictedSeconds = 2.0;
 
@@ -229,21 +231,42 @@ void Predictor::run_tick(const std::map<Seat, game::Input>& inputs) {
                                     : game::merge_inputs(unsent->second, current);
         }
         unsent_inputs_.clear();
+        if (tick_inputs != last_inputs_) {
+            last_inputs_ = tick_inputs;
+            recent_changes_[tick] = tick_inputs;
+        }
         step_predicted(tick);
     }
-    // After catching up, there are more that the host has not heard of.
-    const std::size_t ticks_sent = std::max(kInputTicksSent, static_cast<std::size_t>(count));
-    const std::size_t first = own_inputs_.size() > ticks_sent ? own_inputs_.size() - ticks_sent : 0;
-    for (auto own = std::next(own_inputs_.begin(), static_cast<std::ptrdiff_t>(first));
-         own != own_inputs_.end(); ++own) {
-        for (const auto& [seat, input] : own->second) {
-            link_->to_host.emplace_back(Input{.seat = seat, .input = input, .tick = own->first});
+    send_to_host(count);
+}
+
+// The host keeps an input until it gets another, so only changes are sent.
+void Predictor::send_to_host(int new_ticks) {
+    const timing::Tick tick = predicted_->get_simulation().get_tick();
+    const timing::Tick received = confirmed_->get_simulation().get_tick();
+    const timing::Tick newest = std::max(newest_tick_, received);
+    const std::uint64_t ticks_sent =
+        std::max(kInputTicksSent, static_cast<std::uint64_t>(new_ticks));
+    std::erase_if(recent_changes_,
+                  [&](const auto& each) { return each.first + ticks_sent <= tick; });
+    // The host measures the round trip, and how far ahead this is, by the reports.
+    if (recent_changes_.empty() && new_ticks == 1 && newest == last_reported_ &&
+        received == last_received_ && tick < last_sent_ + convert_to_ticks(kQuietSeconds)) {
+        return;
+    }
+    last_reported_ = newest;
+    last_received_ = received;
+    last_sent_ = tick;
+    const std::map<timing::Tick, std::map<Seat, game::Input>> unchanged = {{tick, last_inputs_}};
+    for (const auto& [at, inputs] : recent_changes_.empty() ? unchanged : recent_changes_) {
+        for (const auto& [seat, input] : inputs) {
+            link_->to_host.emplace_back(Input{.seat = seat, .input = input, .tick = at});
         }
     }
     link_->to_host.emplace_back(FollowProgress{
-        .received = confirmed_->get_simulation().get_tick(),
-        .predicted = predicted_->get_simulation().get_tick(),
-        .newest = std::max(newest_tick_, confirmed_->get_simulation().get_tick()),
+        .received = received,
+        .predicted = tick,
+        .newest = newest,
     });
 }
 

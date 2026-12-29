@@ -72,6 +72,11 @@ struct FollowStarted {
     std::vector<game::Part> parts;
 };
 
+// Half is enough to notice a difference.
+[[nodiscard]] constexpr std::uint32_t convert_hash(std::uint64_t hash) {
+    return static_cast<std::uint32_t>(hash ^ (hash >> 32U));
+}
+
 // The fields are in the order to apply them, up to `hash`, for the parts that the
 // client holds. `inputs` and `rules` have only what differs from the tick before.
 struct TickUpdate {
@@ -85,7 +90,7 @@ struct TickUpdate {
     game::Inputs inputs;
     std::optional<game::Rules> rules;
     std::vector<game::Part> full_parts_after;
-    std::uint64_t hash = 0;
+    std::uint32_t hash = 0;
     // Ticks that the client was ahead of this one, if the host knows.
     std::optional<std::int64_t> ticks_early;
 };

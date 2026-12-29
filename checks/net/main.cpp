@@ -256,7 +256,7 @@ void check_refusing() {
     }
     // A packet of the first client's connection, sent from another address, is
     // refused.
-    const std::uint64_t id = first.get_connection()->get_id();
+    const std::uint32_t id = first.get_connection()->get_id();
     net::Connection thief(id);
     thief.send("not from the client");
     for (const std::string& packet : thief.make_packets(1)) {
@@ -273,11 +273,11 @@ void check_refusing() {
 }
 
 // Makes a packet for a connection that is not sealed.
-std::string make_packet(std::uint64_t id, std::uint64_t number, std::string_view frames) {
+std::string make_packet(std::uint32_t id, std::uint32_t number, std::string_view frames) {
     net::Writer head;
     head.write_u8(static_cast<std::uint8_t>(net::DatagramType::Packet));
-    head.write_u64(id);
-    head.write_u64(number);
+    head.write_u32(id);
+    head.write_u32(number);
     return head.take() + std::string(frames) + std::string(16, '\0');
 }
 
@@ -292,11 +292,11 @@ std::string make_stream_frame(std::uint64_t from, std::string_view bytes) {
 
 // For packets that are not sealed.
 bool has_stream_start(std::string_view packet) {
-    net::Reader frames(packet.substr(17, packet.size() - 17 - 16));
+    net::Reader frames(packet.substr(9, packet.size() - 9 - 16));
     while (frames.count_remaining() > 0 && frames.is_valid()) {
         const std::uint8_t frame = frames.read_u8();
         if (frame == 1) {
-            static_cast<void>(frames.read_bytes(16));
+            static_cast<void>(frames.read_bytes(12));
         } else if (frame == 2) {
             const std::uint64_t from = frames.read_u64();
             static_cast<void>(frames.read_bytes(frames.read_u16()));
@@ -313,9 +313,9 @@ bool has_stream_start(std::string_view packet) {
 // An end keeps a limited amount that arrives early. It must not confirm what it
 // did not keep, or the sender would never send it again.
 void check_stream_limits() {
-    constexpr std::uint64_t kId = 7;
+    constexpr std::uint32_t kId = 7;
     net::Connection flooded(kId);
-    std::uint64_t number = 0;
+    std::uint32_t number = 0;
     for (std::uint64_t each = 0; each < 20000; ++each) {
         flooded.receive(
             make_packet(kId, ++number, make_stream_frame(1'000'000 + (each * 70'000), "")), 1);
@@ -422,7 +422,7 @@ void check_outage() {
 // whole, and the bytes it took.
 std::pair<bool, std::uint64_t> send_repeatedly(const std::string& message,
                                                const std::string& dictionary, bool packs) {
-    constexpr std::uint64_t kId = 9;
+    constexpr std::uint32_t kId = 9;
     net::Connection from(kId);
     net::Connection to(kId);
     if (packs) {

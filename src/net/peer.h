@@ -15,7 +15,7 @@
 namespace net {
 
 // Raise this when the format of datagrams changes.
-constexpr std::uint32_t kProtocol = 4;
+constexpr std::uint32_t kProtocol = 5;
 
 constexpr double kTimeoutSeconds = 10.0;
 

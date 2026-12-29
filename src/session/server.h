@@ -158,8 +158,8 @@ private:
         std::uint32_t faster_replies = 0;
         timing::Tick last_measured;
         timing::Tick last_heard;
-        // The last tick that it has predicted.
-        std::optional<timing::Tick> predicted;
+        // By its last report.
+        std::optional<std::int64_t> ticks_early;
     };
 
     struct SeatedPlayer {
@@ -172,7 +172,6 @@ private:
         std::map<timing::Tick, game::Input> upcoming_inputs;
         timing::Tick last_input_tick;
         game::Input last_input;
-        double last_input_time = 0.0; // the world time when it was used, in seconds
     };
 
     [[nodiscard]] Client* find_client(ClientId client);
@@ -182,7 +181,7 @@ private:
     void measure_round_trip(Client& client, timing::Tick reported) const;
     void handle_follower_message(Client& client, const ClientMessage& message);
     void start_following(Client& client);
-    [[nodiscard]] game::Input take_input(SeatedPlayer& player, timing::Tick tick) const;
+    [[nodiscard]] game::Input take_input(SeatedPlayer& player, timing::Tick tick);
     void send_with_resends(Client& client, TickUpdate update) const;
     [[nodiscard]] std::uint64_t convert_to_ticks(double seconds) const;
     // For each client that follows, in order.

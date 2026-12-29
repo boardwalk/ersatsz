@@ -218,7 +218,9 @@ void Server::handle_follower_message(Client& client, const ClientMessage& messag
                client.unconfirmed.front().update.tick <= progress->received) {
             client.unconfirmed.pop_front();
         }
-        client.predicted = std::max(client.predicted.value_or({}), progress->predicted);
+        // The report is for the tick that comes next.
+        client.ticks_early = static_cast<std::int64_t>(progress->predicted.value) -
+                             static_cast<std::int64_t>(now.value) - 1;
     } else if (const auto* follow = std::get_if<Follow>(&message);
                follow != nullptr && !client.following) {
         client.resend = follow->resend;
@@ -395,7 +397,7 @@ std::uint64_t Server::convert_to_ticks(double seconds) const {
     return game_->get_simulation().get_tick_rate().convert_to_ticks(seconds);
 }
 
-game::Input Server::take_input(SeatedPlayer& player, timing::Tick tick) const {
+game::Input Server::take_input(SeatedPlayer& player, timing::Tick tick) {
     if (!player.names_ticks) {
         return std::exchange(player.input, {});
     }
@@ -409,14 +411,14 @@ game::Input Server::take_input(SeatedPlayer& player, timing::Tick tick) const {
         player.last_input_tick = player.upcoming_inputs.begin()->first;
         player.upcoming_inputs.erase(player.upcoming_inputs.begin());
     }
-    const double now = game_->get_simulation().get_world_time();
     if (found) {
         player.last_input = game::predict_input(input);
-        player.last_input_time = now;
         return input;
     }
+    // A client only sends changes, but it reports while it is there.
     constexpr double kMaxSecondsRepeated = 0.5;
-    if (now - player.last_input_time <= kMaxSecondsRepeated) {
+    const Client* client = find_client(player.client);
+    if (client != nullptr && tick <= client->last_heard + convert_to_ticks(kMaxSecondsRepeated)) {
         return player.last_input;
     }
     return {};
@@ -479,7 +481,7 @@ void Server::send_updates(std::vector<TickUpdate> updates, const game::Rules& ru
     const game::Simulation& simulation = game_->get_simulation();
     const timing::Tick tick = simulation.get_tick();
     // Clients whose players are together hold the same parts.
-    std::map<std::vector<game::PartId>, std::uint64_t> hashes;
+    std::map<std::vector<game::PartId>, std::uint32_t> hashes;
     for (auto&& [client, update] : std::views::zip(clients_, updates)) {
         if (!client.following) {
             continue;
@@ -491,15 +493,13 @@ void Server::send_updates(std::vector<TickUpdate> updates, const game::Rules& ru
         }
         finish_update(client, update);
         const auto known_hash = hashes.find(client.held_parts);
-        update.hash = known_hash != hashes.end()
-                          ? known_hash->second
-                          : hashes.emplace(client.held_parts, simulation.hash(client.held_parts))
-                                .first->second;
-        update.ticks_early = std::nullopt;
-        if (client.predicted) {
-            update.ticks_early = static_cast<std::int64_t>(client.predicted->value) -
-                                 static_cast<std::int64_t>(tick.value);
-        }
+        update.hash =
+            known_hash != hashes.end()
+                ? known_hash->second
+                : hashes
+                      .emplace(client.held_parts, convert_hash(simulation.hash(client.held_parts)))
+                      .first->second;
+        update.ticks_early = client.ticks_early;
         if (!client.resend) {
             client.link->to_client.emplace_back(std::move(update));
         } else if (client.unconfirmed.size() >= convert_to_ticks(kMaxSecondsUnconfirmed)) {

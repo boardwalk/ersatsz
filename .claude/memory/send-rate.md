@@ -25,3 +25,5 @@ The user, 2026-12-27/28, wanted fewer packets, as a start on bandwidth and the C
 - Not measured: how much further ahead a client predicts.
 
 **How to apply:** what is left is in issues.md under "Playing on a remote host": the client's own 60 packets a second, and idle players still at 20. Do not propose coarser inputs. To measure again: a server with `--serve 127.0.0.1:P --scene dungeon --bot`, a Python UDP relay that counts each way, and `--headless --join` clients, all with `--settings - --keep SCRATCH`. See [[sharding]], [[play-modes-architecture]], [[tick-rate]], [[no-data-compatibility]].
+
+**The client's side, 2026-12-29 (NET-14, NET-23, NET-26):** a client sends an input only when it changes, in the packets of three ticks, and a report when a tick arrives or after 0.1 s. The host keeps the last input until half a second without a report. Ids and packet numbers have 4 bytes, and so has a tick's hash. Measured as before: from a client 6.4 to 3.1 kB/s with a bot playing and 1.8 standing still (60 to 32 and 20 packets a second), to a client 2.3 to 1.9 kB/s.

@@ -85,8 +85,8 @@ bool Replica::apply_tick(const TickUpdate& update) {
     return succeeded && hash() == update.hash;
 }
 
-std::uint64_t Replica::hash() const {
-    return world_->get_simulation().hash(held_parts_);
+std::uint32_t Replica::hash() const {
+    return convert_hash(world_->get_simulation().hash(held_parts_));
 }
 
 bool Replica::copy_from(const Replica& other) {

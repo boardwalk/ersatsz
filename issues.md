@@ -42,7 +42,6 @@ Decisions and explanations belong in the code and the commits, and things that m
 
 ## Playing on a remote host
 
-- **A client still sends 60 packets a second, about 6.5 kB/s,** which is more than it receives. Each has the inputs of the last three ticks with the names of their controls, and how far the client has come. Measured on 2026-12-28 on loopback, with a bot playing.
 - **A player who does nothing still gets 20 packets a second.** They are small. Sending fewer needs the host to know that a late report is no loss.
 
 - **The client predicts at most two seconds ahead.** With `--away`, a delay of more than about 900 ms each way is too long: input arrives late, and the client keeps correcting itself. The user saw this at one second each way on 2026-12-18. Everything else was as expected, and two players on one client stayed in step, because they are predicted together.

@@ -51,7 +51,7 @@ public:
         return rules_;
     }
     // Of the held parts, as the host sends it with each tick.
-    [[nodiscard]] std::uint64_t hash() const;
+    [[nodiscard]] std::uint32_t hash() const;
 
 private:
     std::unique_ptr<game::FollowerWorld> world_;

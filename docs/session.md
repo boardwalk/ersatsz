@@ -46,7 +46,7 @@ Every tick still has its own `TickUpdate`, but packets leave for each client onl
 - A client's own characters feel the same, because it predicts them. It hears what others do up to one interval later, 33 ms at the usual rates, and corrects a wrong guess over that many more ticks.
 - The rate is saved with the world (`world/send_rate`), and an admin changes it while the world runs with the command `set_send_rate` ([commands.md](commands.md)). Clients need not be told. At the tick rate or above, packets leave every tick.
 - Acknowledgements and resent pieces wait for the same moment (`HostTransport::send`). So the round trip that each end measures includes the wait.
-- Clients still send every tick, because an input must arrive before its tick.
+- Clients do not wait for a moment like this, because an input must arrive before its tick.
 
 ## Requests from strangers
 
@@ -56,8 +56,8 @@ Anyone can connect to a server, and some requests are slow, such as one that cre
 
 `Input`, `FollowProgress` and `TickUpdate` can be lost or arrive out of order, because each is soon out of date. Everything else arrives, in order.
 
-- Clients send the inputs of the last few ticks every time.
-- Clients report the ticks they have in `FollowProgress`. The host sends a tick again if the report takes longer than the round trip it has measured and the time a tick may wait for its packet, with a little to spare. So when nothing is lost, every tick is sent once.
+- Clients send an input only when it changes, in the packets of three ticks in case one is lost. The host keeps using it until it gets another.
+- Clients report the ticks they have in `FollowProgress`, with their current input, whenever a tick arrives and at least ten times a second. The host lets go of all controls after half a second without a report. The host sends a tick again if the report takes longer than the round trip it has measured and the time a tick may wait for its packet, with a little to spare. So when nothing is lost, every tick is sent once.
 - The measured round trip rises to a slower reply at once, and falls slowly.
 - If a client has been silent for a while, only its oldest missing tick is sent again, so that a broken connection is not flooded.
 - After ten seconds of missing ticks, the host sends `FollowStopped`. The client then asks to follow again, and starts from the current state.

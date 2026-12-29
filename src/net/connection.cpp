@@ -17,9 +17,9 @@ constexpr std::uint8_t kStreamFrame = 2;
 constexpr std::uint8_t kLooseFrame = 3;
 constexpr std::uint8_t kGoodbyeFrame = 4;
 
-constexpr std::size_t kPacketHeaderSize = 1 + 8 + 8;
+constexpr std::size_t kPacketHeaderSize = 1 + 4 + 4;
 constexpr std::size_t kSealSize = 16;
-constexpr std::size_t kAcknowledgementSize = 1 + 8 + 8;
+constexpr std::size_t kAcknowledgementSize = 1 + 4 + 8;
 constexpr std::size_t kStreamHeaderSize = 1 + 8 + 2;
 constexpr std::size_t kLooseHeaderSize = 1 + 2;
 constexpr std::size_t kMaxFramesSize = kMaxDatagramSize - kPacketHeaderSize - kSealSize;
@@ -42,12 +42,14 @@ constexpr std::uint64_t kMaxWaitFactor = 16;
 constexpr std::size_t kMaxUnconfirmed = std::size_t{32} << 20U;
 // Set in the length of a message in the stream that is compressed as a whole.
 constexpr std::uint32_t kCompressedBit = std::uint32_t{1} << 31U;
+// Leaves some for saying goodbye.
+constexpr std::uint64_t kMaxPacketNumber = 0xFFFF'0000;
 // Lost packets are remembered this long.
 constexpr double kLostPacketSeconds = 10.0;
 
 } // namespace
 
-Connection::Connection(std::uint64_t id, ReceiveLimits limits) : id_(id), limits_(limits) {}
+Connection::Connection(std::uint32_t id, ReceiveLimits limits) : id_(id), limits_(limits) {}
 
 void Connection::send(std::string_view message) {
     if (broken_) {
@@ -125,8 +127,8 @@ bool Connection::receive(std::string_view datagram, std::uint64_t now) {
         return false;
     }
     Reader reader(datagram.substr(1, kPacketHeaderSize - 1));
-    const std::uint64_t id = reader.read_u64();
-    const std::uint64_t number = reader.read_u64();
+    const std::uint64_t id = reader.read_u32();
+    const std::uint64_t number = reader.read_u32();
     if (id != id_ || number == 0) {
         return false;
     }
@@ -180,7 +182,7 @@ bool Connection::read_frames(std::string_view frames, bool& all_kept) {
     while (reader.count_remaining() > 0 && reader.is_valid()) {
         const std::uint8_t frame = reader.read_u8();
         if (frame == kAcknowledgementFrame) {
-            const std::uint64_t newest = reader.read_u64();
+            const std::uint64_t newest = reader.read_u32();
             const std::uint64_t before = reader.read_u64();
             if (reader.is_valid()) {
                 handle_acknowledgement(newest, before);
@@ -376,7 +378,7 @@ void Connection::write_acknowledgements(Writer& frames) {
     older_received_.push_back({.newest = newest_received_, .before = received_before_});
     for (const Received& each : older_received_) {
         frames.write_u8(kAcknowledgementFrame);
-        frames.write_u64(each.newest);
+        frames.write_u32(static_cast<std::uint32_t>(each.newest));
         frames.write_u64(each.before);
     }
     older_received_.clear();
@@ -452,8 +454,8 @@ std::string Connection::make_packet(std::string_view frames) {
     Writer header;
     header.write_u8(static_cast<std::uint8_t>(compressed ? DatagramType::CompressedPacket
                                                          : DatagramType::Packet));
-    header.write_u64(id_);
-    header.write_u64(next_number_);
+    header.write_u32(id_);
+    header.write_u32(static_cast<std::uint32_t>(next_number_));
     std::string packet = header.take();
     packet += keys_ ? seal(keys_->sending, next_number_, packet, frames)
                     : std::string(frames) + std::string(kSealSize, '\0');
@@ -468,6 +470,11 @@ std::string Connection::make_goodbye() {
 }
 
 std::vector<std::string> Connection::make_packets(std::uint64_t now, std::uint64_t ticks) {
+    // A number may not be used twice, and has only 32 bits in a packet.
+    broken_ = broken_ || next_number_ > kMaxPacketNumber;
+    if (broken_) {
+        return {};
+    }
     resend_lost_pieces(now);
     while (loose_outbox_bytes_ > kMaxLooseBytes * ticks) {
         loose_outbox_bytes_ -= loose_outbox_.front().size();
