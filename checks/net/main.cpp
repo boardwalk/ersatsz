@@ -424,6 +424,28 @@ void check_packing() {
     const auto [packed_came, packed_bytes] = send_repeatedly(usual, dictionary, true);
     expect(plain_came && packed_came && packed_bytes * 2 < plain_bytes,
            "two ends that compress carry the same messages in less than half the bytes");
+    // A large message is compressed before it is cut into pieces.
+    std::string large;
+    for (int number = 0; number < 5000; ++number) {
+        large += usual + std::to_string(number);
+    }
+    const auto shared = std::make_shared<net::Compressor>(dictionary);
+    net::Connection from(8);
+    net::Connection to(8);
+    net::Connection small(8, {.message = 64U << 10U, .early = 256U << 10U});
+    for (net::Connection* each : {&from, &to, &small}) {
+        each->set_compressor(shared);
+    }
+    from.send(large);
+    for (const std::string& packet : from.make_packets(1, 20)) {
+        to.receive(packet, 1);
+        small.receive(packet, 1);
+    }
+    expect(to.take_messages() == std::vector{large} &&
+               from.get_stats().bytes_sent * 8 < large.size(),
+           "a large message is compressed as a whole, and arrives as it was");
+    expect(small.is_broken() && small.take_messages().empty(),
+           "a message that would become larger than the limit is refused");
     // An end with no compressor must refuse a compressed packet.
     net::Connection packs(7);
     packs.set_compressor(std::make_shared<net::Compressor>(dictionary));

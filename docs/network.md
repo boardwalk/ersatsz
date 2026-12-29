@@ -50,6 +50,8 @@ A packet is a type, the connection's id and the packet's number, followed by fra
 
 If compression makes the frames shorter, the packet is sent compressed. Packets are too small to compress well alone, so both ends start with the same dictionary of likely bytes. Each packet is compressed on its own, because any of them can be lost.
 
+A message in the stream that needs more than one packet is compressed as a whole instead, before it is cut into pieces, because it has much more in it to refer to. The highest bit of its length says so. Its packets are then hardly compressed any further.
+
 ## Messages
 
 - **In order:** all of these form one stream of bytes, with each message's length before it. Pieces are sent again until they are acknowledged, so every message arrives once and in order. A server breaks off with a client that sends a message of more than 64 kB, which the game never does. A client takes up to 16 MB.

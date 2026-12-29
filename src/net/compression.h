@@ -30,4 +30,11 @@ private:
     std::unique_ptr<State> state_;
 };
 
+// For a message of many packets, which compresses much better in one go than packet by
+// packet. Returns nothing if it does not get smaller.
+[[nodiscard]] std::optional<std::string> compress_whole(std::string_view plain);
+// Returns nothing if it is damaged, or would be larger than `max_size`.
+[[nodiscard]] std::optional<std::string> decompress_whole(std::string_view compressed,
+                                                          std::size_t max_size);
+
 } // namespace net

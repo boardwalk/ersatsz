@@ -687,6 +687,14 @@ void check_transport() {
         host.run_tick();
         hosting.send();
     }
+    for (int tick = 0; tick < 120; ++tick) {
+        turn(walk_square(tick, 25), walk_square(tick + 40, 30));
+    }
+    // Without losses, nothing is sent again.
+    const std::uint64_t loss = std::exchange(wires.loss, 0);
+    for (int tick = 0; tick < 60; ++tick) {
+        turn(walk_square(tick, 25), walk_square(tick + 40, 30));
+    }
     const std::uint64_t sent_before = wires.sent[host_at];
     for (int tick = 0; tick < 120; ++tick) {
         turn(walk_square(tick, 25), walk_square(tick + 40, 30));
@@ -696,8 +704,9 @@ void check_transport() {
            "a client that was silent for a few seconds catches up");
     // Two clients for two seconds, at the usual twenty times a second.
     const std::uint64_t sent = wires.sent[host_at] - sent_before;
-    expect(sent >= 70 && sent <= 90,
+    expect(sent >= 76 && sent <= 84,
            "the host sends each client packets at its send rate, not one for each tick");
+    wires.loss = loss;
     // After ten seconds of silence, the client's players leave.
     two_there = false;
     for (int tick = 0; tick < 700; ++tick) {

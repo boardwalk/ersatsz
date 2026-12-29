@@ -90,4 +90,30 @@ std::optional<std::string> Compressor::decompress(std::string_view compressed,
     return plain;
 }
 
+std::optional<std::string> compress_whole(std::string_view plain) {
+    std::string compressed(ZSTD_compressBound(plain.size()), '\0');
+    const std::size_t size =
+        ZSTD_compress(compressed.data(), compressed.size(), plain.data(), plain.size(), kLevel);
+    if (ZSTD_isError(size) != 0 || size >= plain.size()) {
+        return std::nullopt;
+    }
+    compressed.resize(size);
+    return compressed;
+}
+
+std::optional<std::string> decompress_whole(std::string_view compressed, std::size_t max_size) {
+    // Two of the highest values stand for errors.
+    const unsigned long long told = ZSTD_getFrameContentSize(compressed.data(), compressed.size());
+    if (told > max_size) {
+        return std::nullopt;
+    }
+    std::string plain(static_cast<std::size_t>(told), '\0');
+    const std::size_t size =
+        ZSTD_decompress(plain.data(), plain.size(), compressed.data(), compressed.size());
+    if (ZSTD_isError(size) != 0 || size != plain.size()) {
+        return std::nullopt;
+    }
+    return plain;
+}
+
 } // namespace net

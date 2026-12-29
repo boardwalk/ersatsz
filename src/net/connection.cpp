@@ -36,6 +36,8 @@ constexpr std::size_t kMaxEarlyPieces = 8192;
 // About seven packets, so that some of each tick's are left for the stream.
 constexpr std::size_t kMaxLooseBytes = 8000;
 constexpr std::uint64_t kMaxWaitFactor = 16;
+// Set in the length of a message in the stream that is compressed as a whole.
+constexpr std::uint32_t kCompressedBit = std::uint32_t{1} << 31U;
 // Lost packets are remembered this long.
 constexpr double kLostPacketSeconds = 10.0;
 
@@ -44,8 +46,14 @@ constexpr double kLostPacketSeconds = 10.0;
 Connection::Connection(std::uint64_t id, ReceiveLimits limits) : id_(id), limits_(limits) {}
 
 void Connection::send(std::string_view message) {
+    const std::optional<std::string> compressed =
+        compressor_ && message.size() > kMaxFramesSize ? compress_whole(message) : std::nullopt;
+    if (compressed) {
+        message = *compressed;
+    }
     Writer length;
-    length.write_u32(static_cast<std::uint32_t>(message.size()));
+    length.write_u32(static_cast<std::uint32_t>(message.size()) |
+                     (compressed ? kCompressedBit : 0U));
     unconfirmed_ += length.take();
     unconfirmed_ += message;
 }
@@ -317,10 +325,16 @@ bool Connection::receive_piece(std::uint64_t start, std::string_view bytes) {
         early_bytes_ -= next->second.size();
         early_pieces_.erase(next);
     }
+    read_messages();
+    return true;
+}
+
+void Connection::read_messages() {
     std::size_t position = 0;
     while (unread_.size() - position >= 4) {
         Reader length(std::string_view(unread_).substr(position, 4));
-        const std::uint32_t size = length.read_u32();
+        const std::uint32_t told = length.read_u32();
+        const std::uint32_t size = told & ~kCompressedBit;
         if (size > limits_.message) {
             broken_ = true;
             break;
@@ -328,11 +342,20 @@ bool Connection::receive_piece(std::uint64_t start, std::string_view bytes) {
         if (unread_.size() - position - 4 < size) {
             break;
         }
-        messages_.emplace_back(unread_, position + 4, size);
+        std::string message(unread_, position + 4, size);
+        if ((told & kCompressedBit) != 0) {
+            std::optional<std::string> whole =
+                compressor_ ? decompress_whole(message, limits_.message) : std::nullopt;
+            if (!whole) {
+                broken_ = true;
+                break;
+            }
+            message = std::move(*whole);
+        }
+        messages_.push_back(std::move(message));
         position += 4 + size;
     }
     unread_.erase(0, position);
-    return true;
 }
 
 void Connection::write_loose_messages(Writer& frames) {

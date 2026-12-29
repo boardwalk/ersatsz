@@ -115,6 +115,8 @@ private:
     [[nodiscard]] bool read_frames(std::string_view frames, bool& all_kept);
     // Returns false if there is no room to keep it.
     [[nodiscard]] bool receive_piece(std::uint64_t start, std::string_view bytes);
+    // Takes the messages out of `unread_` that are complete.
+    void read_messages();
     [[nodiscard]] bool has_received(std::uint64_t number) const;
     void add_received(std::uint64_t number);
     void write_loose_messages(Writer& frames);
