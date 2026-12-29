@@ -425,14 +425,15 @@ game::Input Server::take_input(SeatedPlayer& player, timing::Tick tick) {
 }
 
 void Server::send_with_resends(Client& client, TickUpdate update) const {
-    constexpr std::uint64_t kSpareTicks = 2;
+    constexpr double kSpareSeconds = 2.0 / 60.0;
     constexpr std::size_t kMaxResends = 40;
     const timing::Tick now = update.tick;
     // The first tick of a packet waits for the others before it leaves.
     const std::uint64_t ticks_per_packet =
         std::max<std::uint64_t>(convert_to_ticks(1.0 / game_->get_send_rate()), 1);
     const std::uint64_t timeout = client.round_trip.value_or(convert_to_ticks(kAssumedRoundTrip)) +
-                                  kSpareTicks + ticks_per_packet - 1;
+                                  std::max<std::uint64_t>(convert_to_ticks(kSpareSeconds), 1) +
+                                  ticks_per_packet - 1;
     // A silent client gets only its oldest tick, so that a broken connection
     // is not flooded.
     const std::size_t limit = now - client.last_heard > 2 * timeout ? 1 : kMaxResends;

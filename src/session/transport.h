@@ -44,11 +44,15 @@ private:
         std::shared_ptr<Link> link;
         // The newest tick that was too large to be sent loose, and is sure to arrive.
         timing::Tick newest_ordered;
+        // The world time when packets leave next, in seconds, and the ticks waiting.
+        double next_send_time = 0.0;
+        std::uint64_t unsent_ticks = 0;
+        bool has_logged_unreadable = false;
     };
+    void send_if_due(std::uint64_t id, RemoteLink& remote);
+
     std::map<std::uint64_t, RemoteLink> links_;
-    // The world time when packets leave next, in seconds, and the ticks waiting.
-    double next_send_time_ = 0.0;
-    std::uint64_t unsent_ticks_ = 0;
+    std::uint64_t connected_ = 0; // since the start
 };
 
 // A link to a host on another machine.

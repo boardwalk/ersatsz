@@ -3,6 +3,7 @@
 #include "logging/logging.h"
 #include "net/connection.h"
 
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -29,9 +30,16 @@ void HostTransport::receive() {
     server_.set_tick_rate(host_.get_simulation().get_tick_rate());
     server_.receive();
     for (const std::uint64_t id : server_.take_connected()) {
-        links_.emplace(id, RemoteLink{.link = host_.connect(), .newest_ordered = {}});
+        // Each starts a tick after the one before, so that the work is spread out.
+        const double tick = host_.get_simulation().get_tick_rate().get_seconds();
+        links_.emplace(id, RemoteLink{
+                               .link = host_.connect(),
+                               .newest_ordered = {},
+                               .next_send_time = tick * static_cast<double>(connected_),
+                           });
+        connected_ += 1;
     }
-    for (const auto& [id, remote] : links_) {
+    for (auto& [id, remote] : links_) {
         const std::shared_ptr<Link>& link = remote.link;
         net::Connection* connection = server_.find_connection(id);
         if (connection == nullptr) {
@@ -48,6 +56,9 @@ void HostTransport::receive() {
                  loose ? connection->take_loose_messages() : connection->take_messages()) {
                 if (const std::optional<ClientMessage> message = decode_client_message(wire)) {
                     link->to_host.push_back(*message);
+                } else if (!std::exchange(remote.has_logged_unreadable, true)) {
+                    logging::log_warning(kLog, "could not read a message of {} bytes from a client",
+                                         wire.size());
                 }
             }
         }
@@ -92,19 +103,25 @@ void HostTransport::send() {
             }
             connection->send(wire);
         }
+        send_if_due(id, remote);
     }
+}
+
+void HostTransport::send_if_due(std::uint64_t id, RemoteLink& remote) {
     const game::Simulation& simulation = host_.get_simulation();
-    const double now = simulation.get_world_time();
+    // Half a tick early counts, because times are sums of fractions.
+    const double now =
+        simulation.get_world_time() + (simulation.get_tick_rate().get_seconds() / 2.0);
     const double interval = 1.0 / host_.get_send_rate();
-    unsent_ticks_ += 1;
-    // Half a tick early counts, because times are sums of fractions. A time far off is
-    // left from another rate or another world.
-    if (now + (simulation.get_tick_rate().get_seconds() / 2.0) < next_send_time_ &&
-        next_send_time_ <= now + interval) {
+    remote.unsent_ticks += 1;
+    if (now < remote.next_send_time && remote.next_send_time <= now + interval) {
         return;
     }
-    next_send_time_ = std::max(next_send_time_ + interval, now);
-    server_.send(std::exchange(unsent_ticks_, 0));
+    // Stays in step with its first time, or after a long tick everyone's would be the same.
+    // A time far off is left from another rate or another world.
+    const double passed = std::abs(now - remote.next_send_time);
+    remote.next_send_time = now - std::fmod(passed, interval) + interval;
+    server_.send_to(id, std::exchange(remote.unsent_ticks, 0));
 }
 
 ClientTransport::ClientTransport(std::unique_ptr<net::Datagrams> datagrams,
@@ -126,6 +143,10 @@ void ClientTransport::receive() {
             if (std::optional<HostMessage> message = reader_.decode(wire)) {
                 link_->to_client.push_back(std::move(*message));
             } else {
+                if (unreadable_ == 0) {
+                    logging::log_error(kLog, "could not read a message of {} bytes from the server",
+                                       wire.size());
+                }
                 unreadable_ += 1;
             }
         }

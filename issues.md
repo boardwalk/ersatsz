@@ -66,7 +66,7 @@ Decisions and explanations belong in the code and the commits, and things that m
   - Still to do: let the build make that dictionary from a session, send one message a tick from a client, and put two ticks into a packet, because the packet's own 53 bytes are nearly half of it.
 - **A lost tick arrives a round trip late,** and one that is lost twice arrives two round trips late, because the host only sends a tick again when it is overdue. With 20% loss, a client can fall a second behind. Sending each tick together with the previous one would cover single losses without waiting. The user found that too much traffic for everyone (2026-12-29), so do it only for clients that are losing ticks, which the host can tell from `times_sent`.
 - **Late inputs are combined.** The next tick uses the newest direction and all pressed buttons. No press is lost, but a press and a release that arrive together count as one tick.
-- **The client's lead is counted in ticks, not in time.** It keeps two spare ticks, and drops one after a second with more. This has not been tested on a real network, where the clocks of two machines also drift apart.
+- **The client's lead has not been tested on a real network,** where the clocks of two machines also drift apart.
 
 ## Accounts and the menu
 

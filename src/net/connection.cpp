@@ -25,10 +25,10 @@ constexpr std::size_t kLooseHeaderSize = 1 + 2;
 constexpr std::size_t kMaxFramesSize = kMaxDatagramSize - kPacketHeaderSize - kSealSize;
 
 constexpr std::size_t kMaxPacketsPerTick = 16;
-// A packet is lost after this many round trips and some extra ticks, or after
+// A packet is lost after this many round trips and some extra time, or after
 // the default if no round trip is known.
 constexpr double kRoundTripsToWait = 2.0;
-constexpr std::uint64_t kExtraTicksToWait = 4;
+constexpr double kExtraSecondsToWait = 4.0 / 60.0;
 constexpr double kDefaultWait = 0.5; // seconds
 // With nothing to send, send an empty packet this often.
 constexpr double kKeepAliveSeconds = 1.0;
@@ -268,7 +268,8 @@ void Connection::confirm_piece(const Piece& piece) {
 void Connection::resend_lost_pieces(std::uint64_t now) {
     const std::uint64_t normal_wait =
         has_round_trip_
-            ? static_cast<std::uint64_t>(round_trip_ * kRoundTripsToWait) + kExtraTicksToWait
+            ? static_cast<std::uint64_t>(round_trip_ * kRoundTripsToWait) +
+                  std::max<std::uint64_t>(tick_rate_.convert_to_ticks(kExtraSecondsToWait), 1)
             : tick_rate_.convert_to_ticks(kDefaultWait);
     const std::uint64_t kept = tick_rate_.convert_to_ticks(kLostPacketSeconds);
     const std::uint64_t wait = normal_wait * wait_factor_;

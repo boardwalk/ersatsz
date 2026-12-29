@@ -41,7 +41,7 @@ Fields with nothing in them are left out, so a tick in which nothing changes is 
 
 ## How often the host sends
 
-Every tick still has its own `TickUpdate`, but packets leave for each client only 20 times a second (`session::kDefaultSendRate`), with all the ticks since the last ones. At 60 ticks a second, three ticks share a packet.
+Every tick still has its own `TickUpdate`, but packets leave for each client only 20 times a second (`session::kDefaultSendRate`), with all the ticks since the last ones. At 60 ticks a second, three ticks share a packet. Clients take turns, so that the work is spread over the ticks.
 
 - A client's own characters feel the same, because it predicts them. It hears what others do up to one interval later, 33 ms at the usual rates, and corrects a wrong guess over that many more ticks.
 - The rate is saved with the world (`world/send_rate`), and an admin changes it while the world runs with the command `set_send_rate` ([commands.md](commands.md)). Clients need not be told. At the tick rate or above, packets leave every tick.

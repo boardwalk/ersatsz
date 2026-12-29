@@ -1,7 +1,8 @@
 #include "session/predictor.h"
 
+#include "logging/logging.h"
+
 #include <algorithm>
-#include <iterator>
 #include <utility>
 #include <variant>
 
@@ -9,10 +10,12 @@ namespace session {
 
 namespace {
 
-// Inputs should reach the host this many ticks before they are needed.
-constexpr std::int64_t kMinTicksEarly = 2;
+const logging::Tag kLog("session");
+
+// Inputs should reach the host this long before they are needed.
+constexpr double kMinSecondsEarly = 2.0 / 60.0;
 // Being this much earlier is fine. Beyond that, slow down after a while.
-constexpr std::int64_t kExtraTicksEarly = 1;
+constexpr double kExtraSecondsEarly = 1.0 / 60.0;
 constexpr double kSecondsToSlowDown = 1.0;
 // The most to catch up at once.
 constexpr double kMaxExtraSeconds = 0.2;
@@ -56,8 +59,9 @@ std::vector<HostMessage> Predictor::receive_messages() {
         } else if (confirmed_ == nullptr) {
             continue;
         } else if (const auto* started = std::get_if<FollowStarted>(&message)) {
+            has_logged_mismatch_ = false;
             if (!confirmed_->start(*started) || !predicted_->copy_from(*confirmed_)) {
-                stats_.mismatches += 1;
+                count_mismatch();
             }
             pending_updates_.clear();
             predicted_hashes_.clear();
@@ -92,6 +96,15 @@ std::vector<HostMessage> Predictor::receive_messages() {
     return others;
 }
 
+// Always a bug. Later ticks of the same session differ too, so only the first is logged.
+void Predictor::count_mismatch() {
+    stats_.mismatches += 1;
+    if (!std::exchange(has_logged_mismatch_, true)) {
+        logging::log_error(kLog, "tick {} differs from the server's, which is a bug",
+                           confirmed_->get_simulation().get_tick());
+    }
+}
+
 void Predictor::apply_updates() {
     while (!pending_updates_.empty() && confirmed_->can_apply(pending_updates_.begin()->second)) {
         const TickUpdate& update = pending_updates_.begin()->second;
@@ -110,7 +123,7 @@ void Predictor::apply_updates() {
             mispredicted_ = true;
         }
         if (!confirmed_->apply_tick(update)) {
-            stats_.mismatches += 1;
+            count_mismatch();
         }
         if (update.ticks_early) {
             min_ticks_early_ =
@@ -131,7 +144,7 @@ void Predictor::redo_predictions() {
     const timing::Tick confirmed = confirmed_->get_simulation().get_tick();
     const timing::Tick predicted = predicted_->get_simulation().get_tick();
     if (!predicted_->copy_from(*confirmed_)) {
-        stats_.mismatches += 1;
+        count_mismatch();
     }
     predicted_hashes_.clear();
     for (timing::Tick tick = confirmed + 1; tick <= predicted; tick = tick + 1) {
@@ -184,10 +197,14 @@ int Predictor::choose_tick_count() {
     // The host reports once a tick.
     const bool has_waited = samples_ >= convert_to_ticks(kSecondsToSlowDown);
     const auto most = static_cast<std::int64_t>(convert_to_ticks(kMaxExtraSeconds));
+    const auto least =
+        static_cast<std::int64_t>(std::max<std::uint64_t>(convert_to_ticks(kMinSecondsEarly), 1));
+    const auto extra =
+        static_cast<std::int64_t>(std::max<std::uint64_t>(convert_to_ticks(kExtraSecondsEarly), 1));
     int ticks = 1;
-    if (*min_ticks_early_ < kMinTicksEarly) {
-        ticks += static_cast<int>(std::min(kMinTicksEarly - *min_ticks_early_, most));
-    } else if (has_waited && *min_ticks_early_ > kMinTicksEarly + kExtraTicksEarly) {
+    if (*min_ticks_early_ < least) {
+        ticks += static_cast<int>(std::min(least - *min_ticks_early_, most));
+    } else if (has_waited && *min_ticks_early_ > least + extra) {
         ticks = 0;
     }
     if (ticks != 1 || has_waited) {

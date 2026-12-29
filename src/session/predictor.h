@@ -45,6 +45,7 @@ private:
         game::Rules rules;
     };
 
+    void count_mismatch();
     void apply_updates();
     void redo_predictions();
     [[nodiscard]] TickInputs predict_inputs(timing::Tick tick) const;
@@ -79,6 +80,7 @@ private:
     // Ticks to wait for reports that reflect the last adjustment.
     int cooldown_ = 0;
     PredictionStats stats_;
+    bool has_logged_mismatch_ = false;
 };
 
 } // namespace session

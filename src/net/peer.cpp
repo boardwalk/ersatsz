@@ -260,14 +260,20 @@ void Server::receive() {
     }
 }
 
-void Server::send(std::uint64_t ticks) {
+void Server::send() {
     for (const auto& [id, client] : clients_) {
-        if (!client->connected || client->disconnected) {
-            continue;
-        }
-        for (const std::string& packet : client->connection.make_packets(now_, ticks)) {
-            datagrams_->send(client->address, packet);
-        }
+        send_to(id, 1);
+    }
+}
+
+void Server::send_to(std::uint64_t id, std::uint64_t ticks) {
+    const auto found = clients_.find(id);
+    if (found == clients_.end() || !found->second->connected || found->second->disconnected) {
+        return;
+    }
+    Client& client = *found->second;
+    for (const std::string& packet : client.connection.make_packets(now_, ticks)) {
+        datagrams_->send(client.address, packet);
     }
 }
 

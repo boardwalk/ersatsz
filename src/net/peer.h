@@ -45,8 +45,9 @@ public:
     Server& operator=(Server&&) = delete;
 
     void receive();
-    // `ticks` is how many ticks have passed since the last call.
-    void send(std::uint64_t ticks = 1);
+    void send();
+    // `ticks` is how many ticks have passed since the last packets for this client.
+    void send_to(std::uint64_t id, std::uint64_t ticks);
     void run_tick() {
         receive();
         send();

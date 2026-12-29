@@ -23,4 +23,6 @@ On 2026-12-28 the user asked for a review of everything (quality, performance, s
 
 Later the same day NET-29, by compressing a large message as a whole before it is cut into packets. Packets of ticks stay as they are, by the user's choice. NET-12 is left: too much traffic for everyone.
 
+2026-12-29, the Network tab: NET-4 to NET-11, NET-13, NET-14, NET-16, NET-17, NET-19 to NET-28 but NET-22 only as a sentence in docs/running.md (raise the limit of 64 clients after NET-15, by measuring). NET-15 waits for the user's word on a design, and NET-32 for NET-15.
+
 **The user's view of who to protect (2026-12-29):** wary of complexity that only protects the game from itself. Open which modes ship: local play, an official server, servers run by players. Fixes that protect a server are wanted in any case. Those that only protect a client from its server (CLIENT-1, not ticked) wait until players may run servers, which would need a review of its own.
