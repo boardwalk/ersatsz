@@ -27,6 +27,21 @@ void make_parent_folder(const std::filesystem::path& path) {
     }
 }
 
+// Creates an empty file that only the owner can ever open. A file left by a
+// crash is removed first, as others may have it open.
+bool create_private_file(const std::filesystem::path& path) {
+    std::error_code error;
+    std::filesystem::remove(path, error);
+#ifdef _WIN32
+    // Windows gives the file the permissions of the user's folder.
+    return !error;
+#else
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): the system's own.
+    const int file = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    return file >= 0 && close(file) == 0;
+#endif
+}
+
 } // namespace
 
 std::optional<std::string> read(const std::filesystem::path& path) {
@@ -48,20 +63,13 @@ bool write(const std::filesystem::path& path, std::span<const std::string_view> 
     temporary += ".new";
     std::error_code error;
     bool written = false;
-    {
+    if (readers == Readers::Any || create_private_file(temporary)) {
         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-        if (out && readers == Readers::Owner) {
-            std::filesystem::permissions(
-                temporary, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
-                std::filesystem::perm_options::replace, error);
+        for (const std::string_view part : parts) {
+            out.write(part.data(), static_cast<std::streamsize>(part.size()));
         }
-        if (out && !error) {
-            for (const std::string_view part : parts) {
-                out.write(part.data(), static_cast<std::streamsize>(part.size()));
-            }
-            out.flush();
-            written = static_cast<bool>(out);
-        }
+        out.flush();
+        written = static_cast<bool>(out);
     }
     if (written) {
         std::filesystem::rename(temporary, path, error);

@@ -5,6 +5,7 @@
 
 #include <array>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -45,6 +46,13 @@ int run() {
         std::filesystem::perms::group_all | std::filesystem::perms::others_all;
     expect((std::filesystem::status(kept).permissions() & others) == std::filesystem::perms::none,
            "only the owner can read or write a private file");
+
+    // Left by a crash, and already open in another program.
+    expect(files::write(folder / "kept.txt.new", ""), "a leftover file is written");
+    std::ifstream reader(folder / "kept.txt.new", std::ios::binary);
+    expect(reader.is_open() && files::write(kept, "secret\n", files::Readers::Owner) &&
+               reader.peek() == std::ifstream::traits_type::eof(),
+           "a program with the leftover file open cannot read what is written");
 #endif
 
     const std::filesystem::path log = folder / "more" / "log.txt";
