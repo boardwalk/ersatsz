@@ -180,7 +180,9 @@ void Server::handle_finish(const Address& from, std::string_view datagram) {
     Reader reader(datagram.substr(1));
     const std::uint64_t id = reader.read_u64();
     const auto found = clients_.find(id);
-    if (found == clients_.end() || found->second->connected || key_steps_left_ == 0) {
+    // From another address, it could make the server send to someone who never asked.
+    if (found == clients_.end() || found->second->connected || found->second->address != from ||
+        key_steps_left_ == 0) {
         return;
     }
     key_steps_left_ -= 1;
@@ -196,7 +198,6 @@ void Server::handle_finish(const Address& from, std::string_view datagram) {
     client.key = handshake->get_their_key();
     client.handshake.reset();
     client.welcome.clear();
-    client.address = from;
     client.connected = true;
     connected_.push_back(id);
 }
@@ -211,7 +212,9 @@ void Server::handle_packet(const Address& from, std::string_view datagram) {
     if (!client.connection.receive(datagram, now_)) {
         return;
     }
-    client.address = from;
+    if (client.connection.is_last_newest()) {
+        client.address = from;
+    }
     if (client.connection.has_peer_left()) {
         drop_client(found->first, client);
     }
@@ -369,7 +372,9 @@ void Client::handle_datagram(const Address& from, std::string_view datagram) {
         }
     } else if ((type == DatagramType::Packet || type == DatagramType::CompressedPacket) &&
                connection_ && connection_->receive(datagram, now_)) {
-        server_ = from;
+        if (connection_->is_last_newest()) {
+            server_ = from;
+        }
         gone_ = gone_ || connection_->has_peer_left();
     }
 }

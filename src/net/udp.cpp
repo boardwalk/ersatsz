@@ -42,6 +42,12 @@ std::string get_last_error() {
     return std::system_category().message(::WSAGetLastError());
 }
 
+// Returns true if there may be more to read after the last error.
+bool is_about_one_datagram() {
+    const int error = ::WSAGetLastError();
+    return error == WSAEMSGSIZE || error == WSAECONNRESET || error == WSAENETRESET;
+}
+
 bool initialize_sockets() {
     static const bool initialized = [] {
         WSADATA data{};
@@ -71,6 +77,10 @@ void close_socket(Handle socket) {
 
 std::string get_last_error() {
     return std::generic_category().message(errno);
+}
+
+bool is_about_one_datagram() {
+    return false;
 }
 
 bool initialize_sockets() {
@@ -115,19 +125,25 @@ public:
     }
 
     [[nodiscard]] std::optional<std::pair<Address, std::string>> receive() override {
-        // Larger than any packet of ours. Longer datagrams are cut off, and
-        // rejected later.
+        // Larger than any packet of ours. Longer datagrams are cut off, and rejected
+        // later. On Windows they are errors.
         std::array<char, 2048> bytes{};
-        sockaddr_in from{};
-        socklen_t length = sizeof(from);
-        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-        const auto read = ::recvfrom(socket_, bytes.data(), static_cast<Length>(bytes.size()), 0,
-                                     reinterpret_cast<sockaddr*>(&from), &length);
-        if (read < 0) {
-            return std::nullopt;
+        while (true) {
+            sockaddr_in from{};
+            socklen_t length = sizeof(from);
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+            auto* const sender = reinterpret_cast<sockaddr*>(&from);
+            const auto read = ::recvfrom(socket_, bytes.data(), static_cast<Length>(bytes.size()),
+                                         0, sender, &length);
+            if (read >= 0) {
+                return std::pair(
+                    Address{.ip = ntohl(from.sin_addr.s_addr), .port = ntohs(from.sin_port)},
+                    std::string(bytes.data(), static_cast<std::size_t>(read)));
+            }
+            if (!is_about_one_datagram()) {
+                return std::nullopt;
+            }
         }
-        return std::pair(Address{.ip = ntohl(from.sin_addr.s_addr), .port = ntohs(from.sin_port)},
-                         std::string(bytes.data(), static_cast<std::size_t>(read)));
     }
 
 private:

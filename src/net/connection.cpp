@@ -36,6 +36,8 @@ constexpr std::size_t kMaxEarlyPieces = 8192;
 // About seven packets, so that some of each tick's are left for the stream.
 constexpr std::size_t kMaxLooseBytes = 8000;
 constexpr std::uint64_t kMaxWaitFactor = 16;
+// Twice the largest message.
+constexpr std::size_t kMaxUnconfirmed = std::size_t{32} << 20U;
 // Set in the length of a message in the stream that is compressed as a whole.
 constexpr std::uint32_t kCompressedBit = std::uint32_t{1} << 31U;
 // Lost packets are remembered this long.
@@ -46,6 +48,9 @@ constexpr double kLostPacketSeconds = 10.0;
 Connection::Connection(std::uint64_t id, ReceiveLimits limits) : id_(id), limits_(limits) {}
 
 void Connection::send(std::string_view message) {
+    if (broken_) {
+        return;
+    }
     const std::optional<std::string> compressed =
         compressor_ && message.size() > kMaxFramesSize ? compress_whole(message) : std::nullopt;
     if (compressed) {
@@ -56,6 +61,7 @@ void Connection::send(std::string_view message) {
                      (compressed ? kCompressedBit : 0U));
     unconfirmed_ += length.take();
     unconfirmed_ += message;
+    broken_ = broken_ || unconfirmed_.size() > kMaxUnconfirmed;
 }
 
 void Connection::send_loose(std::string message) {
@@ -142,6 +148,8 @@ bool Connection::receive(std::string_view datagram, std::uint64_t now) {
         decompressed_frames = std::move(*decompressed);
         frames = decompressed_frames;
     }
+    is_last_newest_ = number > highest_number_;
+    highest_number_ = std::max(highest_number_, number);
     if (has_received(number)) {
         return true;
     }
@@ -200,14 +208,12 @@ void Connection::handle_acknowledgement(std::uint64_t newest, std::uint64_t befo
         return;
     }
     const auto arrived = [&](std::uint64_t number) {
-        if (number == newest) {
-            return true;
-        }
-        const std::uint64_t distance = newest - number;
-        return number < newest && distance <= 64 &&
-               (before & (std::uint64_t{1} << (distance - 1))) != 0;
+        return number == newest || (before & (std::uint64_t{1} << (newest - number - 1))) != 0;
     };
-    for (auto sent = sent_packets_.begin(); sent != sent_packets_.end();) {
+    // Only those that it can name, since anyone can send many acknowledgements.
+    auto sent =
+        sent_packets_.lower_bound(newest > kReceivedHistory ? newest - kReceivedHistory : 0);
+    while (sent != sent_packets_.end() && sent->first <= newest) {
         if (!arrived(sent->first)) {
             ++sent;
             continue;

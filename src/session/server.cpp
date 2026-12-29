@@ -175,7 +175,12 @@ void Server::receive_input(SeatedPlayer& player, const Input& input) const {
 void Server::handle_follower_message(Client& client, const ClientMessage& message) {
     if (const auto* progress = std::get_if<FollowProgress>(&message)) {
         constexpr std::uint32_t kFasterRepliesNeeded = 16;
+        constexpr double kMaxSecondsPredicted = 10.0;
         const timing::Tick now = game_->get_simulation().get_tick();
+        // No client that works says this.
+        if (progress->predicted > now + convert_to_ticks(kMaxSecondsPredicted)) {
+            return;
+        }
         client.last_heard = now;
         const auto newest =
             std::ranges::lower_bound(client.unconfirmed, progress->newest, {},

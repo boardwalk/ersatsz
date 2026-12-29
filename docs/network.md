@@ -21,7 +21,9 @@ It takes three datagrams, which carry the three messages of the handshake:
 2. **Welcome**, from the server: the hello id, the new connection's id and the second message. A server that will not accept the client sends **Refuse** with a reason instead. The same hello always gets the same answer.
 3. **Finish**, from the client: the connection's id and the third message. It is sent again until a packet arrives from the server.
 
-Only a client that finishes has shown that it receives datagrams at its address. Before that, the server reports no connection and sends nothing else. A hello is padded to be longer than any answer, so nobody can use a server to flood someone else by forging their address. Unfinished handshakes do not take a client's place, and only a limited number are kept. The server works on only a few in each tick and ignores the rest, because the key work takes much longer than sending a hello. So a flood of them cannot stop the world, but it can keep others from joining.
+Only a client that finishes, from the address where it began, has shown that it receives datagrams there. Before that, the server reports no connection and sends nothing else. A hello is padded to be longer than any answer, so nobody can use a server to flood someone else by forging their address. Unfinished handshakes do not take a client's place, and only a limited number are kept. The server works on only a few in each tick and ignores the rest, because the key work takes much longer than sending a hello. So a flood of them cannot stop the world, but it can keep others from joining.
+
+A connected end may change its address, for example when it moves to another network. The other end follows it, but only for a packet that is newer than all before. So nobody can take a connection over by sending a copy of an old packet.
 
 An end that leaves says so in a few packets. An end that is silent for ten seconds counts as gone.
 

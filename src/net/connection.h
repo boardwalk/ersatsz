@@ -42,7 +42,8 @@ public:
         return id_;
     }
 
-    // Arrives once and in order, at any length.
+    // Arrives once and in order. The connection breaks if the other end leaves too much
+    // unconfirmed.
     void send(std::string_view message);
     // May be lost or arrive out of order. Dropped if it does not fit in a
     // packet, or if many newer ones are waiting.
@@ -72,6 +73,11 @@ public:
 
     // `now` counts ticks. Returns false if the packet is not from the other end.
     bool receive(std::string_view datagram, std::uint64_t now);
+    // The last packet was newer than all before it, so it is not a copy that someone else
+    // sent again.
+    [[nodiscard]] bool is_last_newest() const {
+        return is_last_newest_;
+    }
 
     // Returns a limited number, so large messages take several ticks.
     // `ticks` is how many ticks these packets are for, which allows as many more.
@@ -147,6 +153,9 @@ private:
     // arrives.
     std::uint64_t wait_factor_ = 1;
     std::uint64_t newest_received_ = 0;
+    // Includes packets that are not acknowledged.
+    std::uint64_t highest_number_ = 0;
+    bool is_last_newest_ = false;
     // One bit for each of the 64 packets before the newest.
     std::uint64_t received_before_ = 0;
     bool must_reply_ = false;

@@ -489,6 +489,78 @@ void check_timeouts() {
            "a client gives up on a server that never answers");
 }
 
+// Someone who sees the packets of a client sends copies of them from elsewhere.
+void check_copied_packets() {
+    Wires wires;
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1));
+    net::Client client(std::make_unique<End>(wires, net::Address{.ip = 2, .port = 9}), kServerAt,
+                       kBuild, 2, make_own_keys(2));
+    const net::Address stranger{.ip = 6, .port = 9};
+    const auto tick = [&] {
+        wires.now += 1;
+        client.run_tick();
+        server.run_tick();
+    };
+    // The finish goes out with the next tick of the server.
+    std::string finish;
+    std::size_t connected = 0;
+    for (int ticks = 0; ticks < 10 && finish.empty(); ++ticks) {
+        wires.now += 1;
+        client.run_tick();
+        for (Wires::Crossing& each : wires.crossing[kServerAt]) {
+            if (each.bytes.front() == static_cast<char>(net::DatagramType::Finish)) {
+                finish = each.bytes;
+                each.from = stranger;
+            }
+        }
+        server.run_tick();
+        connected += server.take_connected().size();
+    }
+    wires.now += 1;
+    server.run_tick();
+    connected += server.take_connected().size();
+    expect(!finish.empty() && connected == 0,
+           "a handshake can only be finished from the address where it began");
+    for (int ticks = 0; ticks < 60; ++ticks) {
+        tick();
+    }
+    if (client.get_connection() == nullptr || server.take_connected().size() != 1) {
+        expect(false, "the client connects when it sends its finish again");
+        return;
+    }
+    client.get_connection()->send("one");
+    client.run_tick();
+    const std::string copy = wires.crossing[kServerAt].back().bytes;
+    for (int ticks = 0; ticks < 10; ++ticks) {
+        tick();
+    }
+    wires.crossing[stranger].clear();
+    wires.send(stranger, kServerAt, copy);
+    client.get_connection()->send("two");
+    server.run_tick();
+    for (int ticks = 0; ticks < 5; ++ticks) {
+        wires.now += 1;
+        server.find_connection(client.get_connection()->get_id())->send("answer");
+        server.run_tick();
+    }
+    expect(wires.crossing[stranger].empty(), "a copy of a packet does not move a connection");
+}
+
+// Without a limit, a client could fill the server's memory.
+void check_unconfirmed_limit() {
+    net::Connection server(7);
+    const std::string message(std::size_t{1} << 20U, 'x');
+    for (int number = 0; number < 30; ++number) {
+        server.send(message);
+    }
+    const bool worked = !server.is_broken();
+    for (int number = 0; number < 3; ++number) {
+        server.send(message);
+    }
+    expect(worked && server.is_broken(),
+           "a connection breaks when the other end leaves too much unconfirmed");
+}
+
 std::string make_hello(char id) {
     std::string hello;
     hello.push_back(static_cast<char>(net::DatagramType::Hello));
@@ -788,6 +860,8 @@ int main() {
         check_stream_limits();
         check_packing();
         check_timeouts();
+        check_copied_packets();
+        check_unconfirmed_limit();
         check_many_hellos();
         check_forged_hello();
         check_sealing();
