@@ -26,6 +26,8 @@ void insert_part(std::vector<game::PartId>& parts, game::PartId part) {
 
 const logging::Tag kLog("session");
 
+constexpr double kAssumedRoundTrip = 0.5; // seconds
+
 } // namespace
 
 Server::Server(std::unique_ptr<Game> game) : game_(std::move(game)) {
@@ -172,9 +174,38 @@ void Server::receive_input(SeatedPlayer& player, const Input& input) const {
     }
 }
 
+void Server::measure_round_trip(Client& client, timing::Tick reported) const {
+    constexpr std::uint32_t kFasterRepliesNeeded = 16;
+    const auto newest =
+        std::ranges::lower_bound(client.unconfirmed, reported, {},
+                                 [](const UnconfirmedTick& each) { return each.update.tick; });
+    // The first report of each tick counts, because later ones took longer.
+    const bool is_measured = newest != client.unconfirmed.end() &&
+                             newest->update.tick == reported && reported > client.last_measured;
+    const std::uint64_t round_trip =
+        is_measured ? game_->get_simulation().get_tick() - reported : 0;
+    client.last_measured = is_measured ? reported : client.last_measured;
+    if (is_measured && newest->times_sent > 1) {
+        // It may be a reply to any copy. Go up slowly, or a slower connection would
+        // never be noticed when every tick is sent again before its reply.
+        const std::uint64_t known = client.round_trip.value_or(convert_to_ticks(kAssumedRoundTrip));
+        if (round_trip > known) {
+            client.round_trip = known + 1;
+        }
+    } else if (is_measured) {
+        if (!client.round_trip || round_trip > *client.round_trip) {
+            client.round_trip = round_trip;
+            client.faster_replies = 0;
+        } else if (round_trip < *client.round_trip &&
+                   ++client.faster_replies >= kFasterRepliesNeeded) {
+            client.round_trip = *client.round_trip - 1;
+            client.faster_replies = 0;
+        }
+    }
+}
+
 void Server::handle_follower_message(Client& client, const ClientMessage& message) {
     if (const auto* progress = std::get_if<FollowProgress>(&message)) {
-        constexpr std::uint32_t kFasterRepliesNeeded = 16;
         constexpr double kMaxSecondsPredicted = 10.0;
         const timing::Tick now = game_->get_simulation().get_tick();
         // No client that works says this.
@@ -182,22 +213,7 @@ void Server::handle_follower_message(Client& client, const ClientMessage& messag
             return;
         }
         client.last_heard = now;
-        const auto newest =
-            std::ranges::lower_bound(client.unconfirmed, progress->newest, {},
-                                     [](const UnconfirmedTick& each) { return each.update.tick; });
-        // A tick that was sent twice says nothing about the time it took.
-        if (newest != client.unconfirmed.end() && newest->update.tick == progress->newest &&
-            newest->times_sent == 1) {
-            const std::uint64_t round_trip = now - progress->newest;
-            if (!client.round_trip || round_trip > *client.round_trip) {
-                client.round_trip = round_trip;
-                client.faster_replies = 0;
-            } else if (round_trip < *client.round_trip &&
-                       ++client.faster_replies >= kFasterRepliesNeeded) {
-                client.round_trip = *client.round_trip - 1;
-                client.faster_replies = 0;
-            }
-        }
+        measure_round_trip(client, progress->newest);
         while (!client.unconfirmed.empty() &&
                client.unconfirmed.front().update.tick <= progress->received) {
             client.unconfirmed.pop_front();
@@ -408,11 +424,13 @@ game::Input Server::take_input(SeatedPlayer& player, timing::Tick tick) const {
 
 void Server::send_with_resends(Client& client, TickUpdate update) const {
     constexpr std::uint64_t kSpareTicks = 2;
-    constexpr double kAssumedRoundTrip = 0.5; // seconds
     constexpr std::size_t kMaxResends = 40;
     const timing::Tick now = update.tick;
-    const std::uint64_t timeout =
-        client.round_trip.value_or(convert_to_ticks(kAssumedRoundTrip)) + kSpareTicks;
+    // The first tick of a packet waits for the others before it leaves.
+    const std::uint64_t ticks_per_packet =
+        std::max<std::uint64_t>(convert_to_ticks(1.0 / game_->get_send_rate()), 1);
+    const std::uint64_t timeout = client.round_trip.value_or(convert_to_ticks(kAssumedRoundTrip)) +
+                                  kSpareTicks + ticks_per_packet - 1;
     // A silent client gets only its oldest tick, so that a broken connection
     // is not flooded.
     const std::size_t limit = now - client.last_heard > 2 * timeout ? 1 : kMaxResends;

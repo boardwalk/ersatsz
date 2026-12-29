@@ -33,8 +33,10 @@ constexpr double kDefaultWait = 0.5; // seconds
 // With nothing to send, send an empty packet this often.
 constexpr double kKeepAliveSeconds = 1.0;
 constexpr std::size_t kMaxEarlyPieces = 8192;
-// About seven packets, so that some of each tick's are left for the stream.
+// For each tick that packets are made for. About seven packets, so that some are left for
+// the stream.
 constexpr std::size_t kMaxLooseBytes = 8000;
+constexpr std::size_t kMaxOlderReceived = 8;
 constexpr std::uint64_t kMaxWaitFactor = 16;
 // Twice the largest message.
 constexpr std::size_t kMaxUnconfirmed = std::size_t{32} << 20U;
@@ -71,11 +73,6 @@ void Connection::send_loose(std::string message) {
     }
     loose_outbox_bytes_ += message.size();
     loose_outbox_.push_back(std::move(message));
-    while (loose_outbox_bytes_ > kMaxLooseBytes) {
-        loose_outbox_bytes_ -= loose_outbox_.front().size();
-        loose_outbox_.pop_front();
-        stats_.messages_dropped += 1;
-    }
 }
 
 std::vector<std::string> Connection::take_messages() {
@@ -104,6 +101,14 @@ bool Connection::has_received(std::uint64_t number) const {
 
 void Connection::add_received(std::uint64_t number) {
     if (number > newest_received_) {
+        // The next acknowledgement will not reach back to what was last reported.
+        if (number - newest_reported_ > kReceivedHistory && newest_received_ > newest_reported_) {
+            older_received_.push_back({.newest = newest_received_, .before = received_before_});
+            newest_reported_ = newest_received_;
+            if (older_received_.size() > kMaxOlderReceived) {
+                older_received_.pop_front();
+            }
+        }
         const std::uint64_t distance = number - newest_received_;
         received_before_ = distance >= kReceivedHistory ? 0 : received_before_ << distance;
         if (newest_received_ != 0 && distance <= kReceivedHistory) {
@@ -286,7 +291,7 @@ void Connection::resend_lost_pieces(std::uint64_t now) {
             }
         }
         sent->second.lost = true;
-        any_lost = true;
+        any_lost = any_lost || !sent->second.pieces.empty();
         ++sent;
     }
     // The acknowledgements may only be slow.
@@ -362,6 +367,20 @@ void Connection::read_messages() {
         position += 4 + size;
     }
     unread_.erase(0, position);
+}
+
+void Connection::write_acknowledgements(Writer& frames) {
+    if (newest_received_ == 0) {
+        return;
+    }
+    older_received_.push_back({.newest = newest_received_, .before = received_before_});
+    for (const Received& each : older_received_) {
+        frames.write_u8(kAcknowledgementFrame);
+        frames.write_u64(each.newest);
+        frames.write_u64(each.before);
+    }
+    older_received_.clear();
+    newest_reported_ = newest_received_;
 }
 
 void Connection::write_loose_messages(Writer& frames) {
@@ -450,25 +469,29 @@ std::string Connection::make_goodbye() {
 
 std::vector<std::string> Connection::make_packets(std::uint64_t now, std::uint64_t ticks) {
     resend_lost_pieces(now);
+    while (loose_outbox_bytes_ > kMaxLooseBytes * ticks) {
+        loose_outbox_bytes_ -= loose_outbox_.front().size();
+        loose_outbox_.pop_front();
+        stats_.messages_dropped += 1;
+    }
     const bool is_silent = now >= last_sent_ + tick_rate_.convert_to_ticks(kKeepAliveSeconds);
     std::vector<std::string> packets;
     while (packets.size() < kMaxPacketsPerTick * ticks) {
         Writer frames;
-        if (newest_received_ != 0) {
-            frames.write_u8(kAcknowledgementFrame);
-            frames.write_u64(newest_received_);
-            frames.write_u64(received_before_);
-        }
+        const bool has_older = !older_received_.empty();
+        write_acknowledgements(frames);
         const std::size_t empty_size = frames.get_size();
         write_loose_messages(frames);
         SentPacket sent{.sent_at = now, .pieces = write_stream(frames)};
-        const bool has_content = frames.get_size() > empty_size;
+        const bool has_messages = frames.get_size() > empty_size;
+        const bool has_content = has_messages || has_older;
         // Reply, or keep the connection alive.
         const bool is_due = packets.empty() && (must_reply_ || is_silent);
         if (!has_content && !is_due) {
             break;
         }
-        if (!sent.pieces.empty()) {
+        // The other end only replies to messages.
+        if (has_messages) {
             sent_packets_.emplace(next_number_, std::move(sent));
         }
         must_reply_ = false;

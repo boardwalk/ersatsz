@@ -46,7 +46,7 @@ public:
     // unconfirmed.
     void send(std::string_view message);
     // May be lost or arrive out of order. Dropped if it does not fit in a
-    // packet, or if many newer ones are waiting.
+    // packet, or if many newer ones are waiting when packets are made.
     void send_loose(std::string message);
     // Sends a packet soon, even if it is empty.
     void request_packet() {
@@ -125,6 +125,7 @@ private:
     void read_messages();
     [[nodiscard]] bool has_received(std::uint64_t number) const;
     void add_received(std::uint64_t number);
+    void write_acknowledgements(Writer& frames);
     void write_loose_messages(Writer& frames);
     [[nodiscard]] std::string make_packet(std::string_view frames);
     [[nodiscard]] std::optional<Piece> take_next_piece(std::size_t room);
@@ -158,6 +159,13 @@ private:
     bool is_last_newest_ = false;
     // One bit for each of the 64 packets before the newest.
     std::uint64_t received_before_ = 0;
+    // The same two, from before packets that came since the last acknowledgement.
+    struct Received {
+        std::uint64_t newest = 0;
+        std::uint64_t before = 0;
+    };
+    std::deque<Received> older_received_;
+    std::uint64_t newest_reported_ = 0;
     bool must_reply_ = false;
     // Incoming bytes of messages that are not complete yet.
     std::string unread_;

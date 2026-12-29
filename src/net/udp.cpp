@@ -117,6 +117,14 @@ public:
         return port_;
     }
 
+    [[nodiscard]] int get_receive_buffer_size() const override {
+        int size = 0;
+        socklen_t length = sizeof(size);
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+        ::getsockopt(socket_, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<char*>(&size), &length);
+        return size;
+    }
+
     void send(const Address& to, std::string_view bytes) override {
         const sockaddr_in address = make_socket_address(to);
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
@@ -168,6 +176,11 @@ std::expected<std::unique_ptr<Udp>, std::string> open_udp(const Address& on) {
     if (socket == kNoSocket || !set_nonblocking(socket)) {
         return fail(socket);
     }
+    // Datagrams wait here during a long tick. It also works with less.
+    const int receive_buffer = 4 * 1024 * 1024;
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    ::setsockopt(socket, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&receive_buffer),
+                 sizeof(receive_buffer));
     sockaddr_in address = make_socket_address(on);
     socklen_t length = sizeof(address);
     // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast)

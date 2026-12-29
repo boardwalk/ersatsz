@@ -29,9 +29,10 @@ void HostTransport::receive() {
     server_.set_tick_rate(host_.get_simulation().get_tick_rate());
     server_.receive();
     for (const std::uint64_t id : server_.take_connected()) {
-        links_.emplace(id, host_.connect());
+        links_.emplace(id, RemoteLink{.link = host_.connect(), .newest_ordered = {}});
     }
-    for (const auto& [id, link] : links_) {
+    for (const auto& [id, remote] : links_) {
+        const std::shared_ptr<Link>& link = remote.link;
         net::Connection* connection = server_.find_connection(id);
         if (connection == nullptr) {
             continue;
@@ -59,14 +60,15 @@ void HostTransport::receive() {
     for (const std::uint64_t id : disconnected) {
         const auto link = links_.find(id);
         if (link != links_.end()) {
-            host_.disconnect(*link->second);
+            host_.disconnect(*link->second.link);
             links_.erase(link);
         }
     }
 }
 
 void HostTransport::send() {
-    for (const auto& [id, link] : links_) {
+    for (auto& [id, remote] : links_) {
+        const std::shared_ptr<Link>& link = remote.link;
         net::Connection* connection = server_.find_connection(id);
         if (connection == nullptr) {
             link->to_client.clear();
@@ -80,9 +82,15 @@ void HostTransport::send() {
             }
             if (can_be_lost(message) && wire.size() <= kMaxLooseSize) {
                 connection->send_loose(std::move(wire));
-            } else {
-                connection->send(wire);
+                continue;
             }
+            if (const auto* update = std::get_if<TickUpdate>(&message)) {
+                if (update->tick <= remote.newest_ordered) {
+                    continue; // already on its way
+                }
+                remote.newest_ordered = update->tick;
+            }
+            connection->send(wire);
         }
     }
     const game::Simulation& simulation = host_.get_simulation();

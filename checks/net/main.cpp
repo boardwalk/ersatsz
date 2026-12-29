@@ -368,6 +368,56 @@ void check_stream_limits() {
            "a stream that ran too far ahead continues when the missing piece arrives");
 }
 
+// An acknowledgement names 65 packets, but more may arrive before it is sent.
+void check_long_bursts() {
+    net::Connection from(7);
+    net::Connection to(7);
+    from.send(std::string(300'000, 'x'));
+    std::vector<std::string> coming;
+    std::vector<std::string> came;
+    for (std::uint64_t now = 1; now <= 60 && came.empty(); ++now) {
+        coming.append_range(from.make_packets(now, 6));
+        // Reads only every second time.
+        if (now % 2 == 0) {
+            for (const std::string& packet : coming) {
+                to.receive(packet, now);
+            }
+            coming.clear();
+            for (const std::string& packet : to.make_packets(now)) {
+                from.receive(packet, now);
+            }
+            came = to.take_messages();
+        }
+    }
+    expect(came.size() == 1 && from.is_all_confirmed() && from.get_stats().pieces_resent == 0,
+           "every packet of a long burst is acknowledged");
+}
+
+// Each loss makes the wait longer, but not for long after the network is back.
+void check_outage() {
+    net::Connection from(7);
+    net::Connection to(7);
+    std::uint64_t arrived = 0;
+    constexpr std::uint64_t kBack = 300;
+    for (std::uint64_t now = 1; now < 900 && arrived == 0; ++now) {
+        if (now == 60) {
+            from.send("in order");
+        }
+        from.send_loose("a tick");
+        for (const std::string& packet : from.make_packets(now)) {
+            if (now < 60 || now >= kBack) {
+                to.receive(packet, now);
+            }
+        }
+        for (const std::string& packet : to.make_packets(now)) {
+            from.receive(packet, now);
+        }
+        arrived = to.take_messages().empty() ? 0 : now;
+    }
+    expect(arrived >= kBack && arrived < kBack + 20,
+           "what was lost while the network was down is sent soon after it is back");
+}
+
 // Sends a message both ways for forty ticks. Returns if every one arrived
 // whole, and the bytes it took.
 std::pair<bool, std::uint64_t> send_repeatedly(const std::string& message,
@@ -858,6 +908,8 @@ int main() {
         check_sending();
         check_refusing();
         check_stream_limits();
+        check_long_bursts();
+        check_outage();
         check_packing();
         check_timeouts();
         check_copied_packets();

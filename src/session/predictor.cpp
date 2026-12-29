@@ -231,8 +231,9 @@ void Predictor::run_tick(const std::map<Seat, game::Input>& inputs) {
         unsent_inputs_.clear();
         step_predicted(tick);
     }
-    const std::size_t first =
-        own_inputs_.size() > kInputTicksSent ? own_inputs_.size() - kInputTicksSent : 0;
+    // After catching up, there are more that the host has not heard of.
+    const std::size_t ticks_sent = std::max(kInputTicksSent, static_cast<std::size_t>(count));
+    const std::size_t first = own_inputs_.size() > ticks_sent ? own_inputs_.size() - ticks_sent : 0;
     for (auto own = std::next(own_inputs_.begin(), static_cast<std::ptrdiff_t>(first));
          own != own_inputs_.end(); ++own) {
         for (const auto& [seat, input] : own->second) {

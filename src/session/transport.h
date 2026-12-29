@@ -40,7 +40,12 @@ public:
 private:
     Server& host_;
     net::Server server_;
-    std::map<std::uint64_t, std::shared_ptr<Link>> links_;
+    struct RemoteLink {
+        std::shared_ptr<Link> link;
+        // The newest tick that was too large to be sent loose, and is sure to arrive.
+        timing::Tick newest_ordered;
+    };
+    std::map<std::uint64_t, RemoteLink> links_;
     // The world time when packets leave next, in seconds, and the ticks waiting.
     double next_send_time_ = 0.0;
     std::uint64_t unsent_ticks_ = 0;

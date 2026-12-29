@@ -156,6 +156,7 @@ private:
         // In ticks. It falls only after enough faster replies in a row.
         std::optional<std::uint64_t> round_trip;
         std::uint32_t faster_replies = 0;
+        timing::Tick last_measured;
         timing::Tick last_heard;
         // The last tick that it has predicted.
         std::optional<timing::Tick> predicted;
@@ -178,6 +179,7 @@ private:
     [[nodiscard]] SeatedPlayer* find_player(ClientId client, Seat seat);
     void receive_from(Client& client);
     void receive_input(SeatedPlayer& player, const Input& input) const;
+    void measure_round_trip(Client& client, timing::Tick reported) const;
     void handle_follower_message(Client& client, const ClientMessage& message);
     void start_following(Client& client);
     [[nodiscard]] game::Input take_input(SeatedPlayer& player, timing::Tick tick) const;

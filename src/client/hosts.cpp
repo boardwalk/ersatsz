@@ -115,10 +115,10 @@ std::unique_ptr<net::Udp> listen_on(const ListenAddress& address) {
                            address.address.empty() ? "" : ", ", address.port, socket.error());
         return nullptr;
     }
-    logging::log_info(kLog, "listening on {}, port {}",
+    logging::log_info(kLog, "listening on {}, port {}, with a receive buffer of {} kB",
                       address.address.empty() ? "every address of this machine"
                                               : address.address.c_str(),
-                      (*socket)->get_port());
+                      (*socket)->get_port(), (*socket)->get_receive_buffer_size() / 1024);
     return std::move(*socket);
 }
 

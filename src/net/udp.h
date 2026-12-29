@@ -13,6 +13,8 @@ namespace net {
 class Udp : public Datagrams {
 public:
     [[nodiscard]] virtual std::uint16_t get_port() const = 0;
+    // In bytes. The system may give less than what is asked for.
+    [[nodiscard]] virtual int get_receive_buffer_size() const = 0;
 };
 
 // Address 0 listens on all addresses, and port 0 picks a free port. On

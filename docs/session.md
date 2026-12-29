@@ -57,7 +57,7 @@ Anyone can connect to a server, and some requests are slow, such as one that cre
 `Input`, `FollowProgress` and `TickUpdate` can be lost or arrive out of order, because each is soon out of date. Everything else arrives, in order.
 
 - Clients send the inputs of the last few ticks every time.
-- Clients report the ticks they have in `FollowProgress`. The host sends a tick again if the report takes longer than the round trip it has measured, with a little to spare. So when nothing is lost, every tick is sent once.
+- Clients report the ticks they have in `FollowProgress`. The host sends a tick again if the report takes longer than the round trip it has measured and the time a tick may wait for its packet, with a little to spare. So when nothing is lost, every tick is sent once.
 - The measured round trip rises to a slower reply at once, and falls slowly.
 - If a client has been silent for a while, only its oldest missing tick is sent again, so that a broken connection is not flooded.
 - After ten seconds of missing ticks, the host sends `FollowStopped`. The client then asks to follow again, and starts from the current state.
