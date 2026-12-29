@@ -268,10 +268,9 @@ void Server::run_tick() {
         }
     }
     game_->add_inputs(inputs);
-    const game::Rules rules = game_->get_rules();
-    Updates updates = begin_updates(inputs, rules);
+    Updates updates = begin_updates(inputs);
     stepping_ = true;
-    simulation.step(inputs, rules);
+    simulation.step(inputs);
     stepping_ = false;
     send_updates(std::move(updates));
     game_->finish_tick();
@@ -346,7 +345,7 @@ TickUpdate Server::begin_update(const Group& group) const {
     return update;
 }
 
-Server::Updates Server::begin_updates(const game::Inputs& inputs, const game::Rules& rules) {
+Server::Updates Server::begin_updates(const game::Inputs& inputs) {
     const game::Simulation& simulation = game_->get_simulation();
     std::map<game::PartId, std::vector<game::Entity>> characters_in;
     std::map<game::Entity, ToldInput> now_told;
@@ -381,9 +380,6 @@ Server::Updates Server::begin_updates(const game::Inputs& inputs, const game::Ru
     }
     for (auto& [group, its] : updates) {
         its.update = begin_update(group);
-        if (!group.is_told || told_rules_ != rules) {
-            its.update.rules = rules;
-        }
         for (const game::PartId part : group.parts) {
             const auto found = characters_in.find(part);
             if (found == characters_in.end()) {
@@ -401,7 +397,6 @@ Server::Updates Server::begin_updates(const game::Inputs& inputs, const game::Ru
         }
     }
     told_inputs_ = std::move(now_told);
-    told_rules_ = rules;
     changes_.clear();
     return updates;
 }

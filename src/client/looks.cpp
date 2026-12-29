@@ -49,9 +49,9 @@ void Looks::update(const sim::Simulation& simulation) {
     const timing::TickRate tick_rate = simulation.get_tick_rate();
     const double world_time = simulation.get_world_time();
     const double last_turn = world_time - tick_rate.get_seconds();
-    for (const sim::ObjectInfo& object : simulation.get_objects()) {
+    for (const sim::ObjectInfo& object : simulation.get_objects().collect_infos()) {
         const auto kind = kinds_->by_name.find(object.kind);
-        const sim::Values* values = simulation.get_values(object.id);
+        const sim::Values* values = simulation.get_objects().get_values(object.id);
         if (!object.owner && kind != kinds_->by_name.end() && values != nullptr) {
             static_cast<void>(kinds_->looks.ask(object.id, *kind->second, *values));
             if (simulation.has_character(object.id)) {

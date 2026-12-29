@@ -124,7 +124,6 @@ public:
     [[nodiscard]] std::vector<std::vector<PartId>>
     find_parts_in_reach(const std::vector<std::vector<Entity>>& players) const override;
     void add_inputs(Inputs& inputs) override;
-    [[nodiscard]] Rules get_rules() const override;
     [[nodiscard]] std::optional<account::HostKey> get_host_secret() const override {
         return world_ && world_->store ? std::optional(world_->host_secret) : std::nullopt;
     }

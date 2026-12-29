@@ -52,10 +52,17 @@ Square get_square(PartId column, std::int32_t more = 0) {
 double get_distance(const world::Area& extent, const std::vector<world::Cell>& from) {
     double least = std::numeric_limits<double>::infinity();
     for (const world::Cell at : from) {
-        const std::int32_t east =
-            std::max({extent.low.x - at.x, at.x - (extent.low.x + extent.size.x), 0});
-        const std::int32_t south =
-            std::max({extent.low.z - at.z, at.z - (extent.low.z + extent.size.z), 0});
+        // From the middle, the short way round the world.
+        const world::Vec3 apart = world::get_offset(
+            world::make_position(world::make_cell(extent.low) +
+                                 world::Cell(extent.size.x / 2, at.y, extent.size.z / 2)),
+            world::make_position(at));
+        const auto get_beyond = [](float metres, std::int32_t size) {
+            const double cells = std::abs(static_cast<double>(metres)) * world::kCellsPerMetre;
+            return std::max(cells - (static_cast<double>(size) / 2.0), 0.0);
+        };
+        const double east = get_beyond(apart.x, extent.size.x);
+        const double south = get_beyond(apart.z, extent.size.z);
         least = std::min(least, std::hypot(east, south));
     }
     return least;
@@ -80,11 +87,9 @@ bool Host::has_place_changed(std::uint64_t version, world::Cell low, world::Cell
     if (places_changes_.empty() || places_changes_.front().version > version + 1) {
         return true;
     }
+    const world::Area area{.low = get_flat(low), .size = get_flat(high - low)};
     return std::ranges::any_of(places_changes_, [&](const PlacesChange& each) {
-        return each.version > version &&
-               (!each.area ||
-                (each.area->low.x < high.x && each.area->low.x + each.area->size.x > low.x &&
-                 each.area->low.z < high.z && each.area->low.z + each.area->size.z > low.z));
+        return each.version > version && (!each.area || is_overlapping(*each.area, area));
     });
 }
 
@@ -178,12 +183,13 @@ void Host::load_places_near(const world::Position& at) {
         return;
     }
     places::Places& places = *world_->places;
-    const Square soon = get_square(get_column(at), kMakeColumns + 2);
+    const PartId column = get_column(world::normalize(at));
+    const Square soon = get_square(column, kMakeColumns + 2);
     static_cast<void>(places.load_area(soon.low, soon.high));
     const auto is_waiting = [this](const places::KnownPlace* place) {
         return !place->made && is_placed(*place);
     };
-    const Square near = get_square(get_column(at), kMakeColumns);
+    const Square near = get_square(column, kMakeColumns);
     std::vector<world::Area> changed;
     for (const places::KnownPlace* place : places.find_in_area(near.low, near.high)) {
         if (is_waiting(place)) {
@@ -384,7 +390,7 @@ bool Host::fill_column(world::Sector column) {
         const std::uint64_t hash = find_made_hash(place->id).value_or(0);
         messages.push_back(make_place_made_message(*place->made, hash, cells.low));
         // Whatever lies there and is lost is put at a free spot.
-        for (const sim::ObjectInfo& object : simulation_->get_objects()) {
+        for (const sim::ObjectInfo& object : simulation_->get_objects().collect_infos()) {
             if (object.owner || sim::is_character(object.id) ||
                 get_column(object.position) != column) {
                 continue;
@@ -394,7 +400,7 @@ bool Host::fill_column(world::Sector column) {
             }
         }
         for (PartitionMessage& each : make_place_messages(*place->made, hash)) {
-            if (get_column(each.at) == column) {
+            if (get_column(world::normalize(each.at)) == column) {
                 messages.push_back(std::move(each));
             }
         }
@@ -412,13 +418,10 @@ void Host::fill_bare_columns() {
         if (active->out_of_world) {
             continue;
         }
-        const world::Sector middle = get_character_column(active->character);
-        for (std::int32_t south = -1; south <= 1; ++south) {
-            for (std::int32_t east = -1; east <= 1; ++east) {
-                const world::Sector column(middle.x + east, 0, middle.z + south);
-                if (columns_->is_bare(column) && fill_column(column)) {
-                    columns_->set_filled(column);
-                }
+        for (const world::Sector column :
+             world::get_columns_around(get_character_column(active->character))) {
+            if (columns_->is_bare(column) && fill_column(column)) {
+                columns_->set_filled(column);
             }
         }
     }

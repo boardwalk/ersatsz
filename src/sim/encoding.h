@@ -96,10 +96,6 @@ namespace sim {
     return true;
 }
 
-template <typename Fields> void describe(Fields& fields, Rules& rules) {
-    fields("characters_collide", rules.characters_collide);
-}
-
 // Takes a type of its own so that characters can also be hashed in place.
 template <typename Fields, typename Character>
 void describe_character(Fields& fields, Character& character) {

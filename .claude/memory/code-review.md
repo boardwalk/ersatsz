@@ -27,4 +27,8 @@ Later the same day NET-29, by compressing a large message as a whole before it i
 
 2026-12-29, the Saved data tab, all of it (DATA-1 to DATA-23). A world now has its host's secret key in it (`world/host_key`, format 40), an account always has a password, and `identity.key` is only this machine's own. The user also wants new passwords to be strong enough, "based on entropy rather than silly rules": built the same day, with accounts made by a command (see [[server-commands]]).
 
+2026-12-29, the simulation half of the Simulation and scripts tab: SIM-4 to SIM-14, SIM-16, SIM-18, SIM-21 to SIM-23, and SCRIPT-6 (the user: "standing on the head of a baddie is fine"). SIM-6 as written made characters in exactly the same place slide off together at 44 m/s, so those now ignore each other until one steps away. Not ticked: SIM-15, SIM-17, SIM-20, SCRIPT-3, SCRIPT-9, SCRIPT-14, SCRIPT-15.
+
 **The user's view of who to protect (2026-12-29):** wary of complexity that only protects the game from itself. Open which modes ship: local play, an official server, servers run by players. Fixes that protect a server are wanted in any case. Those that only protect a client from its server (CLIENT-1, not ticked) wait until players may run servers, which would need a review of its own.
+
+**Rejected by the user:** SIM-19 (2026-12-29), taken out of the document; see [[keep-physics-open]]. It is still in `items.json`, so do not bring it back from there.

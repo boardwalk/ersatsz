@@ -223,7 +223,7 @@ int walk(lua_State* L) {
     for (std::uint64_t tick = 0; tick < ticks && walker.count_places_reached() < positions.size();
          ++tick) {
         world.inputs[who] = walker.choose_input(world.simulation, who);
-        world.simulation.step(world.inputs, {.characters_collide = true});
+        world.simulation.step(world.inputs);
     }
     world.inputs[who] = {};
     lua_pushboolean(L, walker.count_places_reached() >= positions.size() ? 1 : 0);
@@ -259,7 +259,7 @@ void push_object(lua_State* L, const sim::Simulation& simulation, const sim::Obj
     push_vector(L, get_offset(object.position));
     lua_setfield(L, -2, "position");
     lua_newtable(L);
-    if (const sim::Values* values = simulation.get_values(object.id)) {
+    if (const sim::Values* values = simulation.get_objects().get_values(object.id)) {
         for (const auto& [name, value] : *values) {
             push_value(L, value);
             lua_setfield(L, -2, name.c_str());
@@ -271,7 +271,7 @@ void push_object(lua_State* L, const sim::Simulation& simulation, const sim::Obj
 int find_objects(lua_State* L) {
     const sim::Simulation& simulation = get_world(L).simulation;
     const std::string kind = luaL_checkstring(L, 2);
-    std::vector<sim::ObjectInfo> objects = simulation.get_objects();
+    std::vector<sim::ObjectInfo> objects = simulation.get_objects().collect_infos();
     std::ranges::sort(objects, {}, &sim::ObjectInfo::id);
     lua_newtable(L);
     int count = 0;
@@ -289,7 +289,7 @@ int step(lua_State* L) {
     World& world = get_world(L);
     const int ticks = luaL_checkinteger(L, 2);
     for (int tick = 0; tick < ticks; ++tick) {
-        world.simulation.step(world.inputs, {.characters_collide = true});
+        world.simulation.step(world.inputs);
     }
     return 0;
 }

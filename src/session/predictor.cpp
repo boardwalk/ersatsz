@@ -153,8 +153,8 @@ void Predictor::redo_predictions() {
     }
 }
 
-Predictor::TickInputs Predictor::predict_inputs(timing::Tick tick) const {
-    TickInputs guess{.inputs = {}, .rules = confirmed_->get_rules()};
+game::Inputs Predictor::predict_inputs(timing::Tick tick) const {
+    game::Inputs guess;
     const game::Inputs& last_inputs = confirmed_->get_inputs();
     const auto own = own_inputs_.find(tick);
     for (const game::Entity id : predicted_->get_simulation().get_characters()) {
@@ -169,14 +169,13 @@ Predictor::TickInputs Predictor::predict_inputs(timing::Tick tick) const {
                 input = own_input->second;
             }
         }
-        guess.inputs[id] = input;
+        guess[id] = input;
     }
     return guess;
 }
 
 void Predictor::step_predicted(timing::Tick tick) {
-    const TickInputs guess = predict_inputs(tick);
-    predicted_->step(guess.inputs, guess.rules);
+    predicted_->step(predict_inputs(tick));
     predicted_hashes_[tick] = predicted_->hash();
 }
 

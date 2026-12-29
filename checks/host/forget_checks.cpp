@@ -173,7 +173,7 @@ using Seen = std::tuple<std::string, std::int32_t, std::int32_t, std::int32_t>;
 // By id, without the player's character.
 std::map<sim::ObjectId, Seen> find_all_objects(const sim::Simulation& simulation) {
     std::map<sim::ObjectId, Seen> seen;
-    for (const sim::ObjectInfo& each : simulation.get_objects()) {
+    for (const sim::ObjectInfo& each : simulation.get_objects().collect_infos()) {
         if (!sim::is_character(each.id) && !each.owner) {
             const world::Cell at = world::get_cell(each.position);
             seen.emplace(each.id, Seen(each.kind, at.x, at.y, at.z));
@@ -245,7 +245,7 @@ world::Position get_destination(Goes goes, const world::Land& land,
 world::Vec3 measure_from_inside(const session::Server& host, const world::Land& land,
                                 const places::Placement& placement) {
     world::Vec3 from_inside;
-    for (const sim::ObjectInfo& object : host.get_simulation().get_objects()) {
+    for (const sim::ObjectInfo& object : host.get_simulation().get_objects().collect_infos()) {
         if (sim::is_character(object.id)) {
             from_inside = world::get_offset(get_place_inside(land, placement), object.position);
         }

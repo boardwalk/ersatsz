@@ -35,7 +35,8 @@ std::vector<render::Instance> create_markers(const StageState& state, const worl
     for (const world::Portal& portal : state.portals) {
         add_cross(portal.to, kPortalExitColor);
     }
-    for (const sim::ObjectInfo& object : state.connection->get_simulation().get_objects()) {
+    for (const sim::ObjectInfo& object :
+         state.connection->get_simulation().get_objects().collect_infos()) {
         if (!object.owner && state.looks.find_look(object.id) == nullptr) {
             add_cross(object.position, kObjectColor);
         }

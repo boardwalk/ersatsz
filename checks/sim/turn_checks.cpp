@@ -101,8 +101,8 @@ bool check_competing_turns(const std::vector<world::Piece>& floor, const world::
     }
     double coins = 0.0;
     std::size_t piles = 0;
-    for (const sim::ObjectInfo& object : simulation.get_objects()) {
-        coins += get_number(simulation.get_value(object.id, "coins"));
+    for (const sim::ObjectInfo& object : simulation.get_objects().collect_infos()) {
+        coins += get_number(simulation.get_objects().get_value(object.id, "coins"));
         piles += object.kind == "pile" ? 1 : 0;
     }
     if (piles != 0 || coins != 5.0) {
@@ -150,24 +150,24 @@ bool check_character_object(const std::vector<world::Piece>& floor, const world:
     for (int tick = 0; tick < 30; ++tick) {
         simulation.step({});
     }
-    const std::vector<sim::ObjectInfo> all = simulation.get_objects();
+    const std::vector<sim::ObjectInfo> all = simulation.get_objects().collect_infos();
     const auto found = std::ranges::find(all, kWho, &sim::ObjectInfo::id);
     const world::Position feet = simulation.get_character(kWho).feet;
     const bool is_object = found != all.end() && found->kind == sim::kCharacterKind &&
                            !found->owner && world::get_offset(at, feet).z > 0.1F &&
                            std::abs(world::get_offset(found->position, feet).z) < 0.001F;
-    const bool stays =
-        simulation.has_character(kWho) && faces_south(simulation.get_value(meddler.id, "seen"));
+    const bool stays = simulation.has_character(kWho) &&
+                       faces_south(simulation.get_objects().get_value(meddler.id, "seen"));
     sim::CharacterObjects left = simulation.remove_character(kWho);
-    const bool leaves =
-        left.character.id == kWho &&
-        faces_south(sim::find_value(left.character.values, sim::kFacing)) &&
-        std::ranges::none_of(simulation.get_objects(), sim::is_character, &sim::ObjectInfo::id);
+    const bool leaves = left.character.id == kWho &&
+                        faces_south(sim::find_value(left.character.values, sim::kFacing)) &&
+                        std::ranges::none_of(simulation.get_objects().collect_infos(),
+                                             sim::is_character, &sim::ObjectInfo::id);
     left.character.position = world::add_offset(at, {20.0F, 0.0F, 0.0F});
     simulation.add_character(std::move(left));
     steps(2);
     sim::Simulation again(floor, {}, {}, check::load_kinds());
-    const bool returns = faces_south(simulation.get_value(kWho, sim::kFacing)) &&
+    const bool returns = faces_south(simulation.get_objects().get_value(kWho, sim::kFacing)) &&
                          again.restore(simulation.save()) && again.hash() == simulation.hash();
     if (!is_object || !stays || !leaves || !returns) {
         std::println(stderr,
@@ -212,7 +212,7 @@ namespace {
 
 std::vector<sim::ObjectInfo> find_objects(const sim::Simulation& simulation,
                                           std::string_view kind) {
-    std::vector<sim::ObjectInfo> objects = simulation.get_objects();
+    std::vector<sim::ObjectInfo> objects = simulation.get_objects().collect_infos();
     std::erase_if(objects, [&](const sim::ObjectInfo& object) { return object.kind != kind; });
     return objects;
 }
@@ -251,14 +251,14 @@ bool check_moving_objects() {
     std::vector<std::size_t> arrows;
     for (int tick = 0; tick < kTicks; ++tick) {
         saved.push_back(simulation.save());
-        simulation.step({}, {.characters_collide = true});
+        simulation.step({});
         arrows.push_back(find_objects(simulation, "arrow").size());
     }
     const std::vector<sim::ObjectInfo> walkers = find_objects(simulation, "walker");
     // One arrow hits the character after 21.5 metres, and the other the wall after 31.
-    const bool goes = walkers.size() == 1 && arrows.at(190) == 2 && arrows.at(260) == 1 &&
-                      arrows.back() == 0 &&
-                      get_number(simulation.get_value(walkers.front().id, "hits")) > 0.0;
+    const bool goes =
+        walkers.size() == 1 && arrows.at(190) == 2 && arrows.at(260) == 1 && arrows.back() == 0 &&
+        get_number(simulation.get_objects().get_value(walkers.front().id, "hits")) > 0.0;
     bool same = true;
     for (std::size_t from = 0; from < saved.size(); from += 50) {
         // A new partition, and one that goes back.
@@ -268,7 +268,7 @@ bool check_moving_objects() {
         for (sim::Simulation* each : {&fresh, &back}) {
             same = each->restore(saved.at(from)) && same;
             for (std::size_t tick = from; tick < saved.size(); ++tick) {
-                each->step({}, {.characters_collide = true});
+                each->step({});
             }
             same = same && each->hash() == simulation.hash();
         }

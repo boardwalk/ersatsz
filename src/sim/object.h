@@ -101,13 +101,16 @@ public:
     virtual void set_value(std::string_view name, Value value) = 0;
 
     virtual void give(ObjectId id, const Destination& destination) = 0;
+    // Returns false if the turn so far has destroyed the holder, or put it inside `id`.
+    // `id` is zero for an object that is still to be made.
+    [[nodiscard]] virtual bool can_put_inside(ObjectId id, ObjectId holder) const = 0;
+    [[nodiscard]] virtual bool has_kind(std::string_view kind) const = 0;
 
     // It exists from the next tick. Returns zero if there is no such kind.
     virtual ObjectId make(std::string_view kind, const Destination& destination, Values values) = 0;
 
     virtual void destroy(ObjectId id) = 0;
 
-    // The receiver may never read it.
     virtual void send_message(ObjectId to, std::string name, Values values) = 0;
 
     virtual void send_to_world(std::string name, Values values) = 0;
@@ -197,7 +200,6 @@ public:
     // The turn of an object that `user` uses, with another object or zero.
     virtual void use(Turn& /*turn*/, ObjectId /*user*/, ObjectId /*with*/) const {}
 
-    // In seconds of world time.
     [[nodiscard]] virtual double get_decay_time(const Values& /*values*/) const {
         return kDecayTime;
     }
@@ -208,7 +210,6 @@ public:
     }
 
     // Only for drawing a model. `motion` is in order of name, like `values`.
-    // Later animations cover the earlier ones.
     [[nodiscard]] virtual Answer<std::vector<Animation>>
     get_animations(const Values& /*values*/, const Values& /*motion*/) const {
         return {};

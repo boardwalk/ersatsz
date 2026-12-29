@@ -63,33 +63,31 @@ public:
         return &turn_body.emplace(*partitions_.at(column->second), id);
     }
 
-    [[nodiscard]] const Solids* find_solids(ObjectId id) const override {
+    [[nodiscard]] const Solids* find_solids(ObjectId id, world::Sector over) const override {
         if (const auto column = column_of_character_.find(id);
             column != column_of_character_.end()) {
             return partitions_.at(column->second).get();
         }
-        const auto user = std::ranges::find_if(
-            partitions_, [&](const auto& each) { return each.second->has_ground_user(id); });
-        return user != partitions_.end() ? user->second.get() : nullptr;
+        const auto partition = partitions_.find(over);
+        return partition != partitions_.end() && partition->second->has_ground_user(id)
+                   ? partition->second.get()
+                   : nullptr;
     }
 
     [[nodiscard]] bool is_flying(ObjectId id) const {
-        const Value* flying = objects_.get_value(id, kFlyingName);
-        const bool* on = flying != nullptr ? std::get_if<bool>(flying) : nullptr;
+        const auto* on = std::get_if<bool>(objects_.get_value(id, kFlyingName));
         return on != nullptr && *on;
     }
 
     // Zero if the object has no such number.
     [[nodiscard]] std::uint32_t get_count(ObjectId id, std::string_view name) const {
-        const Value* value = objects_.get_value(id, name);
-        const double* count = value != nullptr ? std::get_if<double>(value) : nullptr;
+        const auto* count = std::get_if<double>(objects_.get_value(id, name));
         return count != nullptr && *count > 0.0 ? static_cast<std::uint32_t>(*count) : 0;
     }
 
     [[nodiscard]] CharacterView get_view(ObjectId id) const {
         CharacterView view = get_partition_of(id).get_view(get_character(id));
-        const Value* facing = objects_.get_value(id, kFacing);
-        const auto* way = facing != nullptr ? std::get_if<world::Vec3>(facing) : nullptr;
+        const auto* way = std::get_if<world::Vec3>(objects_.get_value(id, kFacing));
         view.facing = way != nullptr ? *way : world::Vec3(1.0F, 0.0F, 0.0F);
         if (is_flying(id)) {
             view.modes = kFlying;
@@ -125,7 +123,7 @@ public:
             throw std::invalid_argument("the character is already in the simulation");
         }
         const world::Position at = world::normalize(added.character.position);
-        const world::Sector column = get_column(at.sector);
+        const world::Sector column = get_column(at);
         Partition& partition = open_partition(column);
         partition.add_character(id, world::get_offset(partition.get_origin(), at));
         column_of_character_[id] = column;
@@ -149,18 +147,6 @@ public:
         objects_.set_object_value(id, kFlyingName, (modes & kFlying) != 0 ? Value(true) : Value());
     }
 
-    void use_granted_ids() {
-        objects_.use_granted_ids();
-    }
-
-    void grant_ids(world::Sector column, IdRange range) {
-        objects_.grant_ids(column, range);
-    }
-
-    void set_grant_callback(std::function<void(world::Sector, IdRange)> on_grant) {
-        objects_.set_grant_callback(std::move(on_grant));
-    }
-
     // Each player's controls in this tick, and those held in the one before.
     [[nodiscard]] std::map<ObjectId, Controls> get_controls(const Inputs& inputs) const {
         std::map<ObjectId, Controls> controls;
@@ -178,8 +164,8 @@ public:
         return controls;
     }
 
-    void step(const Inputs& inputs, const Rules& rules) {
-        set_nearby_characters(rules.characters_collide);
+    void step(const Inputs& inputs) {
+        set_nearby_characters();
         crossings_.clear();
         objects_.begin_tick();
         for (const auto& [column, partition] : partitions_) {
@@ -208,7 +194,7 @@ public:
         for (const CharacterTransfer& transfer : transfers) {
             const world::Position old_origin =
                 world::make_position(world::get_first_cell(transfer.from_column));
-            const world::Sector column = get_column(transfer.position.sector);
+            const world::Sector column = get_column(transfer.position);
             open_partition(column).receive_character(transfer, old_origin);
             column_of_character_[transfer.id] = column;
             if (transfer.travelled) {
@@ -328,8 +314,7 @@ public:
     }
 
     [[nodiscard]] std::vector<world::Sector> find_waking_columns() const {
-        const std::set<world::Sector> awake = objects_.find_waking_columns();
-        return {awake.begin(), awake.end()};
+        return objects_.find_waking_columns();
     }
 
     [[nodiscard]] ColumnSnapshot save_column(world::Sector column) const {
@@ -430,12 +415,13 @@ public:
     void reload_ground(const std::vector<world::Area>& areas) {
         // A chunk more on every side, for ground that follows what is next to it.
         const auto is_changed = [&](world::Cell chunk) {
-            return std::ranges::any_of(areas, [&](const world::Area& area) {
-                return chunk.x + (2 * world::kChunkCells) > area.low.x &&
-                       chunk.x - world::kChunkCells < area.low.x + area.size.x &&
-                       chunk.z + (2 * world::kChunkCells) > area.low.z &&
-                       chunk.z - world::kChunkCells < area.low.z + area.size.z;
-            });
+            constexpr std::int32_t kMore = world::kChunkCells;
+            const world::Area around{
+                .low = {chunk.x - kMore, chunk.z - kMore},
+                .size = {3 * kMore, 3 * kMore},
+            };
+            return std::ranges::any_of(
+                areas, [&](const world::Area& area) { return is_overlapping(area, around); });
         };
         // Those partitions drop their ground, so that its shapes are made again.
         for (const auto& [column, partition] : partitions_) {
@@ -449,32 +435,27 @@ public:
 
 private:
     // Gives each partition the characters that its own can collide with, as they are now.
-    void set_nearby_characters(bool collide) {
+    void set_nearby_characters() {
         std::vector<CharacterMotion> motions;
         // By the column that each is over, so that a partition only looks at those
         // nearby.
         std::map<world::Sector, std::vector<const CharacterMotion*>> motions_over;
-        if (collide) {
-            for (const auto& [column, partition] : partitions_) {
-                partition->collect_motions(motions, objects_);
-            }
-            std::erase_if(motions, [&](const CharacterMotion& each) { return is_flying(each.id); });
-            for (const CharacterMotion& each : motions) {
-                motions_over[get_column(each.feet.sector)].push_back(&each);
-            }
+        for (const auto& [column, partition] : partitions_) {
+            partition->collect_motions(motions, objects_);
+        }
+        std::erase_if(motions, [&](const CharacterMotion& each) { return is_flying(each.id); });
+        for (const CharacterMotion& each : motions) {
+            motions_over[get_column(each.feet)].push_back(&each);
         }
         for (const auto& [column, partition] : partitions_) {
             std::vector<const CharacterMotion*> nearby;
-            for (std::int32_t south = column.z - 1; south <= column.z + 1; ++south) {
-                for (std::int32_t east = column.x - 1; east <= column.x + 1; ++east) {
-                    if (const auto found = motions_over.find({east, 0, south});
-                        found != motions_over.end()) {
-                        nearby.append_range(found->second);
-                    }
+            for (const world::Sector beside : world::get_columns_around(column)) {
+                if (const auto found = motions_over.find(beside); found != motions_over.end()) {
+                    nearby.append_range(found->second);
                 }
             }
             std::ranges::sort(nearby, {}, &CharacterMotion::id);
-            partition->set_nearby_characters(collide ? &nearby : nullptr);
+            partition->set_nearby_characters(nearby);
         }
     }
 
@@ -557,7 +538,7 @@ private:
         }
         for (const auto& [id, place] : walkers) {
             if (!column_of_character_.contains(id)) {
-                const world::Sector column = get_column(place.sector);
+                const world::Sector column = get_column(place);
                 Partition& partition = open_partition(column);
                 partition.add_character(id, world::get_offset(partition.get_origin(), place));
                 column_of_character_[id] = column;
@@ -572,7 +553,7 @@ private:
             partition->clear_ground_users();
         }
         for (const auto& [id, place] : objects_.find_marked(kNeedsGround)) {
-            open_partition(get_column(place.sector)).add_ground_user(id, place);
+            open_partition(get_column(place)).add_ground_user(id, place);
         }
         std::erase_if(partitions_, [](const auto& each) { return each.second->is_empty(); });
     }
@@ -616,6 +597,10 @@ Simulation::~Simulation() = default;
 Simulation::Simulation(Simulation&&) noexcept = default;
 Simulation& Simulation::operator=(Simulation&&) noexcept = default;
 
+const Objects& Simulation::get_objects() const {
+    return state_->get_objects();
+}
+
 void Simulation::restore_objects(const ObjectsState& state) {
     state_->restore_objects(state);
 }
@@ -630,10 +615,6 @@ void Simulation::load_column(ColumnContents contents) {
 
 ObjectId Simulation::take_object_id() {
     return state_->get_objects().take_id();
-}
-
-std::vector<ColumnContents> Simulation::get_column_contents() const {
-    return state_->get_objects().get_column_contents();
 }
 
 bool Simulation::send_request(CharacterId id, std::string name, Values values) {
@@ -677,8 +658,8 @@ void Simulation::reload_ground(const std::vector<world::Area>& areas) {
     state_->reload_ground(areas);
 }
 
-void Simulation::step(const Inputs& inputs, const Rules& rules) {
-    state_->step(inputs, rules);
+void Simulation::step(const Inputs& inputs) {
+    state_->step(inputs);
 }
 
 void Simulation::set_clock(const WorldClock& clock) {
@@ -721,38 +702,9 @@ std::uint32_t Simulation::count_travels(ObjectId id) const {
     return state_->get_count(id, kTravels);
 }
 
-std::vector<ObjectInfo> Simulation::get_held_objects(ObjectId holder) const {
-    return state_->get_objects().get_held_objects(holder);
-}
-
 std::optional<ObjectId> Simulation::find_usable_object(ObjectId id) const {
-    const Value* usable = get_value(id, "usable");
-    const ObjectId* object = usable != nullptr ? std::get_if<ObjectId>(usable) : nullptr;
+    const auto* object = std::get_if<ObjectId>(get_objects().get_value(id, "usable"));
     return object != nullptr ? std::optional(*object) : std::nullopt;
-}
-
-std::vector<world::Portal> Simulation::get_portals() const {
-    return state_->get_objects().get_portals();
-}
-
-std::vector<Object> Simulation::copy_held_objects(ObjectId holder) const {
-    return state_->get_objects().copy_held_objects(holder);
-}
-
-CharacterObjects Simulation::copy_character(CharacterId id) const {
-    return state_->get_objects().copy_character(id);
-}
-
-std::vector<ObjectInfo> Simulation::get_objects() const {
-    return state_->get_objects().get_objects();
-}
-
-const Value* Simulation::get_value(ObjectId id, std::string_view name) const {
-    return state_->get_objects().get_value(id, name);
-}
-
-const Values* Simulation::get_values(ObjectId id) const {
-    return state_->get_objects().get_values(id);
 }
 
 Collisions Simulation::get_collisions() const {
@@ -794,15 +746,15 @@ std::uint64_t Simulation::hash(const std::vector<world::Sector>& columns) const 
 }
 
 void Simulation::use_granted_ids() {
-    state_->use_granted_ids();
+    state_->get_objects().use_granted_ids();
 }
 
 void Simulation::grant_ids(world::Sector column, IdRange range) {
-    state_->grant_ids(column, range);
+    state_->get_objects().grant_ids(column, range);
 }
 
 void Simulation::set_grant_callback(std::function<void(world::Sector, IdRange)> on_grant) {
-    state_->set_grant_callback(std::move(on_grant));
+    state_->get_objects().set_grant_callback(std::move(on_grant));
 }
 
 std::vector<world::Sector> Simulation::get_occupied_columns() const {
@@ -823,10 +775,6 @@ void Simulation::restore_column(ColumnSnapshot saved) {
 
 void Simulation::drop_column(world::Sector column) {
     state_->drop_column(column);
-}
-
-const std::vector<Message>& Simulation::get_world_messages() const {
-    return state_->get_objects().get_world_messages();
 }
 
 std::vector<std::pair<world::Sector, world::Sector>> Simulation::get_crossings() const {

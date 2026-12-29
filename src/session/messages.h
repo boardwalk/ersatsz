@@ -80,7 +80,7 @@ struct FollowStarted {
 }
 
 // The fields are in the order to apply them, up to `hash`, for the parts that the
-// client holds. `inputs` and `rules` have only what differs from the tick before.
+// client holds. `inputs` has only what differs from the tick before.
 struct TickUpdate {
     timing::Tick tick;
     std::vector<game::PartId> dropped_parts;
@@ -89,7 +89,6 @@ struct TickUpdate {
     std::vector<game::PartId> empty_parts;
     std::vector<game::Change> start_changes;
     game::Inputs inputs;
-    std::optional<game::Rules> rules;
     std::vector<game::Part> full_parts_after;
     std::uint32_t hash = 0;
 };

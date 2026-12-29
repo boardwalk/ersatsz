@@ -29,7 +29,7 @@ public:
 
     // These two are for predicting ticks.
     [[nodiscard]] bool apply_change(const game::Change& change);
-    void step(const game::Inputs& inputs, const game::Rules& rules);
+    void step(const game::Inputs& inputs);
 
     [[nodiscard]] bool copy_from(const Replica& other);
 
@@ -47,9 +47,6 @@ public:
     [[nodiscard]] const game::Inputs& get_inputs() const {
         return inputs_;
     }
-    [[nodiscard]] const game::Rules& get_rules() const {
-        return rules_;
-    }
     // Of the held parts, as the host sends it with each tick.
     [[nodiscard]] std::uint32_t hash() const;
 
@@ -59,7 +56,6 @@ private:
     // Lowest first.
     std::vector<game::PartId> held_parts_;
     game::Inputs inputs_;
-    game::Rules rules_;
 };
 
 } // namespace session

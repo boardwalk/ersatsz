@@ -96,8 +96,8 @@ public:
     [[nodiscard]] virtual Body* find_body(ObjectId id) = 0;
 
     // Returns null if the object has neither a body nor kNeedsGround, or only
-    // since this tick began.
-    [[nodiscard]] virtual const Solids* find_solids(ObjectId id) const = 0;
+    // since this tick began. `over` is the column that it was over then.
+    [[nodiscard]] virtual const Solids* find_solids(ObjectId id, world::Sector over) const = 0;
 };
 
 } // namespace sim

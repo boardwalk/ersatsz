@@ -47,7 +47,7 @@ void check_quiet_ticks() {
             for (const session::HostMessage& each : sort_messages(host.get_link()).following) {
                 if (const session::TickUpdate* update = session::find_update(each)) {
                     with_inputs += update->inputs.empty() ? 0 : 1;
-                    if (update->inputs.empty() && !update->rules) {
+                    if (update->inputs.empty()) {
                         quiet_size = session::encode_message(each).size();
                     }
                 }

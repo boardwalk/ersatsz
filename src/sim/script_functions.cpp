@@ -1,7 +1,5 @@
 #include "sim/script_functions.h"
 
-#include "sim/capsule.h"
-
 #include "lualib.h"
 
 #include <algorithm>
@@ -80,6 +78,34 @@ Turn& get_turn(lua_State* L) {
     return *turn;
 }
 
+// These two stop a script that passes a number that is no number, or an endless one. The
+// physics engine would crash, or an object end up anywhere, with nothing to say why.
+float get_number(lua_State* L, int index) {
+    const double number = luaL_checknumber(L, index);
+    if (!(std::abs(number) <= static_cast<double>(world::kLongestOffset))) {
+        luaL_error(L, "argument %d is not a usable number: %f", index - 1, number);
+    }
+    return static_cast<float>(number);
+}
+
+world::Vec3 get_vector(lua_State* L, int index) {
+    const float* parts = luaL_checkvector(L, index);
+    const world::Vec3 vector(parts[0], parts[1], parts[2]); // NOLINT(*-pointer-arithmetic)
+    if (!world::is_usable(vector)) {
+        luaL_error(L, "a vector is not usable: (%f, %f, %f)", static_cast<double>(vector.x),
+                   static_cast<double>(vector.y), static_cast<double>(vector.z));
+    }
+    return vector;
+}
+
+float get_radius(lua_State* L, int index) {
+    const float radius = get_number(L, index);
+    if (radius <= 0.0F) {
+        luaL_error(L, "a radius must be above 0");
+    }
+    return radius;
+}
+
 ObjectId get_object(lua_State* L, int index) {
     luaL_checktype(L, index, LUA_TLIGHTUSERDATA);
     return {reinterpret_cast<std::uintptr_t>(lua_tolightuserdata(L, index))};
@@ -92,16 +118,18 @@ Value get_value(lua_State* L, int index) {
     case LUA_TBOOLEAN:
         return lua_toboolean(L, index) != 0;
     case LUA_TNUMBER:
+        // An endless one is a time that never comes.
+        if (std::isnan(lua_tonumber(L, index))) {
+            luaL_error(L, "a value is not a number (NaN)");
+        }
         return lua_tonumber(L, index);
     case LUA_TSTRING: {
         std::size_t size = 0;
         const char* text = lua_tolstring(L, index, &size);
         return std::string(text, size);
     }
-    case LUA_TVECTOR: {
-        const float* metres = lua_tovector(L, index);
-        return world::Vec3(metres[0], metres[1], metres[2]); // NOLINT(*-pointer-arithmetic)
-    }
+    case LUA_TVECTOR:
+        return get_vector(L, index);
     case LUA_TLIGHTUSERDATA:
         return get_object(L, index);
     case LUA_TUSERDATA:
@@ -204,7 +232,7 @@ void push_objects(lua_State* L, const std::vector<ObjectId>& ids) {
 int find_near(lua_State* L) {
     const Turn& turn = get_turn(L);
     check_self(L, turn, 2);
-    const std::vector<ObjectId> ids = turn.find_near(static_cast<float>(luaL_checknumber(L, 3)));
+    const std::vector<ObjectId> ids = turn.find_near(get_number(L, 3));
     push_objects(L, ids);
     return 1;
 }
@@ -260,11 +288,6 @@ int get_requests(lua_State* L) {
 
 void push_truth(lua_State* L, bool truth) {
     lua_pushboolean(L, truth ? 1 : 0);
-}
-
-world::Vec3 get_vector(lua_State* L, int index) {
-    const float* parts = luaL_checkvector(L, index);
-    return {parts[0], parts[1], parts[2]}; // NOLINT(*-pointer-arithmetic)
 }
 
 void push_vector(lua_State* L, world::Vec3 vector) {
@@ -342,14 +365,13 @@ int get_ground_normal(lua_State* L) {
 
 // sim:move(self, velocity, gravity, step_up)
 int move_body(lua_State* L) {
-    get_body(L).move(get_vector(L, 3), static_cast<float>(luaL_checknumber(L, 4)),
-                     static_cast<float>(luaL_checknumber(L, 5)));
+    get_body(L).move(get_vector(L, 3), get_number(L, 4), get_number(L, 5));
     return 0;
 }
 
 // sim:stick_to_ground(self, max_drop)
 int stick_body_to_ground(lua_State* L) {
-    get_body(L).stick_to_ground(static_cast<float>(luaL_checknumber(L, 3)));
+    get_body(L).stick_to_ground(get_number(L, 3));
     return 0;
 }
 
@@ -416,16 +438,15 @@ int get_seconds_since(lua_State* L) {
 // sim:find_ground(self, position, reach)
 int find_ground(lua_State* L) {
     const std::optional<world::Position> ground =
-        get_body(L).find_ground(get_position(L, 3), static_cast<float>(luaL_checknumber(L, 4)));
+        get_body(L).find_ground(get_position(L, 3), get_number(L, 4));
     push_value(L, ground ? Value(world::normalize(*ground)) : Value());
     return 1;
 }
 
 // sim:measure_clear(self, position, offset, radius)
 int measure_clear(lua_State* L) {
-    lua_pushnumber(
-        L, static_cast<double>(get_body(L).measure_clear_distance(
-               get_position(L, 3), get_vector(L, 4), static_cast<float>(luaL_checknumber(L, 5)))));
+    lua_pushnumber(L, static_cast<double>(get_body(L).measure_clear_distance(
+                          get_position(L, 3), get_vector(L, 4), get_radius(L, 5))));
     return 1;
 }
 
@@ -447,8 +468,7 @@ int find_path_hit(lua_State* L) {
     }
     const ObjectId ignored = lua_isnoneornil(L, 7) ? ObjectId() : get_object(L, 7);
     const std::optional<PathHit> hit = solids->find_path_hit(
-        get_position(L, 3), get_vector(L, 4), static_cast<float>(luaL_checknumber(L, 5)),
-        static_cast<float>(luaL_checknumber(L, 6)), ignored);
+        get_position(L, 3), get_vector(L, 4), get_radius(L, 5), get_radius(L, 6), ignored);
     push_value(L, hit ? Value(static_cast<double>(hit->distance)) : Value());
     push_value(L, hit && hit->object ? Value(hit->object) : Value());
     return 2;
@@ -460,11 +480,8 @@ int find_hits(lua_State* L) {
     const Capsule shape{
         .from = get_vector(L, 3),
         .to = get_vector(L, 4),
-        .radius = static_cast<float>(luaL_checknumber(L, 5)),
+        .radius = get_radius(L, 5),
     };
-    if (!is_valid(shape)) {
-        luaL_error(L, "a hit shape needs a radius above 0 and finite numbers");
-    }
     push_objects(L, body.find_hits(shape));
     return 1;
 }
@@ -502,11 +519,24 @@ int send_to_world(lua_State* L) {
     return 0;
 }
 
+// The object would be lost.
+void check_holder(lua_State* L, const Turn& turn, ObjectId id, const Destination& destination) {
+    const auto* holder = std::get_if<ObjectId>(&destination);
+    if (holder != nullptr && !turn.can_put_inside(id, *holder)) {
+        luaL_error(L, "this turn has destroyed the holder, or put it inside the object");
+    }
+}
+
 // sim:make(kind, where, values)
 int make_object(lua_State* L) {
     Turn& turn = get_turn(L);
-    const std::string_view kind = luaL_checkstring(L, 2);
-    const ObjectId id = turn.make(kind, get_destination(L, 3), get_values(L, 4));
+    const char* kind = luaL_checkstring(L, 2);
+    if (!turn.has_kind(kind)) {
+        luaL_error(L, "there is no kind %s", kind);
+    }
+    const Destination destination = get_destination(L, 3);
+    check_holder(L, turn, {}, destination);
+    const ObjectId id = turn.make(kind, destination, get_values(L, 4));
     if (!id) {
         lua_pushnil(L);
     } else {
@@ -517,7 +547,11 @@ int make_object(lua_State* L) {
 
 // sim:give(object, where)
 int give_object(lua_State* L) {
-    get_turn(L).give(get_object(L, 2), get_destination(L, 3));
+    Turn& turn = get_turn(L);
+    const ObjectId id = get_object(L, 2);
+    const Destination destination = get_destination(L, 3);
+    check_holder(L, turn, id, destination);
+    turn.give(id, destination);
     return 0;
 }
 

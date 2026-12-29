@@ -24,12 +24,9 @@ bool is_valid(const Capsule& capsule) {
 }
 
 std::optional<Capsule> read_body_capsule(const Objects& objects, ObjectId id) {
-    const Value* const from = objects.get_value(id, kBodyFrom);
-    const Value* const to = objects.get_value(id, kBodyTo);
-    const Value* const radius = objects.get_value(id, kBodyRadius);
-    const auto* start = from != nullptr ? std::get_if<world::Vec3>(from) : nullptr;
-    const auto* end = to != nullptr ? std::get_if<world::Vec3>(to) : nullptr;
-    const auto* metres = radius != nullptr ? std::get_if<double>(radius) : nullptr;
+    const auto* start = std::get_if<world::Vec3>(objects.get_value(id, kBodyFrom));
+    const auto* end = std::get_if<world::Vec3>(objects.get_value(id, kBodyTo));
+    const auto* metres = std::get_if<double>(objects.get_value(id, kBodyRadius));
     if (start == nullptr || end == nullptr || metres == nullptr) {
         return std::nullopt;
     }

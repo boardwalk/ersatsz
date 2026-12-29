@@ -31,7 +31,6 @@ template <typename Fields> void describe(Fields& fields, TickUpdate& update) {
     fields.add_unless_empty("empty_parts", update.empty_parts);
     fields.add_unless_empty("start_changes", update.start_changes);
     fields.add_unless_empty("inputs", update.inputs);
-    fields.add_unless_empty("rules", update.rules);
     fields.add_unless_empty("full_parts_after", update.full_parts_after);
     fields("hash", update.hash);
 }

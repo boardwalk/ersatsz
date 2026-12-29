@@ -206,8 +206,8 @@ bool FollowerWorld::apply(const ClockSet& change) {
     return true;
 }
 
-void FollowerWorld::step(const Inputs& inputs, const Rules& rules) {
-    simulation_->step(inputs, rules);
+void FollowerWorld::step(const Inputs& inputs) {
+    simulation_->step(inputs);
 }
 
 void FollowerWorld::reset_to_tick(timing::Tick tick) {

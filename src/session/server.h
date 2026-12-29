@@ -76,7 +76,6 @@ public:
     find_parts_in_reach(const std::vector<std::vector<game::Entity>>& players) const = 0;
     // For characters that no player controls.
     virtual void add_inputs(game::Inputs& inputs) = 0;
-    [[nodiscard]] virtual game::Rules get_rules() const = 0;
     // From kLowestSendRate to kHighestSendRate.
     [[nodiscard]] virtual std::uint32_t get_send_rate() const = 0;
     // The secret key that belongs to a saved world, if there is one.
@@ -152,7 +151,7 @@ private:
         bool trusted = false;
         bool following = false;
         std::vector<game::PartId> held_parts;
-        // False in the first tick after its FollowStarted, which has no inputs or rules.
+        // False in the first tick after its FollowStarted, which has no inputs.
         bool is_told = false;
         // The first few of changes_ were already in its FollowStarted.
         std::size_t known_changes = 0;
@@ -207,7 +206,7 @@ private:
         std::map<ClientId, std::vector<game::Change>> own_changes;
     };
     using Updates = std::map<Group, GroupUpdate>;
-    [[nodiscard]] Updates begin_updates(const game::Inputs& inputs, const game::Rules& rules);
+    [[nodiscard]] Updates begin_updates(const game::Inputs& inputs);
     // These fill in what comes before and after the step.
     [[nodiscard]] TickUpdate begin_update(const Group& group) const;
     void finish_update(const std::vector<game::PartId>& parts, TickUpdate& update) const;
@@ -230,7 +229,6 @@ private:
         game::Input input;
     };
     std::map<game::Entity, ToldInput> told_inputs_;
-    std::optional<game::Rules> told_rules_;
     bool stepping_ = false;
 };
 

@@ -29,13 +29,6 @@ constexpr std::uint8_t kFlying = 1;
 
 using Inputs = std::map<CharacterId, Input>;
 
-struct Rules {
-    // Characters can stop or stand on each other, but not push.
-    bool characters_collide = false;
-
-    bool operator==(const Rules&) const = default;
-};
-
 // The size of a body. assets/kinds/shared/movement.luau moves it.
 constexpr float kCharacterRadius = 0.35F;
 constexpr float kCharacterHalfHeight = 0.45F; // of the capsule's straight part: 1.6 m in all
@@ -99,7 +92,7 @@ struct CharacterView {
 class Simulation {
 public:
     // `ground_source` and `placed_source` add ground near characters as they
-    // move, on top of `pieces`.
+    // move.
     explicit Simulation(const std::vector<world::Piece>& pieces, GroundSource ground_source = {},
                         PlacedSource placed_source = {}, Kinds kinds = {});
     ~Simulation();
@@ -107,6 +100,8 @@ public:
     Simulation& operator=(const Simulation&) = delete;
     Simulation(Simulation&&) noexcept;
     Simulation& operator=(Simulation&&) noexcept;
+
+    [[nodiscard]] const Objects& get_objects() const;
 
     // Call these two before anything else, for a saved world.
     void restore_objects(const ObjectsState& state);
@@ -124,8 +119,6 @@ public:
     // Replaces whatever is in the column, and moves its characters there.
     void restore_column(ColumnSnapshot saved);
     void drop_column(world::Sector column);
-    // Sent by scripts in the last tick, for the host to handle.
-    [[nodiscard]] const std::vector<Message>& get_world_messages() const;
     // Pairs of columns that messages or portals crossed between last tick.
     [[nodiscard]] std::vector<std::pair<world::Sector, world::Sector>> get_crossings() const;
 
@@ -143,9 +136,8 @@ public:
     // Call when placed pieces or the ground have changed over these areas.
     void reload_ground(const std::vector<world::Area>& areas);
 
-    void step(const Inputs& inputs, const Rules& rules = {});
+    void step(const Inputs& inputs);
 
-    // Call between ticks.
     void set_clock(const WorldClock& clock);
     [[nodiscard]] const WorldClock& get_clock() const;
     [[nodiscard]] timing::TickRate get_tick_rate() const;
@@ -161,16 +153,6 @@ public:
     [[nodiscard]] const std::vector<world::Portal>& get_portals_near(ObjectId id) const;
     [[nodiscard]] std::uint32_t count_falls(ObjectId id) const;
     [[nodiscard]] std::uint32_t count_travels(ObjectId id) const;
-    [[nodiscard]] std::vector<ObjectInfo> get_objects() const;
-    [[nodiscard]] std::vector<ObjectInfo> get_held_objects(ObjectId holder) const;
-    [[nodiscard]] std::vector<Object> copy_held_objects(ObjectId holder) const;
-    // Lowest id first.
-    [[nodiscard]] std::vector<world::Portal> get_portals() const;
-    [[nodiscard]] CharacterObjects copy_character(CharacterId id) const;
-    [[nodiscard]] std::vector<ColumnContents> get_column_contents() const;
-    [[nodiscard]] const Value* get_value(ObjectId id, std::string_view name) const;
-    [[nodiscard]] const Values* get_values(ObjectId id) const;
-    // Returns the object that the character's script would use now.
     [[nodiscard]] std::optional<ObjectId> find_usable_object(ObjectId id) const;
 
     // Returns the distance down to the ground, or zero from inside something.

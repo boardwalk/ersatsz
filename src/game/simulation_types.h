@@ -17,7 +17,6 @@ namespace game {
 
 using sim::Input;
 using sim::Inputs;
-using sim::Rules;
 using sim::Snapshot;
 using Entity = sim::CharacterId;
 using sim::Simulation;
@@ -26,11 +25,6 @@ using sim::Simulation;
 // it can affect in a tick is there too (session::Game::find_parts_in_reach).
 using PartId = world::Sector;
 using Part = sim::ColumnSnapshot;
-
-[[nodiscard]] inline PartId get_column(const world::Position& place) {
-    const world::Sector sector = world::normalize(place).sector;
-    return {sector.x, 0, sector.z};
-}
 
 [[nodiscard]] PartId get_part(const Simulation& simulation, Entity entity);
 

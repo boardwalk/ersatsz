@@ -1,8 +1,10 @@
 #pragma once
 
+#include <array>
 #include <bit>
 #include <cmath>
 #include <compare>
+#include <cstddef>
 #include <cstdint>
 
 // Positions in the world: sectors, cells and offsets. docs/world.md explains
@@ -127,6 +129,23 @@ constexpr Cell make_cell(FlatCell flat, std::int32_t height = 0) {
     return {flat.x, height, flat.z};
 }
 
+// The distance around the world, in cells.
+constexpr std::int32_t kCellsAround = kWorldSectors * kSectorCells;
+
+// Returns true if they share ground, also across the line where the world closes. Both
+// must be smaller than half of the world.
+constexpr bool is_overlapping(const Area& a, const Area& b) {
+    const auto is_shared = [](std::int32_t from, std::int32_t size, std::int32_t other_from,
+                              std::int32_t other_size) {
+        const auto apart = static_cast<std::int32_t>(
+            (static_cast<std::uint32_t>(other_from) - static_cast<std::uint32_t>(from)) &
+            (static_cast<std::uint32_t>(kCellsAround) - 1));
+        return apart < size || kCellsAround - apart < other_size;
+    };
+    return is_shared(a.low.x, a.size.x, b.low.x, b.size.x) &&
+           is_shared(a.low.z, a.size.z, b.low.z, b.size.z);
+}
+
 constexpr Vec3 convert_to_metres(Cell cells) {
     return {static_cast<float>(cells.x) * kCellSize, static_cast<float>(cells.y) * kCellSize,
             static_cast<float>(cells.z) * kCellSize};
@@ -151,6 +170,31 @@ constexpr Sector get_sector(Cell cell) {
 
 constexpr Sector wrap(Sector sector) {
     return {wrap(sector.x), sector.y, wrap(sector.z)};
+}
+
+// The column of sectors that a sector is in. One tick reaches from a column to those
+// beside it, and no further.
+constexpr Sector get_column(Sector sector) {
+    return {sector.x, 0, sector.z};
+}
+
+constexpr bool is_same_or_beside(Sector column, Sector other) {
+    const std::int32_t east = wrap(other.x - column.x);
+    const std::int32_t south = wrap(other.z - column.z);
+    return east >= -1 && east <= 1 && south >= -1 && south <= 1;
+}
+
+// The column itself and the eight beside it, sorted except where the world closes.
+constexpr std::array<Sector, 9> get_columns_around(Sector column) {
+    std::array<Sector, 9> around;
+    std::size_t next = 0;
+    for (std::int32_t east = -1; east <= 1; ++east) {
+        for (std::int32_t south = -1; south <= 1; ++south) {
+            around.at(next) = wrap(Sector(column.x + east, 0, column.z + south));
+            next += 1;
+        }
+    }
+    return around;
 }
 
 constexpr Cell get_first_cell(Sector sector) {
@@ -197,6 +241,20 @@ struct Position {
 
     bool operator==(const Position&) const = default;
 };
+
+// Only for normalized positions.
+constexpr Sector get_column(const Position& position) {
+    return get_column(position.sector);
+}
+
+// Longer ones do not occur in this world, and could overflow the number of a sector.
+constexpr float kLongestOffset = 1.0e8F; // metres
+
+// Also returns false for a NaN.
+inline bool is_usable(Vec3 offset) {
+    return std::abs(offset.x) <= kLongestOffset && std::abs(offset.y) <= kLongestOffset &&
+           std::abs(offset.z) <= kLongestOffset;
+}
 
 namespace detail {
 

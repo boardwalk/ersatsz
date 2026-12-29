@@ -106,12 +106,12 @@ std::ptrdiff_t count_balls(const std::vector<sim::ObjectInfo>& objects) {
 
 // Also false if there is not exactly one ball.
 bool is_ball_held_by(const sim::Simulation& simulation, sim::CharacterId who) {
-    return count_balls(simulation.get_objects()) == 1 &&
-           count_balls(simulation.get_held_objects(who)) == 1;
+    return count_balls(simulation.get_objects().collect_infos()) == 1 &&
+           count_balls(simulation.get_objects().get_held_objects(who)) == 1;
 }
 
 bool is_ball_on_ground(const sim::Simulation& simulation) {
-    const std::vector<sim::ObjectInfo> all = simulation.get_objects();
+    const std::vector<sim::ObjectInfo> all = simulation.get_objects().collect_infos();
     const auto ball = std::ranges::find(all, "ball", &sim::ObjectInfo::kind);
     return count_balls(all) == 1 && !ball->owner;
 }
@@ -250,7 +250,7 @@ void check_shared_level() {
     expect(is_ball_held_by(simulation, taker) && !is_ball_on_ground(simulation),
            "removing one player does not affect a ball that another holds");
     static_cast<void>(send_request(host, game::Leave{.seat = {1}}));
-    expect(count_balls(simulation.get_objects()) == 0, "a ball leaves the level with its holder");
+    expect(count_balls(simulation.get_objects().collect_infos()) == 0, "a held ball leaves too");
     for (int tick = 0; tick < 10; ++tick) {
         host.run_tick();
     }
@@ -289,7 +289,7 @@ Rung use_from_afar(const session::LagOptions& setup) {
     };
     turns(150);
     const auto found = [&](std::string_view kind) {
-        const std::vector<sim::ObjectInfo> all = host.get_simulation().get_objects();
+        const auto all = host.get_simulation().get_objects().collect_infos();
         const auto at = std::ranges::find(all, kind, &sim::ObjectInfo::kind);
         return at != all.end() ? at->id : sim::ObjectId();
     };
@@ -331,8 +331,8 @@ Rung use_from_afar(const session::LagOptions& setup) {
         far.run_both(host, {{{1}, tick % 7 == 0 ? use : sim::Input{}}});
     }
     turns(60);
-    const sim::Value* value = host.get_simulation().get_value(bell, "rung");
-    const double* times = value != nullptr ? std::get_if<double>(value) : nullptr;
+    const auto* times =
+        std::get_if<double>(host.get_simulation().get_objects().get_value(bell, "rung"));
     rung.times = times != nullptr ? *times : 0.0;
     far.lag.get_link()->to_host.emplace_back(game::AskCharacter{
         .seat = {1},
@@ -1016,7 +1016,7 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
 // The objects on the ground other than characters, each as "ID KIND ".
 std::vector<std::string> describe_objects(const sim::Simulation& simulation) {
     std::vector<std::string> objects;
-    for (const sim::ObjectInfo& object : simulation.get_objects()) {
+    for (const sim::ObjectInfo& object : simulation.get_objects().collect_infos()) {
         if (!object.owner && !sim::is_character(object.id)) {
             objects.push_back(std::format("{} {} ", object.id, object.kind));
         }
@@ -1070,8 +1070,7 @@ void keep_held(store::Store& store, sim::CharacterId holder) {
 }
 
 bool has_kept_falls(const sim::Simulation& simulation, sim::CharacterId who) {
-    const sim::Value* falls = simulation.get_value(who, "falls");
-    const double* number = falls != nullptr ? std::get_if<double>(falls) : nullptr;
+    const auto* number = std::get_if<double>(simulation.get_objects().get_value(who, "falls"));
     return number != nullptr && *number == 3.0;
 }
 
@@ -1087,7 +1086,7 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
         session::Server host(game::create_host(std::move(again.level), std::move(again.state),
                                                check::get_scripts(), false));
         Follower follower(host);
-        expect(host.get_simulation().get_objects().empty(),
+        expect(host.get_simulation().get_objects().collect_infos().empty(),
                "the objects of an opened world stay out of the simulation until someone is near");
         const std::vector<game::CharacterInfo> kept = log_in(host, {1}, "ann")
                                                           ? request_characters(host, {1})
@@ -1107,7 +1106,7 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
         host.run_tick();
         host.run_tick();
         const std::vector<std::string> near = describe_objects(host.get_simulation());
-        expect(host.get_simulation().get_held_objects(kHolder).size() == 1 &&
+        expect(host.get_simulation().get_objects().get_held_objects(kHolder).size() == 1 &&
                    has_kept_falls(host.get_simulation(), kHolder) && !near.empty() &&
                    std::ranges::includes(left_objects, near),
                "the character is as it was and holds what it held, and the objects near it are "
@@ -1116,7 +1115,7 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
                "the follower gets the objects that wake up, and matches the host");
         static_cast<void>(send_request(host, game::Leave{.seat = {1}}));
         host.run_tick();
-        expect(host.get_simulation().get_objects().empty(),
+        expect(host.get_simulation().get_objects().collect_infos().empty(),
                "when the character leaves, its objects go with it and the ones near it go to rest");
     }
     std::optional<game::OpenedWorld> once_more = game::open_world(map, setup);
@@ -1130,7 +1129,8 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
     const bool in = log_in(host, {1}, "ann") &&
                     send_request(host, game::Join{.seat = {1}, .character = kHolder, .name = {}})
                             .welcomes.size() == 1;
-    expect(same && in && host.get_simulation().get_held_objects(kHolder).size() == 1 &&
+    expect(same && in &&
+               host.get_simulation().get_objects().get_held_objects(kHolder).size() == 1 &&
                has_kept_falls(host.get_simulation(), kHolder),
            "a character is saved with what it holds, and other objects by their columns");
 }

@@ -40,15 +40,10 @@ public:
     [[nodiscard]] PredictionStats get_stats() const;
 
 private:
-    struct TickInputs {
-        game::Inputs inputs;
-        game::Rules rules;
-    };
-
     void count_mismatch();
     void apply_updates();
     void redo_predictions();
-    [[nodiscard]] TickInputs predict_inputs(timing::Tick tick) const;
+    [[nodiscard]] game::Inputs predict_inputs(timing::Tick tick) const;
     void step_predicted(timing::Tick tick);
     [[nodiscard]] std::uint64_t convert_to_ticks(double seconds) const;
     [[nodiscard]] int choose_tick_count();
@@ -57,11 +52,9 @@ private:
     std::shared_ptr<Link> link_;
     std::unique_ptr<Replica> confirmed_;
     std::unique_ptr<Replica> predicted_;
-    // Updates that arrived before an earlier one.
     std::map<timing::Tick, std::shared_ptr<const TickUpdate>> pending_updates_;
     timing::Tick newest_tick_;
     std::map<game::Entity, Seat> seats_;
-    // Inputs of this client's players, by tick.
     std::map<timing::Tick, std::map<Seat, game::Input>> own_inputs_;
     std::map<timing::Tick, std::uint32_t> predicted_hashes_;
     // Inputs from ticks when nothing was predicted.

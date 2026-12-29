@@ -51,19 +51,19 @@ public:
         step(4);
     }
     void drop() {
-        for (const sim::ObjectInfo& held : simulation_.get_held_objects(kWho)) {
+        for (const sim::ObjectInfo& held : simulation_.get_objects().get_held_objects(kWho)) {
             static_cast<void>(simulation_.send_request(kWho, "drop", {{"object", held.id}}));
         }
         step(4);
     }
 
     [[nodiscard]] bool is_holding() const {
-        return simulation_.get_held_objects(kWho).size() == 1;
+        return simulation_.get_objects().get_held_objects(kWho).size() == 1;
     }
     [[nodiscard]] bool is_lying(std::string_view kind) const {
-        return std::ranges::any_of(simulation_.get_objects(), [&](const sim::ObjectInfo& each) {
-            return each.kind == kind && !each.owner;
-        });
+        return std::ranges::any_of(
+            simulation_.get_objects().collect_infos(),
+            [&](const sim::ObjectInfo& each) { return each.kind == kind && !each.owner; });
     }
 
 private:

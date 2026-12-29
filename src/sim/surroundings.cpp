@@ -12,11 +12,6 @@ namespace sim {
 
 namespace {
 
-template <typename T> const T* find_value_of(const Object& object, std::string_view name) {
-    const Value* value = find_value(object.values, name);
-    return value != nullptr ? std::get_if<T>(value) : nullptr;
-}
-
 // Scripts can give any number. The sine of a huge one is not the same on every
 // machine, so this stays within one full turn.
 float convert_to_turn(const double* radians) {
@@ -40,15 +35,15 @@ world::Vec3 convert_to_facing(const world::Vec3* way) {
 } // namespace
 
 std::optional<world::Portal> make_portal(const Object& object) {
-    const auto* leads_to = find_value_of<world::Position>(object, kLeadsTo);
+    const auto* leads_to = std::get_if<world::Position>(find_value(object.values, kLeadsTo));
     if (leads_to == nullptr) {
         return std::nullopt;
     }
     return world::Portal{
         .position = object.position,
-        .facing = convert_to_facing(find_value_of<world::Vec3>(object, kFacing)),
+        .facing = convert_to_facing(std::get_if<world::Vec3>(find_value(object.values, kFacing))),
         .to = *leads_to,
-        .turn = convert_to_turn(find_value_of<double>(object, kTurn)),
+        .turn = convert_to_turn(std::get_if<double>(find_value(object.values, kTurn))),
     };
 }
 
@@ -56,7 +51,7 @@ Surroundings find_surroundings_among(std::vector<const Object*> objects) {
     std::ranges::sort(objects, {}, &Object::id);
     Surroundings surroundings;
     for (const Object* object : objects) {
-        if (const auto* size = find_value_of<world::Vec3>(*object, kBox)) {
+        if (const auto* size = std::get_if<world::Vec3>(find_value(object->values, kBox))) {
             surroundings.boxes.push_back(
                 {.id = object->id, .corner = object->position, .size = *size});
         }

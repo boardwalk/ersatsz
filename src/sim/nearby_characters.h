@@ -20,7 +20,11 @@ public:
                        JPH::Vec3Arg direction, const JPH::ShapeCastSettings& base_settings,
                        JPH::RVec3Arg base, JPH::CastShapeCollector& collector) const override;
 
-    std::vector<const JPH::CharacterVirtual*> characters;
+    struct Nearby {
+        const JPH::CharacterVirtual* body = nullptr;
+        JPH::AABox bounds; // which stay the same during a tick
+    };
+    std::vector<Nearby> characters;
     // These only meet others whose feet are lower than their own. Otherwise two of
     // them could stand on each other, and rise into the air.
     std::set<JPH::CharacterID> reshaped;
@@ -28,21 +32,6 @@ public:
 private:
     [[nodiscard]] bool can_meet(const JPH::CharacterVirtual& character,
                                 const JPH::CharacterVirtual& other) const;
-};
-
-// Lets characters stop each other but not push each other.
-class NoPushListener final : public JPH::CharacterContactListener {
-public:
-    void OnCharacterContactAdded(const JPH::CharacterVirtual* /*character*/,
-                                 const JPH::CharacterContact& /*contact*/,
-                                 JPH::CharacterContactSettings& settings) override {
-        settings.mCanPushCharacter = false;
-    }
-    void OnCharacterContactPersisted(const JPH::CharacterVirtual* /*character*/,
-                                     const JPH::CharacterContact& /*contact*/,
-                                     JPH::CharacterContactSettings& settings) override {
-        settings.mCanPushCharacter = false;
-    }
 };
 
 } // namespace sim

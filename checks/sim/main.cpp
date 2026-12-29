@@ -12,6 +12,7 @@
 #include "common/scripts.h"
 #include "decay_checks.h"
 #include "dungeon/first.h"
+#include "edge_checks.h"
 #include "game/object_messages.h"
 #include "land/land.h"
 #include "object_checks.h"
@@ -61,7 +62,6 @@ struct Setup {
     sim::GroundSource ground;
     sim::PlacedSource nearby;
     Others others = {};
-    sim::Rules rules = {};
 };
 
 Setup make_dungeon_setup(world::Cell base) {
@@ -302,7 +302,7 @@ Journal make_reference_run(const Setup& setup, std::size_t ticks,
         }
         journal.inputs.push_back(input);
         journal.snapshots.push_back(simulation.save());
-        simulation.step(give_all_input(setup, input), setup.rules);
+        simulation.step(give_all_input(setup, input));
         journal.hashes.push_back(simulation.hash());
         count_sector(journal, in, simulation);
     }
@@ -341,7 +341,7 @@ Mismatches compare_far_away(const Setup& setup, const Journal& journal) {
     Mismatches mismatches;
     sim::Simulation simulation = make_simulation(setup);
     for (std::size_t tick = 0; tick < journal.inputs.size(); ++tick) {
-        simulation.step(give_all_input(setup, journal.inputs.at(tick)), setup.rules);
+        simulation.step(give_all_input(setup, journal.inputs.at(tick)));
         compare(mismatches, simulation, journal, tick);
     }
     return mismatches;
@@ -351,7 +351,7 @@ Mismatches compare_rollback(const Setup& setup, const Journal& journal) {
     Mismatches mismatches;
     sim::Simulation simulation = make_simulation(setup);
     for (std::size_t tick = 0; tick < journal.inputs.size(); ++tick) {
-        simulation.step(give_all_input(setup, journal.inputs.at(tick)), setup.rules);
+        simulation.step(give_all_input(setup, journal.inputs.at(tick)));
         compare(mismatches, simulation, journal, tick);
         if (tick % kRollbackEvery != 0 || tick < kRollbackTicks) {
             continue;
@@ -362,7 +362,7 @@ Mismatches compare_rollback(const Setup& setup, const Journal& journal) {
             continue;
         }
         for (std::size_t replayed = back_to; replayed <= tick; ++replayed) {
-            simulation.step(give_all_input(setup, journal.inputs.at(replayed)), setup.rules);
+            simulation.step(give_all_input(setup, journal.inputs.at(replayed)));
             compare(mismatches, simulation, journal, replayed);
         }
     }
@@ -380,7 +380,7 @@ Mismatches compare_from_snapshots(const Setup& setup, const Journal& journal) {
         }
         const std::size_t until = std::min(from + kNewSimulationTicks, journal.inputs.size());
         for (std::size_t tick = from; tick < until; ++tick) {
-            simulation.step(give_all_input(setup, journal.inputs.at(tick)), setup.rules);
+            simulation.step(give_all_input(setup, journal.inputs.at(tick)));
             compare(mismatches, simulation, journal, tick);
         }
     }
@@ -429,7 +429,7 @@ Mismatches compare_across_events(const Setup& setup, const Journal& journal,
         }
         const std::size_t until = std::min(event + kEitherSide, journal.inputs.size());
         for (std::size_t tick = from; tick < until; ++tick) {
-            simulation.step(give_all_input(setup, journal.inputs.at(tick)), setup.rules);
+            simulation.step(give_all_input(setup, journal.inputs.at(tick)));
             compare(mismatches, simulation, journal, tick);
         }
     }
@@ -555,12 +555,10 @@ Setup make_blocked_setup(world::Cell base) {
     setup.others.starts.push_back(
         world::add_offset(world::make_position(base + line), {0.3F, 0.0F, 0.0F}));
     setup.others.stand = true;
-    setup.rules.characters_collide = true;
     return setup;
 }
 
-// The first must stop without pushing the other, and walk through once
-// characters do not collide.
+// The first must stop without pushing the other.
 bool check_blocked_walk(const Journal& met) {
     const Setup here = make_blocked_setup(kCourseBase);
     bool good = report(
@@ -584,15 +582,6 @@ bool check_blocked_walk(const Journal& met) {
                      "{:.3f} m between them, and it was pushed {:.3f} m",
                      static_cast<double>(apart),
                      static_cast<double>(std::hypot(shoved.x, shoved.z)));
-        good = false;
-    }
-    for (int tick = 0; tick < 60; ++tick) {
-        simulation.step({{kWho, get_course_input(0)}});
-    }
-    if (world::get_offset(simulation.get_character(kWho).feet, stander.feet).x > -1.0F) {
-        std::println(
-            stderr,
-            "ersatsz-simcheck: a character did not walk through another with collisions off");
         good = false;
     }
     return good;
@@ -640,6 +629,18 @@ bool check_ids() {
         std::println(stderr, "ersatsz-simcheck: object ids are given out wrongly");
     }
     return good;
+}
+
+// Everything that is not a walk.
+bool check_parts() {
+    bool good = check_ids();
+    good = simcheck::check_moving_objects() && good;
+    good = simcheck::check_answers() && good;
+    good = simcheck::check_portals() && good;
+    good = simcheck::check_objects() && good;
+    good = simcheck::check_decay() && good;
+    good = simcheck::check_edges() && good;
+    return check_standing_on_turned() && good;
 }
 
 int run(std::size_t ticks) {
@@ -707,13 +708,7 @@ int run(std::size_t ticks) {
         std::println(stderr, "ersatsz-simcheck: the walk across the land failed");
         good = false;
     }
-    good = check_ids() && good;
-    good = simcheck::check_moving_objects() && good;
-    good = simcheck::check_answers() && good;
-    good = simcheck::check_portals() && good;
-    good = simcheck::check_objects() && good;
-    good = simcheck::check_decay() && good;
-    good = check_standing_on_turned() && check::count_failures() == 0 && good;
+    good = check_parts() && check::count_failures() == 0 && good;
     return good ? 0 : 1;
 }
 

@@ -29,9 +29,9 @@ constexpr std::uint64_t make_group_id(sim::ObjectId place, std::size_t index) {
     return (place.value << 16U) | index;
 }
 
-bool is_overlapping(const world::Area& area, world::Cell low, world::Cell high) {
-    const world::FlatCell end = area.low + area.size;
-    return area.low.x < high.x && low.x < end.x && area.low.z < high.z && low.z < end.z;
+// `high` is exclusive.
+world::Area make_area(world::Cell low, world::Cell high) {
+    return {.low = get_flat(low), .size = get_flat(high - low)};
 }
 
 world::Area get_area(const world::Piece& piece) {
@@ -338,7 +338,7 @@ std::vector<world::Sector> get_columns(const world::Area& area) {
          south <= world::divide_down(high.z - 1, world::kSectorCells); ++south) {
         for (std::int32_t east = world::divide_down(area.low.x, world::kSectorCells);
              east <= world::divide_down(high.x - 1, world::kSectorCells); ++east) {
-            columns.emplace_back(east, 0, south);
+            columns.push_back(world::wrap(world::Sector(east, 0, south)));
         }
     }
     std::ranges::sort(columns);
@@ -400,17 +400,12 @@ bool Places::load_area(world::Cell low, world::Cell high) {
         return false;
     }
     bool found_new = false;
-    for (std::int32_t south = world::divide_down(low.z, world::kSectorCells);
-         south <= world::divide_down(high.z - 1, world::kSectorCells); ++south) {
-        for (std::int32_t east = world::divide_down(low.x, world::kSectorCells);
-             east <= world::divide_down(high.x - 1, world::kSectorCells); ++east) {
-            const world::Sector column(east, 0, south);
-            if (!loaded_columns_.insert(column).second) {
-                continue;
-            }
-            for (const sim::ObjectId id : storage_->get_ids(column)) {
-                found_new = (find(id) == nullptr && find_or_load(id) != nullptr) || found_new;
-            }
+    for (const world::Sector column : get_columns(make_area(low, high))) {
+        if (!loaded_columns_.insert(column).second) {
+            continue;
+        }
+        for (const sim::ObjectId id : storage_->get_ids(column)) {
+            found_new = (find(id) == nullptr && find_or_load(id) != nullptr) || found_new;
         }
     }
     return found_new;
@@ -418,14 +413,10 @@ bool Places::load_area(world::Cell low, world::Cell high) {
 
 std::vector<const KnownPlace*> Places::find_in_area(world::Cell low, world::Cell high) const {
     std::vector<sim::ObjectId> ids;
-    for (std::int32_t south = world::divide_down(low.z, world::kSectorCells);
-         south <= world::divide_down(high.z - 1, world::kSectorCells); ++south) {
-        for (std::int32_t east = world::divide_down(low.x, world::kSectorCells);
-             east <= world::divide_down(high.x - 1, world::kSectorCells); ++east) {
-            if (const auto places = ids_by_column_.find({east, 0, south});
-                places != ids_by_column_.end()) {
-                ids.insert(ids.end(), places->second.begin(), places->second.end());
-            }
+    const world::Area area = make_area(low, high);
+    for (const world::Sector column : get_columns(area)) {
+        if (const auto places = ids_by_column_.find(column); places != ids_by_column_.end()) {
+            ids.insert(ids.end(), places->second.begin(), places->second.end());
         }
     }
     std::ranges::sort(ids);
@@ -434,7 +425,7 @@ std::vector<const KnownPlace*> Places::find_in_area(world::Cell low, world::Cell
     std::vector<const KnownPlace*> places;
     for (const sim::ObjectId id : ids) {
         const KnownPlace& place = places_.at(id);
-        if (is_overlapping(place.placement.area, low, high)) {
+        if (is_overlapping(place.placement.area, area)) {
             places.push_back(&place);
         }
     }
@@ -449,7 +440,7 @@ std::vector<const Place::Group*> Places::find_groups_in_area(world::Cell low,
             continue;
         }
         for (const Place::Group& group : place->made->groups) {
-            if (is_overlapping(group.area, low, high)) {
+            if (is_overlapping(group.area, make_area(low, high))) {
                 groups.push_back(&group);
             }
         }

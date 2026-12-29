@@ -73,7 +73,7 @@ void drop(sim::Simulation& simulation, sim::CharacterId who, sim::ObjectId objec
 
 // Without the characters.
 std::vector<sim::ObjectInfo> get_balls(const sim::Simulation& simulation) {
-    std::vector<sim::ObjectInfo> balls = simulation.get_objects();
+    std::vector<sim::ObjectInfo> balls = simulation.get_objects().collect_infos();
     std::erase_if(balls, [](const sim::ObjectInfo& each) { return sim::is_character(each.id); });
     return balls;
 }
@@ -164,7 +164,7 @@ void check_resting_columns(Expect& expect) {
     };
     run_ticks(simulation, 2);
     const std::vector<sim::ObjectInfo> near = get_balls(simulation);
-    const std::vector<sim::ColumnContents> columns = simulation.get_column_contents();
+    const std::vector<sim::ColumnContents> columns = simulation.get_objects().get_column_contents();
     put_at(simulation, far);
     expect(near.size() == 1 && columns.size() == 1 && get_balls(simulation).empty(),
            "a column does not go to rest with nobody near");

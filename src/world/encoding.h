@@ -13,8 +13,10 @@ namespace world {
 [[nodiscard]] record::Value encode(const FlatCell& cell);
 [[nodiscard]] bool decode(const record::Value& value, FlatCell& cell);
 [[nodiscard]] record::Value encode(const Sector& sector);
+// Refuses a sector without an id.
 [[nodiscard]] bool decode(const record::Value& value, Sector& sector);
 [[nodiscard]] record::Value encode(const Vec3& vector);
+// Refuses a vector that is not usable, as a machine that sends one may want.
 [[nodiscard]] bool decode(const record::Value& value, Vec3& vector);
 
 template <typename Fields> void describe(Fields& fields, Position& position) {

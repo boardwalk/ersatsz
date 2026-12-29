@@ -154,7 +154,7 @@ bool check_low_body(const std::vector<world::Piece>& floor, const world::Positio
     });
     float highest = 0.0F;
     for (int tick = 0; tick < 60; ++tick) {
-        simulation.step({{kWho, sim::make_push_input(1.0F, 0.0F)}}, {.characters_collide = true});
+        simulation.step({{kWho, sim::make_push_input(1.0F, 0.0F)}});
         const world::Position feet = simulation.get_character(kWho).feet;
         highest = std::max(highest, world::get_offset(at, feet).y);
     }
@@ -261,7 +261,7 @@ bool check_pile(const std::vector<world::Piece>& floor, const world::Position& a
     add(kWho, {}, {-1.0F, 0.0F, 0.0F});
     add(kOther, {-0.5F, 1.0F, 0.0F}, {0.0F, 0.0F, -1.0F});
     for (int tick = 0; tick < 120; ++tick) {
-        simulation.step({}, {.characters_collide = true});
+        simulation.step({});
     }
     const float low = world::get_offset(at, simulation.get_character(kWho).feet).y;
     const float high = world::get_offset(at, simulation.get_character(kOther).feet).y;
@@ -287,7 +287,7 @@ bool check_longest_tick() {
     simulation.add_character(kWho, world::add_offset(top, {0.0F, 100.0F, 0.0F}));
     float fastest = 0.0F;
     for (std::uint64_t tick = 0; tick < slowest.convert_to_ticks(5.0); ++tick) {
-        simulation.step({}, {});
+        simulation.step({});
         fastest = std::max(fastest, -simulation.get_character(kWho).velocity.y);
     }
     const float above = world::get_offset(top, simulation.get_character(kWho).feet).y;

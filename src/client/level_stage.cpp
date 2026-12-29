@@ -183,7 +183,8 @@ public:
 
     [[nodiscard]] record::Value read_object_value(std::uint64_t object,
                                                   std::string_view name) const override {
-        const sim::Value* value = state_.connection->get_simulation().get_value({object}, name);
+        const sim::Value* value =
+            state_.connection->get_simulation().get_objects().get_value({object}, name);
         if (value == nullptr) {
             return {};
         }
@@ -275,7 +276,7 @@ public:
         }
         // After the seats, which look for the portal that a character has just
         // gone through. It may be gone by now.
-        state_.portals = state_.connection->get_simulation().get_portals();
+        state_.portals = state_.connection->get_simulation().get_objects().get_portals();
         update_other_characters();
         state_.looks.update(state_.connection->get_simulation());
         state_.lying_objects.update_tick(state_.connection->get_simulation(), state_.looks);
@@ -403,7 +404,7 @@ private:
                 add(id);
             }
         }
-        for (const sim::ObjectInfo& object : simulation.get_objects()) {
+        for (const sim::ObjectInfo& object : simulation.get_objects().collect_infos()) {
             if (!sim::is_character(object.id) && simulation.has_character(object.id)) {
                 add(object.id);
             }

@@ -46,7 +46,7 @@ record::Value encode(const Sector& sector) {
 }
 
 bool decode(const record::Value& value, Sector& sector) {
-    return read_triple(value, sector.x, sector.y, sector.z);
+    return read_triple(value, sector.x, sector.y, sector.z) && has_id(sector);
 }
 
 record::Value encode(const Vec3& vector) {
@@ -54,7 +54,7 @@ record::Value encode(const Vec3& vector) {
 }
 
 bool decode(const record::Value& value, Vec3& vector) {
-    return read_triple(value, vector.x, vector.y, vector.z);
+    return read_triple(value, vector.x, vector.y, vector.z) && is_usable(vector);
 }
 
 } // namespace world

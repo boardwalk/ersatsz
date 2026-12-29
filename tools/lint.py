@@ -31,7 +31,7 @@ def list_shaders() -> list[str]:
 SESSION_FILES = ["src/session/*.h", "src/session/*.cpp", "src/client/host_connection.*", "src/client/tape.*"]
 SEAM_HEADERS = {"game/seam.h", "game/simulation_types.h", "game/encoding.h"}
 SEAM_NAMES = {
-    "Input", "Inputs", "Rules", "Snapshot", "Entity", "Simulation", "Runtime",
+    "Input", "Inputs", "Snapshot", "Entity", "Simulation", "Runtime",
     "PartId", "Part", "get_part", "merge_inputs", "predict_input", "make_sample_input", "Change",
     "FollowerWorld",
     "create_follower_world", "prepare_follower_world", "can_encode", "MessageRestorer", "encode", "decode",

@@ -38,10 +38,6 @@ namespace sim {
 // Bodies in one partition.
 inline constexpr JPH::uint kMostBodies = 8192;
 
-[[nodiscard]] inline world::Sector get_column(world::Sector sector) {
-    return {sector.x, 0, sector.z};
-}
-
 struct Character {
     ObjectId id;
     JPH::Ref<JPH::CharacterVirtual> body;
@@ -79,7 +75,6 @@ struct CharacterTransfer {
 struct CharacterMotion {
     ObjectId id;
     world::Position feet;
-    world::Vec3 velocity;
     std::optional<Capsule> capsule; // in place of the upright one
 };
 
@@ -322,20 +317,17 @@ public:
             motions.push_back({
                 .id = character.id,
                 .feet = get_feet(character),
-                .velocity = convert_from_jolt(character.body->GetLinearVelocity()),
                 .capsule = read_body_capsule(objects, character.id),
             });
         }
     }
 
-    // Makes characters here collide with those in this column and the next
-    // ones. With no `motions`, they do not collide.
-    void set_nearby_characters(const std::vector<const CharacterMotion*>* motions) {
+    // Makes characters here collide with those in this column and the ones beside it.
+    void set_nearby_characters(const std::vector<const CharacterMotion*>& motions) {
         nearby_characters_.characters.clear();
         std::map<ObjectId, JPH::Ref<JPH::CharacterVirtual>> bodies;
         nearby_characters_.reshaped.clear();
-        for (const CharacterMotion* each :
-             motions != nullptr ? *motions : std::vector<const CharacterMotion*>()) {
+        for (const CharacterMotion* each : motions) {
             const CharacterMotion& other = *each;
             const JPH::Vec3 position = convert_to_jolt(world::get_offset(origin_, other.feet));
             const auto found = nearby_bodies_.find(other.id);
@@ -352,15 +344,18 @@ public:
                 nearby_characters_.reshaped.insert(body->GetID());
             }
             body->SetPosition(position);
-            body->SetLinearVelocity(convert_to_jolt(other.velocity));
-            nearby_characters_.characters.push_back(body.GetPtr());
+            // They never have a velocity, so that nobody is pushed. Only an overlap moves them
+            // apart.
+            nearby_characters_.characters.push_back({
+                .body = body.GetPtr(),
+                .bounds = body->GetShape()->GetWorldSpaceBounds(
+                    body->GetCenterOfMassTransform().ToMat44(), JPH::Vec3::sOne()),
+            });
             bodies.emplace(other.id, std::move(body));
         }
         nearby_bodies_ = std::move(bodies);
         for (const Character& character : characters_) {
-            character.body->SetCharacterVsCharacterCollision(
-                motions != nullptr ? &nearby_characters_ : nullptr);
-            character.body->SetListener(motions != nullptr ? &no_push_listener_ : nullptr);
+            character.body->SetCharacterVsCharacterCollision(&nearby_characters_);
         }
     }
 
@@ -508,7 +503,7 @@ public:
     void take_transfers(std::vector<CharacterTransfer>& transfers) {
         for (Character& character : characters_) {
             const world::Position position = character.travel_exit.value_or(get_feet(character));
-            if (get_column(position.sector) != column_) {
+            if (get_column(position) != column_) {
                 transfers.push_back({
                     .id = character.id,
                     .held_controls = character.held_controls,
@@ -753,7 +748,7 @@ private:
 
     void put_at_exit(Character& character, const world::Position& exit, float turn) const {
         character.travel_turn = turn;
-        if (get_column(exit.sector) != column_) {
+        if (get_column(exit) != column_) {
             character.travel_exit = exit;
             return;
         }
@@ -775,7 +770,6 @@ private:
     // Copies of the characters nearby, as they were when the tick began.
     std::map<ObjectId, JPH::Ref<JPH::CharacterVirtual>> nearby_bodies_;
     NearbyCharacters nearby_characters_;
-    NoPushListener no_push_listener_;
 
     // The chunks that have ground now, and what they were around when last looked at.
     std::set<std::int32_t> slots_;

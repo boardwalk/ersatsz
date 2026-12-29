@@ -31,7 +31,7 @@ A `TickUpdate` covers only the parts that the client holds. It is applied in thi
 3. `full_parts`: replace these parts completely. They are new to the client, or a change to them also involved a part that it does not hold.
 4. `empty_parts`: start holding these parts, which have nothing in them yet.
 5. `start_changes`: apply what the host changed as the tick began, such as columns that woke and ids that were granted.
-6. Step the simulation with `inputs` and `rules`. The update has only the inputs and rules that differ from the tick before, and the client keeps the rest (`Replica`). A character that comes into the client's parts is told whole.
+6. Step the simulation with `inputs`. The update has only the inputs that differ from the tick before, and the client keeps the rest (`Replica`). A character that comes into the client's parts is told whole.
 7. `full_parts_after`: replace these parts, because something entered them from a part that the client does not hold.
 8. Compare with `hash`, which covers the parts held. A difference is always a bug.
 

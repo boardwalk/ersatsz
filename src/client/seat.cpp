@@ -236,11 +236,11 @@ interface::Inventory Seat::get_inventory() const {
         return inventory;
     }
     if (const std::optional<sim::ObjectId> faced = find_usable_object()) {
-        const std::vector<sim::ObjectInfo> all = simulation.get_objects();
+        const std::vector<sim::ObjectInfo> all = simulation.get_objects().collect_infos();
         const auto found = std::ranges::find(all, *faced, &sim::ObjectInfo::id);
         inventory.before = found != all.end() ? std::string(found->kind) : "";
     }
-    for (const sim::Object& object : simulation.copy_held_objects(character_id_)) {
+    for (const sim::Object& object : simulation.get_objects().copy_held_objects(character_id_)) {
         // Skip what is inside a held object.
         if (object.owner != character_id_) {
             continue;

@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -20,8 +21,7 @@ namespace sim {
 class StateHasher;
 struct Surroundings;
 
-// `owner` is zero if it lies in the world. A held object has no position of
-// its own.
+// `owner` is zero if it lies in the world. A held object has no position.
 struct Object {
     ObjectId id;
     std::string kind;
@@ -153,8 +153,7 @@ public:
     // For a new object that the host adds with load_column. Followers never call it.
     [[nodiscard]] ObjectId take_id();
 
-    // The columns that will be awake in the next tick.
-    [[nodiscard]] std::set<world::Sector> find_waking_columns() const;
+    [[nodiscard]] std::vector<world::Sector> find_waking_columns() const;
 
     [[nodiscard]] std::vector<world::Sector> get_occupied_columns() const;
     [[nodiscard]] ColumnObjects save_column(world::Sector column) const;
@@ -163,7 +162,7 @@ public:
     void drop_column(world::Sector column);
     void add_column_to_hash(StateHasher& hasher, world::Sector column) const;
 
-    // Sent by the last tick's turns, in order.
+    // Sent by scripts in the last tick, in order, for the host to handle.
     [[nodiscard]] const std::vector<Message>& get_world_messages() const {
         return world_messages_;
     }
@@ -203,6 +202,7 @@ public:
 
     // In this column and the ones next to it.
     [[nodiscard]] Surroundings find_surroundings(world::Sector column) const;
+    // Lowest id first.
     [[nodiscard]] std::vector<world::Portal> get_portals() const;
 
     // The awake lying objects with this value set to true, lowest id first.
@@ -212,8 +212,7 @@ public:
     // Turns the way an object faces, and counts the journey in kTravels.
     void apply_travel(ObjectId id, float turn);
 
-    // Held objects have no position here.
-    [[nodiscard]] std::vector<ObjectInfo> get_objects() const;
+    [[nodiscard]] std::vector<ObjectInfo> collect_infos() const;
     [[nodiscard]] std::vector<ObjectInfo> get_held_objects(ObjectId holder) const;
     [[nodiscard]] const Value* get_value(ObjectId id, std::string_view name) const;
     [[nodiscard]] const Values* get_values(ObjectId id) const;
@@ -256,11 +255,13 @@ private:
     struct WorldMessage {
         Message message;
     };
-    using Requests =
-        std::vector<std::variant<SetValue, Give, Destroy, Object, ObjectMessage, WorldMessage>>;
+    using Request = std::variant<SetValue, Give, Destroy, Object, ObjectMessage, WorldMessage>;
+    using Requests = std::vector<Request>;
     // The changes that one turn asked for, in order.
     struct TurnRequests {
         world::Sector column;
+        // The turn of an object that another one uses.
+        bool is_used = false;
         Requests requests;
     };
     // Both have a case for each type of request.
@@ -278,8 +279,11 @@ private:
     [[nodiscard]] bool is_over(ObjectId id, world::Sector column) const;
     [[nodiscard]] std::optional<world::Sector> find_column(ObjectId id) const;
     [[nodiscard]] bool is_within_reach(world::Sector column, ObjectId id) const;
-    // Returns true at any depth.
-    [[nodiscard]] bool has_inside(ObjectId holder, ObjectId id) const;
+    // Returns false if `holder` is `id`, or inside it, or destroyed, once the earlier
+    // requests of the same turn are done.
+    [[nodiscard]] bool can_put_inside(std::span<const Request> earlier, ObjectId id,
+                                      ObjectId holder) const;
+    [[nodiscard]] bool is_awake(world::Sector column) const;
     // Also true for the column itself.
     [[nodiscard]] bool is_awake_beside(world::Sector column, world::Sector other) const;
     [[nodiscard]] bool can_apply(const TurnRequests& turn) const;
@@ -307,7 +311,6 @@ private:
     ColumnStorage* storage_;
     std::map<world::Sector, Column> columns_;
     std::map<ObjectId, world::Sector> column_of_object_;
-    // By holder.
     std::map<ObjectId, std::vector<Object>> held_;
     std::map<ObjectId, ObjectId> holders_;
     IdAllocator allocator_;
@@ -318,7 +321,7 @@ private:
     // The rest is for the current tick.
     WorldClock clock_;
     timing::Tick tick_;
-    std::set<world::Sector> awake_;
+    std::vector<world::Sector> awake_; // sorted
     std::map<ObjectId, std::vector<Message>> object_inboxes_;
     std::map<ObjectId, std::vector<Message>> request_inboxes_;
     std::map<world::Sector, std::vector<Message>> partition_inboxes_;

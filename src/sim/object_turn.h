@@ -15,10 +15,6 @@
 // docs/simulation.md explains turns.
 namespace sim {
 
-[[nodiscard]] inline world::Sector get_column(const world::Position& place) {
-    return {place.sector.x, 0, place.sector.z};
-}
-
 [[nodiscard]] inline float get_length(world::Vec3 metres) {
     return std::sqrt((metres.x * metres.x) + (metres.y * metres.y) + (metres.z * metres.z));
 }
@@ -36,7 +32,7 @@ public:
           ids_column_(user_column.value_or(column)), is_used_(user_column.has_value()),
           self_object_(self), self_(self != nullptr ? self->id : ObjectId()), place_(place),
           asked_(turns.size()) {
-        turns_.push_back({.column = column, .requests = {}});
+        turns_.push_back({.column = column, .is_used = is_used_, .requests = {}});
     }
 
     [[nodiscard]] ObjectId get_self() const override {
@@ -99,16 +95,13 @@ public:
             }
         };
         // Only its own column and those beside it, however many others are awake.
-        for (std::int32_t south = column_.z - 1; south <= column_.z + 1; ++south) {
-            for (std::int32_t east = column_.x - 1; east <= column_.x + 1; ++east) {
-                const world::Sector column{east, 0, south};
-                const auto found = objects_.columns_.find(column);
-                if (found == objects_.columns_.end() || !objects_.awake_.contains(column)) {
-                    continue;
-                }
-                for (const Object& object : found->second.objects) {
-                    add_if_near(object.id, object.position);
-                }
+        for (const world::Sector column : world::get_columns_around(column_)) {
+            const auto found = objects_.columns_.find(column);
+            if (found == objects_.columns_.end() || !objects_.is_awake(column)) {
+                continue;
+            }
+            for (const Object& object : found->second.objects) {
+                add_if_near(object.id, object.position);
             }
         }
         std::ranges::sort(ids);
@@ -157,8 +150,9 @@ public:
         return find_body();
     }
     [[nodiscard]] const Solids* get_solids() const override {
-        return objects_.bodies_ != nullptr && !is_used_ ? objects_.bodies_->find_solids(self_)
-                                                        : nullptr;
+        return objects_.bodies_ != nullptr && !is_used_
+                   ? objects_.bodies_->find_solids(self_, column_)
+                   : nullptr;
     }
 
     [[nodiscard]] std::optional<float> get_use_reach(ObjectId id) const override {
@@ -188,8 +182,16 @@ public:
         get_changes().emplace_back(Give{.id = id, .destination = destination});
     }
 
+    [[nodiscard]] bool has_kind(std::string_view kind) const override {
+        return objects_.kinds_->by_name.contains(kind);
+    }
+
+    [[nodiscard]] bool can_put_inside(ObjectId id, ObjectId holder) const override {
+        return objects_.can_put_inside(get_changes(), id, holder);
+    }
+
     ObjectId make(std::string_view kind, const Destination& destination, Values values) override {
-        if (!objects_.kinds_->by_name.contains(kind)) {
+        if (!has_kind(kind)) {
             return {};
         }
         // Another thread may be taking the turns of a used object's own column, so

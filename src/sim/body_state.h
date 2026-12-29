@@ -13,6 +13,7 @@ namespace sim {
 
 [[nodiscard]] record::Bytes save_body(const JPH::CharacterVirtual& body);
 // Returns false if the saved state is too short.
+// `body` must be new. Returns false if the state is damaged.
 [[nodiscard]] bool restore_body(JPH::CharacterVirtual& body, const record::Bytes& saved);
 // Hashes the bytes that save_body() returns, without saving them.
 void add_to_hash(StateHasher& hasher, const JPH::CharacterVirtual& body);

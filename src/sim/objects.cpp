@@ -8,7 +8,6 @@
 #include "world/level.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <functional>
@@ -94,23 +93,40 @@ ObjectId Objects::take_id() {
     return range.first;
 }
 
-std::set<world::Sector> Objects::find_waking_columns() const {
-    std::set<world::Sector> awake;
+namespace {
+
+void remove_repeats(std::vector<world::Sector>& columns) {
+    std::ranges::sort(columns);
+    const auto repeats = std::ranges::unique(columns);
+    columns.erase(repeats.begin(), repeats.end());
+}
+
+} // namespace
+
+std::vector<world::Sector> Objects::find_waking_columns() const {
+    std::vector<world::Sector> centers;
     // Characters have the lowest ids.
     for (const auto& [id, center] : column_of_object_) {
         if (!is_character(id)) {
             break;
         }
-        for (std::int32_t south = -1; south <= 1; ++south) {
-            for (std::int32_t east = -1; east <= 1; ++east) {
-                awake.insert({center.x + east, 0, center.z + south});
-            }
-        }
+        centers.push_back(center);
+    }
+    remove_repeats(centers);
+    std::vector<world::Sector> awake;
+    awake.reserve(centers.size() * 9);
+    for (const world::Sector center : centers) {
+        awake.append_range(world::get_columns_around(center));
     }
     for (const ColumnMessage& message : column_messages_) {
-        awake.insert(message.column);
+        awake.push_back(message.column);
     }
+    remove_repeats(awake);
     return awake;
+}
+
+bool Objects::is_awake(world::Sector column) const {
+    return std::ranges::binary_search(awake_, column);
 }
 
 std::vector<world::Sector> Objects::get_occupied_columns() const {
@@ -146,17 +162,9 @@ std::optional<world::Sector> Objects::find_column(ObjectId id) const {
     return position != nullptr ? std::optional(get_column(*position)) : std::nullopt;
 }
 
-namespace {
-
-bool is_same_or_beside(world::Sector column, world::Sector other) {
-    return std::abs(column.x - other.x) <= 1 && std::abs(column.z - other.z) <= 1;
-}
-
-} // namespace
-
 bool Objects::is_within_reach(world::Sector column, ObjectId id) const {
     const std::optional<world::Sector> found = find_column(id);
-    return found && is_same_or_beside(column, *found);
+    return found && world::is_same_or_beside(column, *found);
 }
 
 Objects::ColumnView Objects::find_column_state(world::Sector column) const {
@@ -223,7 +231,7 @@ void Objects::drop_column(world::Sector column) {
         }
         columns_.erase(found);
     }
-    awake_.erase(column);
+    std::erase(awake_, column);
 }
 
 void Objects::restore_column(ColumnObjects saved) {
@@ -237,7 +245,7 @@ void Objects::restore_column(ColumnObjects saved) {
     restored.values = std::move(saved.values);
     // Only awake columns have ids.
     if (!saved.ids.empty()) {
-        awake_.insert(saved.column);
+        awake_.insert(std::ranges::lower_bound(awake_, saved.column), saved.column);
     }
     restored.ids.restore(std::move(saved.ids));
     for (Object& each : saved.objects) {
@@ -265,7 +273,7 @@ void Objects::unload_column(world::Sector column) {
     }
     allocator_.release(columns_.at(column).ids.take_all());
     columns_.erase(column);
-    const bool was_awake = awake_.contains(column);
+    const bool was_awake = is_awake(column);
     if (was_awake || !contents.objects.empty()) {
         storage_->save(std::move(contents), was_awake);
     }
@@ -484,19 +492,8 @@ bool Objects::is_present(ObjectId id) const {
     return found != nullptr && find_position(*found) != nullptr;
 }
 
-bool Objects::has_inside(ObjectId holder, ObjectId id) const {
-    for (const Object* current = find_object(id); current != nullptr && current->owner;
-         current = find_object(current->owner)) {
-        if (current->owner == holder) {
-            return true;
-        }
-    }
-    return false;
-}
-
 bool Objects::is_awake_beside(world::Sector column, world::Sector other) const {
-    return std::abs(column.x - other.x) <= 1 && std::abs(column.z - other.z) <= 1 &&
-           awake_.contains(other);
+    return world::is_same_or_beside(column, other) && is_awake(other);
 }
 
 void Objects::insert(Object object) {
@@ -558,131 +555,10 @@ void Objects::remove_cycles() {
     }
 }
 
-// A turn may only change objects near it that no earlier turn has changed.
-struct Objects::RequestChecker {
-    const Objects& objects;
-    world::Sector column;
-    // Objects that the turn makes can hold ones that it makes later.
-    std::vector<ObjectId> created;
-
-    bool operator()(const SetValue& set) const {
-        return !set.id || can_change(set.id);
-    }
-    bool operator()(const Give& give) const {
-        if (!can_move(give.id)) {
-            return false;
-        }
-        if (const ObjectId* to = std::get_if<ObjectId>(&give.destination)) {
-            return *to != give.id && can_hold(*to) && !objects.has_inside(give.id, *to);
-        }
-        return is_near(std::get<world::Position>(give.destination));
-    }
-    bool operator()(const Destroy& destroyed) const {
-        return can_move(destroyed.id);
-    }
-    bool operator()(const Object& object) {
-        const bool allowed = object.owner ? can_hold(object.owner) : is_near(object.position);
-        created.push_back(object.id);
-        return allowed;
-    }
-    // Messages are always allowed.
-    bool operator()(const ObjectMessage& /*message*/) const {
-        return true;
-    }
-    bool operator()(const WorldMessage& /*message*/) const {
-        return true;
-    }
-
-    [[nodiscard]] bool can_change(ObjectId id) const {
-        return objects.find_object(id) != nullptr && objects.is_present(id) &&
-               !objects.changed_.contains(id) && objects.is_within_reach(column, id);
-    }
-    // Only the host takes a player's character out of the world.
-    [[nodiscard]] bool can_move(ObjectId id) const {
-        return can_change(id) && !is_character(id);
-    }
-    [[nodiscard]] bool can_hold(ObjectId id) const {
-        return (objects.is_present(id) && objects.is_within_reach(column, id)) ||
-               std::ranges::contains(created, id);
-    }
-    [[nodiscard]] bool is_near(const world::Position& position) const {
-        return is_same_or_beside(column, get_column(world::normalize(position)));
-    }
-};
-
-bool Objects::can_apply(const TurnRequests& turn) const {
-    RequestChecker checker{.objects = *this, .column = turn.column, .created = {}};
-    return std::ranges::all_of(turn.requests,
-                               [&](const auto& step) { return std::visit(checker, step); });
-}
-
-void Objects::give(const Give& given) {
-    // The same turn may have destroyed it already.
-    if (find_object(given.id) == nullptr) {
-        return;
-    }
-    Object object = take(given.id);
-    if (const world::Position* position = std::get_if<world::Position>(&given.destination)) {
-        object.owner = {};
-        object.position = world::normalize(*position);
-        const Kind* kind = find_kind(object);
-        const double stays = kind != nullptr ? kind->get_decay_time(object.values) : kDecayTime;
-        set_value(object.values, kDecaysAt, clock_.get_time(tick_) + stays);
-    } else {
-        object.owner = std::get<ObjectId>(given.destination);
-        object.position = {};
-        object.velocity = {};
-        set_value(object.values, kDecaysAt, {});
-    }
-    insert(std::move(object));
-    changed_.insert(given.id);
-}
-
-struct Objects::RequestApplier {
-    Objects& objects;
-    world::Sector column;
-
-    void operator()(SetValue& set) const {
-        if (!set.id) {
-            set_value(objects.columns_[column].values, set.name, std::move(set.value));
-        } else if (Object* found = objects.find_object(set.id)) {
-            set_value(found->values, set.name, std::move(set.value));
-            objects.changed_.insert(set.id);
-        }
-    }
-    void operator()(const Give& given) const {
-        objects.give(given);
-    }
-    void operator()(const Destroy& destroyed) const {
-        objects.destroy(destroyed.id);
-        objects.changed_.insert(destroyed.id);
-    }
-    void operator()(Object& created) const {
-        objects.insert(std::move(created));
-    }
-    void operator()(ObjectMessage& message) const {
-        if (const std::optional<world::Sector> to = objects.find_column(message.to);
-            to && *to != column) {
-            objects.crossings_.emplace_back(column, *to);
-        }
-        objects.sent_messages_.push_back(std::move(message));
-    }
-    void operator()(WorldMessage& sent) const {
-        objects.world_messages_.push_back(std::move(sent.message));
-    }
-};
-
-void Objects::apply(TurnRequests turn) {
-    const RequestApplier applier{.objects = *this, .column = turn.column};
-    for (auto& step : turn.requests) {
-        std::visit(applier, step);
-    }
-}
-
 void Objects::begin_tick() {
     crossings_.clear();
     world_messages_.clear();
-    std::set<world::Sector> awake = find_waking_columns();
+    std::vector<world::Sector> awake = find_waking_columns();
     partition_inboxes_.clear();
     for (ColumnMessage& message : std::exchange(column_messages_, {})) {
         partition_inboxes_[message.column].push_back(std::move(message.message));
@@ -691,7 +567,7 @@ void Objects::begin_tick() {
     // out the same ids.
     std::vector<world::Sector> to_unload;
     for (const auto& [column, each] : columns_) {
-        if (!awake.contains(column)) {
+        if (!std::ranges::binary_search(awake, column)) {
             to_unload.push_back(column);
         }
     }
@@ -699,7 +575,7 @@ void Objects::begin_tick() {
         unload_column(column);
     }
     for (const world::Sector column : awake) {
-        if (!awake_.contains(column)) {
+        if (!is_awake(column)) {
             ColumnContents contents = storage_->load(column);
             if (!contents.values.empty() || !contents.objects.empty()) {
                 contents.column = column;
@@ -778,8 +654,7 @@ void Objects::remove_decayed() {
     std::vector<ObjectId> decayed;
     for (const world::Sector column : awake_) {
         for (const Object& object : columns_[column].objects) {
-            const Value* value = find_value(object.values, kDecaysAt);
-            const double* at = value != nullptr ? std::get_if<double>(value) : nullptr;
+            const auto* at = std::get_if<double>(find_value(object.values, kDecaysAt));
             if (at != nullptr && *at <= now && !is_character(object.id)) {
                 decayed.push_back(object.id);
             }
@@ -792,6 +667,9 @@ void Objects::remove_decayed() {
 
 void Objects::end_tick() {
     changed_.clear();
+    // Being used comes before what an object does by itself, or a press of the button
+    // would sometimes do nothing.
+    std::ranges::stable_partition(turns_, &TurnRequests::is_used);
     for (TurnRequests& turn : std::exchange(turns_, {})) {
         if (can_apply(turn)) {
             apply(std::move(turn));
@@ -839,13 +717,11 @@ void Objects::apply_travel(ObjectId id, float turn) {
         return;
     }
     for (const std::string_view name : {kFacing, kBodyFrom, kBodyTo}) {
-        const Value* value = find_value(found->values, name);
-        if (const auto* way = value != nullptr ? std::get_if<world::Vec3>(value) : nullptr) {
+        if (const auto* way = std::get_if<world::Vec3>(find_value(found->values, name))) {
             sim::set_value(found->values, name, world::rotate_around_up(*way, turn));
         }
     }
-    const Value* before = find_value(found->values, kTravels);
-    const double* count = before != nullptr ? std::get_if<double>(before) : nullptr;
+    const auto* count = std::get_if<double>(find_value(found->values, kTravels));
     sim::set_value(found->values, kTravels, (count != nullptr ? *count : 0.0) + 1.0);
 }
 
@@ -868,15 +744,13 @@ void Objects::update_motion(ObjectId id, const world::Position& position, world:
 
 Surroundings Objects::find_surroundings(world::Sector column) const {
     std::vector<const Object*> nearby;
-    for (std::int32_t south = -1; south <= 1; ++south) {
-        for (std::int32_t east = -1; east <= 1; ++east) {
-            const auto found = columns_.find({column.x + east, 0, column.z + south});
-            if (found == columns_.end()) {
-                continue;
-            }
-            for (const Object& object : found->second.objects) {
-                nearby.push_back(&object);
-            }
+    for (const world::Sector beside : world::get_columns_around(column)) {
+        const auto found = columns_.find(beside);
+        if (found == columns_.end()) {
+            continue;
+        }
+        for (const Object& object : found->second.objects) {
+            nearby.push_back(&object);
         }
     }
     return find_surroundings_among(std::move(nearby));
@@ -909,7 +783,7 @@ ObjectInfo make_info(const Object& object) {
 
 } // namespace
 
-std::vector<ObjectInfo> Objects::get_objects() const {
+std::vector<ObjectInfo> Objects::collect_infos() const {
     std::vector<ObjectInfo> infos;
     for (const auto& [column, contents] : columns_) {
         infos.append_range(contents.objects | std::views::transform(make_info));
@@ -973,9 +847,10 @@ void Objects::restore(const ObjectsState& state) {
         restored.values = column.values;
         restored.ids.restore(column.ids);
         if (!column.ids.empty()) {
-            awake_.insert(column.column);
+            awake_.push_back(column.column);
         }
     }
+    remove_repeats(awake_);
     remove_cycles();
     object_messages_ = state.object_messages;
     column_messages_ = state.column_messages;

@@ -33,7 +33,7 @@ public:
     // Returns false if the change does not fit this world.
     [[nodiscard]] bool apply_change(const Change& change);
 
-    void step(const Inputs& inputs, const Rules& rules);
+    void step(const Inputs& inputs);
 
     // Empties the simulation.
     void reset_to_tick(timing::Tick tick);

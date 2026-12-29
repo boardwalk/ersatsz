@@ -34,8 +34,8 @@ struct Input {
 };
 
 // Limits on what another machine may send.
-inline constexpr std::size_t kMaxControls = 64;
-inline constexpr std::size_t kMaxControlName = 32;
+inline constexpr std::size_t kMaxControls = 24;
+inline constexpr std::size_t kMaxControlName = 16;
 
 [[nodiscard]] inline const Control* find_control(const Input& input, std::string_view name) {
     const auto found = std::ranges::lower_bound(input.controls, name, {}, &Control::name);

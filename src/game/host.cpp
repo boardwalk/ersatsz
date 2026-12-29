@@ -454,10 +454,6 @@ void Host::add_inputs(Inputs& inputs) {
     }
 }
 
-Rules Host::get_rules() const {
-    return {.characters_collide = true};
-}
-
 // Players' trails are updated once a second.
 void Host::finish_tick() {
     handle_rule_messages();
@@ -540,10 +536,8 @@ ColumnGroups find_groups(const std::vector<PartId>& awake) {
         join(first, group);
         for (std::size_t next = 0; next < group.size(); ++next) {
             const PartId from = group[next];
-            for (std::int32_t south = -1; south <= 1; ++south) {
-                for (std::int32_t east = -1; east <= 1; ++east) {
-                    join({from.x + east, 0, from.z + south}, group);
-                }
+            for (const PartId beside : world::get_columns_around(from)) {
+                join(beside, group);
             }
         }
     }
@@ -555,9 +549,8 @@ void add_groups_through_portals(const std::vector<world::Portal>& portals, PartI
                                 const std::map<PartId, std::size_t>& group_of,
                                 std::set<std::size_t>& groups) {
     for (const world::Portal& portal : portals) {
-        const PartId at = get_column(portal.position);
         const auto far = group_of.find(get_column(portal.to));
-        if (std::abs(at.x - column.x) <= 1 && std::abs(at.z - column.z) <= 1 &&
+        if (world::is_same_or_beside(column, get_column(portal.position)) &&
             far != group_of.end()) {
             groups.insert(far->second);
         }
@@ -746,7 +739,7 @@ std::optional<std::string> Host::check_join(session::ClientId client, const Join
 }
 
 void Host::add_character(sim::CharacterObjects added) {
-    const world::Position at = added.character.position;
+    const world::Position at = world::normalize(added.character.position);
     // Load the ground it will stand on first.
     load_places_near(at);
     report_change(CharacterAdded{.added = added}, std::vector{get_column(at)});
@@ -765,7 +758,7 @@ void Host::set_modes(sim::CharacterId id, std::uint8_t modes) {
 
 void Host::send_to_partition(PartitionMessage message) {
     simulation_->send_to_partition(message.at, message.name, message.values);
-    std::vector<PartId> touched{get_column(message.at)};
+    std::vector<PartId> touched{get_column(world::normalize(message.at))};
     report_change(std::move(message), std::move(touched));
 }
 
@@ -1133,13 +1126,14 @@ void Host::save() {
     batch.put(std::string(kSendRateKey), record::encode_cbor(send_rate_));
     batch.put(std::string(kObjectsKey),
               record::encode_cbor(sim::unload_columns(simulation_->save().objects)));
-    columns_->save(batch, simulation_->get_column_contents());
+    columns_->save(batch, simulation_->get_objects().get_column_contents());
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
         // Players outside the world keep the position they left from.
         const SavedPlayer saved{
             .player = active->player,
-            .character = active->out_of_world ? active->kept
-                                              : simulation_->copy_character(active->character),
+            .character = active->out_of_world
+                             ? active->kept
+                             : simulation_->get_objects().copy_character(active->character),
         };
         batch.put(make_key(kPlayerPrefix, saved.player.number), record::encode_cbor(saved));
     }
@@ -1148,7 +1142,7 @@ void Host::save() {
 
 // The object of a place sends these when a character goes in or out.
 void Host::handle_rule_messages() {
-    for (const sim::Message& message : simulation_->get_world_messages()) {
+    for (const sim::Message& message : simulation_->get_objects().get_world_messages()) {
         if (message.name != "place_entered" && message.name != "place_finished") {
             continue;
         }
@@ -1168,7 +1162,7 @@ void Host::handle_rule_messages() {
 
 Host::ActivePlayer* Host::find_named_player(const sim::Message& message, std::string_view name) {
     const sim::Value* value = sim::find_value(message.values, name);
-    const sim::ObjectId* character = value != nullptr ? std::get_if<sim::ObjectId>(value) : nullptr;
+    const auto* character = std::get_if<sim::ObjectId>(value);
     if (character == nullptr) {
         return nullptr;
     }
