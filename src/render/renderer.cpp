@@ -1,6 +1,7 @@
 #include "render/renderer.h"
 
 #include "logging/logging.h"
+#include "render/buffer_ranges.h"
 #include "render/fsr3.h"
 #include "render/overlay.h"
 #include "render/resources.h"
@@ -224,52 +225,6 @@ PackedVertex pack_vertex(const Vertex& vertex) {
     };
 }
 
-struct BufferRange {
-    std::uint32_t first = 0;
-    std::uint32_t count = 0;
-};
-
-// Uses the first free range that is large enough, and otherwise grows the
-// buffer.
-std::uint32_t allocate_range(std::vector<BufferRange>& free_ranges, std::size_t& size,
-                             std::uint32_t count) {
-    for (std::size_t i = 0; i < free_ranges.size(); ++i) {
-        if (free_ranges[i].count >= count) {
-            const std::uint32_t first = free_ranges[i].first;
-            free_ranges[i].first += count;
-            free_ranges[i].count -= count;
-            if (free_ranges[i].count == 0) {
-                free_ranges.erase(free_ranges.begin() + static_cast<std::ptrdiff_t>(i));
-            }
-            return first;
-        }
-    }
-    const auto first = static_cast<std::uint32_t>(size);
-    size += count;
-    return first;
-}
-
-// Joins neighbouring free ranges.
-void release_range(std::vector<BufferRange>& free_ranges, BufferRange range) {
-    if (range.count == 0) {
-        return;
-    }
-    const auto after = std::ranges::lower_bound(free_ranges, range.first, {}, &BufferRange::first);
-    const auto at = free_ranges.insert(after, range);
-    const auto next = at + 1;
-    if (next != free_ranges.end() && at->first + at->count == next->first) {
-        at->count += next->count;
-        free_ranges.erase(next);
-    }
-    if (at != free_ranges.begin()) {
-        const auto before = at - 1;
-        if (before->first + before->count == at->first) {
-            before->count += at->count;
-            free_ranges.erase(at);
-        }
-    }
-}
-
 // The place of a mesh in the shared buffers. The box from `low` to `high`
 // holds both forms.
 struct MeshRange {
@@ -408,6 +363,18 @@ public:
         const MeshId id{static_cast<std::uint32_t>(meshes_.size() - 1)};
         replace_mesh(id, std::move(mesh));
         return id;
+    }
+
+    // Keeps the buffers for the next meshes.
+    void remove_all_meshes() {
+        meshes_.clear();
+        pending_meshes_.clear();
+        free_vertices_.clear();
+        free_indices_.clear();
+        vertices_used_ = 0;
+        indices_used_ = 0;
+        vertex_buffer_used_ = 0;
+        index_buffer_used_ = 0;
     }
 
     void replace_mesh(MeshId id, PackedMesh mesh) {
@@ -2143,10 +2110,21 @@ private:
             update_hdr(window.get_hdr());
         }
         const bool resized = size.width != window_size_.width || size.height != window_size_.height;
-        if ((resized || needs_swapchain_) && !resize(size)) {
-            return SwapchainState::Failed;
+        if (!resized && !needs_swapchain_) {
+            return SwapchainState::Ready;
         }
-        return SwapchainState::Ready;
+        // The window may have been minimised since the events were read.
+        if (is_surface_empty()) {
+            return SwapchainState::Minimised;
+        }
+        return resize(size) ? SwapchainState::Ready : SwapchainState::Failed;
+    }
+
+    [[nodiscard]] bool is_surface_empty() const {
+        VkSurfaceCapabilitiesKHR surface;
+        return vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device_.physical_device, surface_,
+                                                         &surface) == VK_SUCCESS &&
+               (surface.currentExtent.width == 0 || surface.currentExtent.height == 0);
     }
 
     template <std::size_t Count>
@@ -2875,6 +2853,10 @@ void Renderer::replace_mesh(MeshId id, const MeshData& mesh) {
 
 void Renderer::replace_mesh(MeshId id, PackedMesh mesh) {
     vulkan_->replace_mesh(id, std::move(mesh));
+}
+
+void Renderer::remove_all_meshes() {
+    vulkan_->remove_all_meshes();
 }
 
 InstanceId Renderer::add_instance(const Instance& instance) {

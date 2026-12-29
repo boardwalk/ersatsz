@@ -26,6 +26,8 @@ A saved world has accounts. An account is created the first time a name logs in,
 
 When joining a server, the user's folder (or the one given with `--keep`) holds this machine's key (`identity.key`) and the keys of the servers it has met (`hosts.txt`). A server whose key has changed is refused.
 
+Passwords depend on the server's key. So a server does not start if its `identity.key` is there but cannot be read, and the log says so. It only makes a new key if there is no file.
+
 ## Files
 
 - `--keep DIR`: save the world and its players in DIR. The default is the user's folder, or nowhere with `--headless`. `--keep -` saves nothing. Only one program can have a world open at a time.

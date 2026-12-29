@@ -25,6 +25,15 @@ int run() {
            "a file written to a new folder is read back unchanged");
     expect(!files::read(folder / "not-there"), "a missing file is not read");
 
+    const std::string large(1'000'000, 'x');
+    expect(files::write(file, large) && files::read(file) == large && files::write(file, "") &&
+               files::read(file) == "",
+           "a large file and an empty one are read whole");
+#ifdef __linux__
+    expect(files::read("/proc/self/status").value_or("").contains("Pid:"),
+           "a file that does not tell its size is read");
+#endif
+
     const std::array<std::string_view, 3> parts = {"in ", "three ", "parts"};
     expect(files::write(file, parts) && files::read(file) == "in three parts",
            "a file written in parts replaces the old contents");

@@ -87,6 +87,10 @@ render::Window describe_window(SDL_Window* window) {
         return surface;
     };
     described.get_size = [window] -> render::Extent {
+        // Windows keeps telling the last size.
+        if (is_minimised(window)) {
+            return {.width = 0, .height = 0};
+        }
         int width = 0;
         int height = 0;
         SDL_GetWindowSizeInPixels(window, &width, &height);
@@ -245,6 +249,10 @@ double get_display_period(SDL_Window* window) {
     return mode != nullptr && mode->refresh_rate > 0.0F
                ? 1000.0 / static_cast<double>(mode->refresh_rate)
                : 0.0;
+}
+
+bool is_minimised(SDL_Window* window) {
+    return window != nullptr && (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0;
 }
 
 bool is_fullscreen(SDL_Window* window) {

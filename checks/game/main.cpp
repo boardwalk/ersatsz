@@ -237,6 +237,15 @@ int add_object(lua_State* L) {
     return 0;
 }
 
+int make_dungeon_again(lua_State* L) {
+    get_world(L).send({
+        .at = get_position({}),
+        .name = "place_made",
+        .values = {{"dungeon", luaL_checknumber(L, 2)}, {"making", luaL_checknumber(L, 3)}},
+    });
+    return 0;
+}
+
 void push_object(lua_State* L, const sim::Simulation& simulation, const sim::ObjectInfo& object) {
     lua_newtable(L);
     lua_pushnumber(L, static_cast<double>(object.id.value));
@@ -307,6 +316,7 @@ constexpr std::array kWorldMethods = {
     Method{.name = "ask", .function = ask},
     Method{.name = "walk", .function = walk},
     Method{.name = "add_object", .function = add_object},
+    Method{.name = "make_dungeon_again", .function = make_dungeon_again},
     Method{.name = "find_objects", .function = find_objects},
     Method{.name = "step", .function = step},
     Method{.name = "skip_seconds", .function = skip_seconds},

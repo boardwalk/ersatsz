@@ -9,6 +9,8 @@ type Spawner = {
     makes: string,
     -- The dungeon that it belongs to, if any.
     dungeon: types.Object?,
+    -- The making of that dungeon.
+    making: number?,
     -- True in a level for a bot, which cannot fight. Then it makes none.
     for_bot: boolean?,
     -- The last one that it made.
@@ -57,6 +59,7 @@ local spawner: types.Kind<Spawner> = {
             walks = true,
             home = position,
             dungeon = self.dungeon,
+            making = self.making,
             made_by = self,
             made_at = position,
         })

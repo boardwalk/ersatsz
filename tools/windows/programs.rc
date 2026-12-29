@@ -1,0 +1,3 @@
+// Put into every program for Windows. 1 is the resource of a program's own manifest, and
+// 24 is the type of all manifests.
+1 24 "programs.manifest"

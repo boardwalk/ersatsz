@@ -14,6 +14,8 @@ type Lock = {
     into: vector,
     -- The dungeon that it belongs to, if any.
     dungeon: types.Object?,
+    -- The making of that dungeon.
+    making: number?,
     -- The last one that it made.
     door: types.Object?,
     -- The world time when it comes back, while it is gone.
@@ -44,6 +46,7 @@ local function make_door(self: Self, sim: types.Sim, position: types.Position)
         into = self.into,
         lock = self.lock,
         dungeon = self.dungeon,
+        making = self.making,
     })
     self.door_due = nil
 end

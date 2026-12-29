@@ -709,7 +709,7 @@ void check_key_exchange() {
     expect(first.has_value() && !again.read(other.write()) && !again.is_done(),
            "a handshake fails if the two ends do not agree on the earlier data");
     const net::Key made = net::generate_random_key();
-    expect(net::parse_key(net::format_key(made)) == made && !net::parse_key("not a key") &&
+    expect(net::parse_key(net::format_key(made) + "\r\n") == made && !net::parse_key("not a key") &&
                net::generate_random_key() != made,
            "a key is written and read back, and random keys differ");
 }

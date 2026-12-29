@@ -203,7 +203,8 @@ private:
     [[nodiscard]] ActivePlayer* find_player_in_seat(session::ClientId client, Seat seat);
     [[nodiscard]] ActivePlayer* find_player_by_number(sim::CharacterId number) const;
     [[nodiscard]] bool is_name_taken(std::string_view name) const;
-    [[nodiscard]] std::vector<CharacterInfo> list_characters(const account::Account& account) const;
+    [[nodiscard]] std::vector<CharacterInfo>
+    gather_characters(const account::Account& account) const;
     // Tells followers about a change. `touched` is every column it involves,
     // or nothing if all followers need it.
     void report_change(Change change, std::optional<std::vector<PartId>> touched);

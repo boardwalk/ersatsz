@@ -46,13 +46,15 @@ private:
     timing::Time due_ = timing::get_time();
 };
 
-net::KeyPair load_keys(const std::optional<std::filesystem::path>& user_folder) {
+std::optional<net::KeyPair> load_keys(const std::optional<std::filesystem::path>& user_folder) {
     return load_or_create_keys(user_folder ? std::optional(*user_folder / "identity.key")
                                            : std::nullopt);
 }
 
-net::KeyPair load_host_keys(const HostOptions& options) {
-    return load_keys(options.user_folder);
+// Servers do not need to know a client again, so any key will do.
+net::KeyPair load_client_keys(const std::optional<std::filesystem::path>& user_folder) {
+    const std::optional<net::KeyPair> keys = load_keys(user_folder);
+    return keys ? *keys : net::make_key_pair(net::generate_random_key());
 }
 
 bool is_simulation_message(const session::HostMessage& told) {
@@ -74,8 +76,8 @@ void append_to_tape(std::optional<Tape>& tape, const session::Link& link) {
 class LocalConnection final : public HostConnection {
 public:
     LocalConnection(std::unique_ptr<session::Server> host, std::unique_ptr<net::Udp> socket,
-                    const HostOptions& options)
-        : host_(std::move(host)), keys_(load_host_keys(options)) {
+                    const HostOptions& options, const net::KeyPair& keys)
+        : host_(std::move(host)), keys_(keys) {
         if (options.record) {
             tape_.emplace();
             host_->get_link()->to_host.emplace_back(session::Follow{.resend = false});
@@ -179,7 +181,8 @@ int convert_to_ticks(const session::Server& host, double seconds) {
 class LaggedConnection final : public HostConnection {
 public:
     LaggedConnection(std::unique_ptr<session::Server> host, const SimulatedLag& away,
-                     std::unique_ptr<net::Udp> socket, const HostOptions& options)
+                     std::unique_ptr<net::Udp> socket, const HostOptions& options,
+                     const net::KeyPair& keys)
         : host_(std::move(host)), tape_(options.record ? std::optional(Tape()) : std::nullopt),
           lag_(host_->connect(true),
                {
@@ -189,7 +192,7 @@ public:
                    .seed = 1,
                },
                std::make_unique<session::MessageReader>(away.map)),
-          ahead_(lag_.get_link()), keys_(load_host_keys(options)) {
+          ahead_(lag_.get_link()), keys_(keys) {
         if (socket) {
             remote_clients_.emplace(*host_, std::move(socket), std::random_device()(), keys_);
             if (options.keep_time) {
@@ -297,7 +300,7 @@ public:
           known_key_(user::find_known_key(setup.user_folder, address_)),
           tape_(setup.record ? std::optional(Tape()) : std::nullopt),
           joining_(std::move(socket), host, setup.map, std::random_device()(),
-                   load_keys(setup.user_folder), known_key_),
+                   load_client_keys(setup.user_folder), known_key_),
           ahead_(joining_.get_link()), keep_time_(setup.keep_time) {}
 
     // Returns false once connected, refused or timed out.
@@ -594,6 +597,10 @@ std::unique_ptr<HostConnection> create_replay_connection(std::string_view initia
 
 std::unique_ptr<HostConnection> connect_to_local_host(std::unique_ptr<session::Server> host,
                                                       const HostOptions& options) {
+    const std::optional<net::KeyPair> keys = load_keys(options.user_folder);
+    if (!keys) {
+        return nullptr;
+    }
     std::unique_ptr<net::Udp> socket;
     if (options.listen) {
         socket = listen_on(*options.listen);
@@ -602,10 +609,11 @@ std::unique_ptr<HostConnection> connect_to_local_host(std::unique_ptr<session::S
         }
     }
     if (!options.lag) {
-        return std::make_unique<LocalConnection>(std::move(host), std::move(socket), options);
+        return std::make_unique<LocalConnection>(std::move(host), std::move(socket), options,
+                                                 *keys);
     }
     auto far = std::make_unique<LaggedConnection>(std::move(host), *options.lag, std::move(socket),
-                                                  options);
+                                                  options, *keys);
     if (!far->has_simulation()) {
         logging::log_error(kLog, "the host did not send its world");
         return nullptr;

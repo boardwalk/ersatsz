@@ -17,8 +17,8 @@
 #include <expected>
 #include <optional>
 #include <random>
-#include <sstream>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -52,7 +52,7 @@ std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool
         setup.flat, setup.start.value_or(game::kWorldStart), land::kLandBlock, setup.levels);
     const script::SharedScripts scripts = script::read_scripts();
     std::optional<world::Level> made = game::make_level(recipe, setup.map, scripts);
-    if (!made) {
+    if (!made || !made->land) {
         logging::log_error(kLog, "could not make a world from the map at {}", setup.map);
         return nullptr;
     }
@@ -74,23 +74,27 @@ std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool
         game::create_host(std::move(*made), std::move(opened->state), scripts, false, recipe));
 }
 
-net::KeyPair load_or_create_keys(const std::optional<std::filesystem::path>& file) {
-    if (file) {
-        std::string kept;
-        std::istringstream in(files::read(*file).value_or(""));
-        if (std::getline(in, kept)) {
-            if (const std::optional<net::Key> secret = net::parse_key(kept)) {
-                return net::make_key_pair(*secret);
-            }
-            logging::log_warning(kLog, "{} does not contain a key; making a new one",
-                                 file->string());
+std::optional<net::KeyPair> load_or_create_keys(const std::optional<std::filesystem::path>& file) {
+    if (!file) {
+        return net::make_key_pair(net::generate_random_key());
+    }
+    std::error_code error;
+    if (std::filesystem::exists(*file, error) || error) {
+        const std::optional<net::Key> secret = net::parse_key(files::read(*file).value_or(""));
+        if (!secret) {
+            // A new key would make every password in the world wrong.
+            logging::log_error(kLog,
+                               "could not read a key from {}: repair the file, or delete it "
+                               "to get a new key",
+                               file->string());
+            return std::nullopt;
         }
+        return net::make_key_pair(*secret);
     }
     const net::KeyPair made = net::make_key_pair(net::generate_random_key());
-    if (file) {
-        if (!files::write(*file, net::format_key(made.secret) + '\n', files::Readers::Owner)) {
-            logging::log_error(kLog, "could not save the keys to {}", file->string());
-        }
+    if (!files::write(*file, net::format_key(made.secret) + '\n', files::Readers::Owner)) {
+        logging::log_error(kLog, "could not save the key to {}", file->string());
+        return std::nullopt;
     }
     return made;
 }
@@ -125,9 +129,12 @@ int run_server(std::unique_ptr<session::Server> host, const ListenAddress& addre
         return 1;
     }
     logging::log_info(kLog, "running a server without a window");
-    const net::KeyPair key_pair = load_or_create_keys(keys);
-    logging::log_info(kLog, "the server's key is {}", net::format_key(key_pair.public_key));
-    session::HostTransport hosting(*host, std::move(socket), std::random_device()(), key_pair);
+    const std::optional<net::KeyPair> key_pair = load_or_create_keys(keys);
+    if (!key_pair) {
+        return 1;
+    }
+    logging::log_info(kLog, "the server's key is {}", net::format_key(key_pair->public_key));
+    session::HostTransport hosting(*host, std::move(socket), std::random_device()(), *key_pair);
     std::signal(SIGINT, request_stop);
     std::signal(SIGTERM, request_stop);
     // When further behind than this, drop the ticks instead of catching up.

@@ -19,9 +19,10 @@ namespace client {
 [[nodiscard]] std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup,
                                                                  bool* already_open = nullptr);
 
-// Makes new keys if there is no file or it cannot be read, and tries to save
-// them.
-[[nodiscard]] net::KeyPair load_or_create_keys(const std::optional<std::filesystem::path>& file);
+// Makes and saves new keys only if the file does not exist. Returns nothing, after logging
+// the reason, if the file cannot be read or written.
+[[nodiscard]] std::optional<net::KeyPair>
+load_or_create_keys(const std::optional<std::filesystem::path>& file);
 
 // Returns nothing, after logging the reason, if the address or port is
 // unavailable.

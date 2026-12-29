@@ -16,6 +16,8 @@ type KeyPlace = {
     for_bot: boolean?,
     -- The dungeon that it belongs to, if any.
     dungeon: types.Object?,
+    -- The making of that dungeon.
+    making: number?,
     -- The door that the last key was made for, that key, and the baddie that has it.
     door: types.Object?,
     key: types.Object?,
@@ -65,6 +67,7 @@ local function make_key(self: Self, sim: types.Sim, position: types.Position, do
                 walks = true,
                 home = position,
                 dungeon = self.dungeon,
+                making = self.making,
                 key_lock = self.lock,
                 made_by = self,
                 made_at = position,
@@ -78,6 +81,7 @@ local function make_key(self: Self, sim: types.Sim, position: types.Position, do
         made_by = self,
         made_at = position,
         dungeon = self.dungeon,
+        making = self.making,
     })
     self.door = door
     self.due = nil

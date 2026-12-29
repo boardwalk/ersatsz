@@ -317,11 +317,17 @@ bool draw_frame(render::Renderer& renderer, const client::Stage& stage, Interfac
 
 // Enforces max_frame_rate, and returns how long it waited. `began` is when the
 // last frame started, and is updated.
-timing::Duration wait_for_frame_rate(timing::Time& began) {
+timing::Duration wait_for_frame_rate(SDL_Window* window, timing::Time& began) {
     const timing::Time start = timing::get_time();
     const float max_rate = client::kMaxFrameRate.get();
-    if (max_rate > 0.0F) {
-        const std::chrono::duration<double> gap(1.0 / static_cast<double>(max_rate));
+    double period = max_rate > 0.0F ? 1000.0 / static_cast<double>(max_rate) : 0.0;
+    // Nothing is drawn while minimised, so the screen does not hold frames back.
+    if (client::is_minimised(window)) {
+        constexpr double kUsualPeriod = 1000.0 / 60.0;
+        period = std::max({period, client::get_display_period(window), kUsualPeriod});
+    }
+    if (period > 0.0) {
+        const std::chrono::duration<double, std::milli> gap(period);
         const auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(began + gap - start);
         if (left.count() > 0) {
             SDL_DelayPrecise(static_cast<Uint64>(left.count()));
@@ -547,7 +553,7 @@ bool play_stage(const client::Options& options, render::Renderer& renderer, clie
         interface.density = client::update_window(window, stage, host);
         timing::Duration held{};
         if (!options.headless) {
-            held = wait_for_frame_rate(began);
+            held = wait_for_frame_rate(window, began);
             window_requests = client::handle_events(host, stage, controls, editor, stage_filter,
                                                     session.replay == nullptr ? &events : nullptr);
         }
@@ -687,6 +693,8 @@ bool play_from_menu(const PlayContext& context,
     bool return_to_menu = true;
     while (good && return_to_menu) {
         session.recorder = nullptr;
+        // No stage is left that has any.
+        context.renderer.remove_all_meshes();
         const std::unique_ptr<client::Stage> stage =
             choose_stage_from_menu(context, save_folder, session, good);
         if (!stage) {

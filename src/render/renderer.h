@@ -86,6 +86,8 @@ public:
 
     void replace_mesh(MeshId id, const MeshData& mesh);
     void replace_mesh(MeshId id, PackedMesh mesh);
+    // Makes every MeshId invalid, and their space free. Remove the instances first.
+    void remove_all_meshes();
 
     // Changes to instances are visible from the next frame.
     InstanceId add_instance(const Instance& instance);

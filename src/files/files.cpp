@@ -2,7 +2,6 @@
 
 #include <fstream>
 #include <ios>
-#include <iterator>
 #include <system_error>
 
 #ifdef _WIN32
@@ -49,7 +48,22 @@ std::optional<std::string> read(const std::filesystem::path& path) {
     if (!in) {
         return std::nullopt;
     }
-    std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    std::string bytes;
+    const auto read_more = [&](std::size_t most) {
+        const std::size_t before = bytes.size();
+        bytes.resize_and_overwrite(before + most, [&](char* to, std::size_t) {
+            in.read(to + before, static_cast<std::streamsize>(most));
+            return before + static_cast<std::size_t>(in.gcount());
+        });
+    };
+    std::error_code error;
+    const std::uintmax_t size = std::filesystem::file_size(path, error);
+    read_more(error ? 0 : static_cast<std::size_t>(size));
+    // Some files do not tell their size, such as those in /proc.
+    while (in && in.peek() != std::ifstream::traits_type::eof()) {
+        constexpr std::size_t kBlock = std::size_t{64} * 1024;
+        read_more(kBlock);
+    }
     if (in.bad()) {
         return std::nullopt;
     }

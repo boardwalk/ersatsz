@@ -491,6 +491,11 @@ void check_stopping(const std::filesystem::path& folder) {
         if (child == 0) {
             _exit(write_until_stopped(folder));
         }
+        // kill(-1) would stop every program of this user.
+        if (child < 0) {
+            expect(false, "a copy of the check is started");
+            return;
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(60 + (round * 25)));
         kill(child, SIGKILL);
         int status = 0;
@@ -532,6 +537,10 @@ void expect_stopped(const std::filesystem::path& folder, std::string_view said,
             fail(*store);
         }
         _exit(1);
+    }
+    if (child < 0) {
+        expect(false, "a copy of the check is started");
+        return;
     }
     int status = 0;
     waitpid(child, &status, 0);

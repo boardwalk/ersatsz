@@ -811,7 +811,7 @@ bool Host::is_name_taken(std::string_view name) const {
            });
 }
 
-std::vector<CharacterInfo> Host::list_characters(const account::Account& account) const {
+std::vector<CharacterInfo> Host::gather_characters(const account::Account& account) const {
     std::vector<CharacterInfo> characters;
     for (const sim::CharacterId number : account.characters) {
         const ActivePlayer* active = find_player_by_number(number);
@@ -839,7 +839,7 @@ void Host::handle(session::ClientId client, const ListCharacters& list) {
     const std::optional<account::Account> account = get_account(client, list.seat);
     server_->send(client, CharacterList{
                               .seat = list.seat,
-                              .characters = account ? list_characters(*account)
+                              .characters = account ? gather_characters(*account)
                                                     : std::vector<CharacterInfo>(),
                           });
 }

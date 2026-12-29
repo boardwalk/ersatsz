@@ -70,6 +70,13 @@ from tools.common import (
     run,
     write_if_changed,
 )
+from tools.flags import (
+    CONFIGS,
+    DETERMINISM,
+    SANITIZER_PREFIX,
+    WARNINGS,
+    get_protection_flags,
+)
 from tools.libraries import (
     FIDELITYFX_CORE,
     FIDELITYFX_DIR,
@@ -370,46 +377,6 @@ MODULES = [
     ),
 ]
 
-# --- Flags --------------------------------------------------------------------
-
-WARNINGS = [
-    "-Wall",
-    "-Wextra",
-    "-Wpedantic",
-    "-Wconversion",
-    "-Wsign-conversion",
-    "-Wdouble-promotion",
-    "-Wshadow",
-    "-Wold-style-cast",
-    "-Wcast-qual",
-    "-Wundef",
-    "-Wimplicit-fallthrough",
-    "-Werror",
-]
-
-# The simulation has to produce the same bits on every machine. These apply to
-# all of our code, not only src/sim, because an inline function from a sim
-# header is compiled with the flags of whichever file includes it.
-#   -ffp-contract=off  never fuse a*b+c into one instruction. ARM would, x86
-#                      usually would not, and the two round differently.
-#   -fno-fast-math     never reorder or approximate floating-point arithmetic.
-DETERMINISM = ["-ffp-contract=off", "-fno-fast-math"]
-
-CONFIGS = {
-    # Slightly optimised, with assertions. Without optimisation, reading the map and
-    # making the land take many times as long.
-    "debug": ["-Og", "-g"],
-    "release": ["-O2", "-g", "-DNDEBUG"],
-    "asan": ["-O1", "-g", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
-             "-fno-sanitize-recover=all"],
-    "tsan": ["-O1", "-g", "-fno-omit-frame-pointer", "-fsanitize=thread"],
-    # Release with Tracy. Never ship it, because it listens for the profiler. It only
-    # accepts connections from this machine and does not announce itself.
-    "profile": ["-O2", "-g", "-DNDEBUG", "-DTRACY_ENABLE", "-DTRACY_ONLY_LOCALHOST",
-                "-DTRACY_NO_BROADCAST"],
-}
-SANITIZER_PREFIX = "-fsanitize="
-
 # --- Target -------------------------------------------------------------------
 
 
@@ -454,13 +421,16 @@ def write_ninja(
     out_dir = BUILD / f"{target.name}-{config}"
     config_flags = CONFIGS[config]
     compile_flags = ["-std=c++23", "-fdiagnostics-color=always", f"-I{SRC.relative_to(ROOT)}"]
-    compile_flags += WARNINGS + DETERMINISM + config_flags
+    compile_flags += WARNINGS + DETERMINISM + config_flags + get_protection_flags(config)
     if target.os == "linux":
         compile_flags.append("-stdlib=libc++")
     # Compiler and linker arguments for the target's system.
     system_flags = [f"-mmacosx-version-min={MACOS_OLDEST}"] if target.os == "macos" else []
     compile_flags += system_flags
     link_flags = system_flags + [flag for flag in config_flags if flag.startswith(SANITIZER_PREFIX)]
+    if target.os == "linux":
+        # Finds every function at the start, so that the table of them can be read-only.
+        link_flags.append("-Wl,-z,now")
     if target.os == "macos":
         # Export nothing. Otherwise the program also exports its own libc++, partly as
         # weak symbols, and the loader combines those with the system's libc++. Streams
@@ -510,6 +480,10 @@ def write_ninja(
         "  depfile = $out.d",
         "  deps = gcc",
         "  description = CC $in",
+        "",
+        "rule windres",
+        f"  command = {join_for_shell([str(toolchain.find_compiler('windres'))])} $in -O coff -o $out",
+        "  description = WINDRES $in",
         "",
         "rule link",
         "  command = $cxx $in $libs -o $out",
@@ -570,7 +544,7 @@ def write_ninja(
         flags = ["-fdiagnostics-color=always", "-w", *library.flags]
         flags += [f"-I{(library.dir / d).relative_to(ROOT)}" for d in library.include_dirs]
         flags += get_library_defines(library) + get_use_flags(library.uses)
-        flags += DETERMINISM + library_config_flags + system_flags
+        flags += DETERMINISM + library_config_flags + get_protection_flags(config) + system_flags
         cxx_flags = [f"-std={library.std}", *flags]
         if target.os == "linux":
             cxx_flags.append("-stdlib=libc++")
@@ -615,6 +589,18 @@ def write_ninja(
         ]
     lines.append("")
 
+    # Lets every Windows program use file names in any language.
+    resources = []
+    if target.os == "windows":
+        source = ROOT / "tools" / "windows" / "programs.rc"
+        manifest = source.with_name("programs.manifest")
+        resources = [(out_dir / "obj" / "programs.res.o")]
+        lines += [
+            f"build {format_ninja_path(resources[0])}: windres {format_ninja_path(source)} "
+            f"| {format_ninja_path(manifest)}",
+            "",
+        ]
+
     programs: dict[str, Path] = {}
     licences: dict[str, Path] = {}
     for module in MODULES:
@@ -633,6 +619,7 @@ def write_ninja(
         )
         for library in add_dependencies(wanted):
             inputs += library_objects[library.name]
+        inputs += resources
         libs = list(link_flags)
         line = f"build {format_ninja_path(exe)}: link {' '.join(map(format_ninja_path, inputs))}"
         linked = dict.fromkeys(name for m in (module.name, *module.uses) for name in by_name[m].built)

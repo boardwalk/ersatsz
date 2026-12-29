@@ -210,14 +210,17 @@ bool check_flush_walls() {
             changed.load_column({
                 .column = {above.sector.x, 0, above.sector.z},
                 .values = {},
-                .objects = {{
-                    .id = sim::IdAllocator::kFirstId + number,
-                    .kind = "gate",
-                    .owner = {},
-                    .position = above,
-                    .values = {{"box", world::Vec3(1.0F, 1.0F, 1.0F)}},
-                    .velocity = {},
-                }},
+                .objects =
+                    {
+                        {
+                            .id = sim::IdAllocator::kFirstId + number,
+                            .kind = "gate",
+                            .owner = {},
+                            .position = above,
+                            .values = {{"box", world::Vec3(1.0F, 1.0F, 1.0F)}},
+                            .velocity = {},
+                        },
+                    },
             });
         }
         for (int tick = 0; tick < 20; ++tick) {

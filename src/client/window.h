@@ -79,6 +79,8 @@ private:
 // In milliseconds, or 0 if unknown.
 [[nodiscard]] double get_display_period(SDL_Window* window);
 
+[[nodiscard]] bool is_minimised(SDL_Window* window);
+
 [[nodiscard]] bool is_fullscreen(SDL_Window* window);
 
 // Applies the setting to the window, or the other way round if the system

@@ -127,6 +127,8 @@ constexpr std::array kFatal = {
     Fatal{.number = SIGILL, .name = "SIGILL", .meaning = "invalid instruction"},
     Fatal{.number = SIGFPE, .name = "SIGFPE", .meaning = "invalid arithmetic"},
     Fatal{.number = SIGABRT, .name = "SIGABRT", .meaning = "abort was called"},
+    // The standard library's checks stop an ARM Mac with this one, and others with SIGILL.
+    Fatal{.number = SIGTRAP, .name = "SIGTRAP", .meaning = "a failed check"},
 };
 
 std::uintptr_t get_crash_address(const void* context) {

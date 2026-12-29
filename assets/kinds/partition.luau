@@ -1,10 +1,10 @@
--- The rule of each partition of the world. The host tells it which objects there are,
--- and may tell it again. So an object that belongs to a dungeon is not made again while
--- it is here. The messages are:
+-- The rule of each partition of the world. The host may tell it twice of an object that
+-- belongs to a dungeon, which is only made if it is not here. The messages are:
 -- * make_object: the object's kind, its position `at`, and its values. One of a dungeon
 --   has its `index` there, and `making`, a number for the making of the dungeon it is from.
 -- * place_made: the current making of a `dungeon`. Its objects from another making go,
---   and the dungeon's own object is told the values that came along.
+--   and the dungeon's own object is told the values that came along. The same making may
+--   come again, so what its objects make must have their `making`.
 -- * put_object: an `object` that lies in something solid, and a free position `to`.
 
 local types = require("@sim")

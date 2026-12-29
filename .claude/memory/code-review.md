@@ -18,3 +18,7 @@ On 2026-12-28 the user asked for a review of everything (quality, performance, s
 **After each fix:** update the document too, which the user asked for so as not to go over anything twice: "Done:" in the item's title and the commit in its text, and a new text for other items that the fix changes. Ticks are the user's requests, so leave them alone.
 
 **Settled so far:** 2026-12-29 DATA-2 the other way: the program ends when the store fails, instead of writing again. That also settles DATA-12, CHECK-19 and the first half of DATA-13, and leaves nothing of HOST-7 but telling the player why. HOST-16 still matters for a crash between its two writes. DATA-4 no longer needs to keep failed changes.
+
+2026-12-29, all that was ticked on the first tab: DATA-1, NET-1, NET-2, NET-3 (2 requests a tick, not 8: each costs about 1.3 ms, mostly waiting for the disk), HOST-1, SIM-1, SIM-2 (only by taking `getmetatable` away), LAND-1, SIM-3, DRAW-1, DRAW-2, BUILD-1, BUILD-2, DATA-3, CLIENT-2, SCRIPT-1, CHECK-1. Still to try on real Windows: minimising the window (DRAW-1), and playing a world as a user with an accent in the name (BUILD-1).
+
+**The user's view of who to protect (2026-12-29):** wary of complexity that only protects the game from itself. Open which modes ship: local play, an official server, servers run by players. Fixes that protect a server are wanted in any case. Those that only protect a client from its server (CLIENT-1, not ticked) wait until players may run servers, which would need a review of its own.

@@ -104,6 +104,8 @@ std::string format_key(const Key& key) {
 }
 
 std::optional<Key> parse_key(std::string_view text) {
+    // The end of a line, which an editor may have changed.
+    text = text.substr(0, text.find_last_not_of(" \t\r\n") + 1);
     Key key{};
     if (text.size() != key.size() * 2) {
         return std::nullopt;
