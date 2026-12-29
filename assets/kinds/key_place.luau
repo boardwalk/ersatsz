@@ -6,7 +6,7 @@ local types = require("@sim")
 local health = require("@game/kinds/shared/health")
 local made = require("@game/kinds/shared/made")
 
-type KeyPlace = {
+type KeyPlace = made.Waiting & {
     -- The number of the key, which gives it its colour.
     lock: number,
     -- From here to the door's corner, in metres.
@@ -23,8 +23,6 @@ type KeyPlace = {
     door: types.Object?,
     key: types.Object?,
     carrier: types.Object?,
-    -- The world time of the next key, while there is none.
-    due: number?,
 }
 type Self = types.Self<KeyPlace>
 
@@ -97,31 +95,17 @@ local key_place: types.Kind<KeyPlace> = {
             return
         end
         local is_there = is_key_there(self, sim)
-        local is_new_door = door ~= self.door
-        if is_there and not is_new_door then
-            if self.due then
-                self.due = nil
+        if door ~= self.door then
+            -- The baddie that has the old key could be asleep.
+            if is_carried(self) and not made.is_character_near(self, sim) then
+                return
             end
-            return
-        end
-        local now = sim:get_world_time()
-        if not is_new_door and self.due and now < self.due then
-            return
-        end
-        -- With nobody near, the baddie with the key could be asleep, which looks the same
-        -- from here as being gone.
-        if is_carried(self) and not made.is_character_near(self, sim) then
-            return
-        end
-        if is_new_door then
             -- The old key does not open the new door.
             if is_there and self.key then
                 sim:destroy(self.key)
             end
             make_key(self, sim, position, door)
-        elseif not self.due then
-            self.due = now + WAIT
-        else
+        elseif made.is_next_due(self, sim, is_there, WAIT) then
             make_key(self, sim, position, door)
         end
     end,

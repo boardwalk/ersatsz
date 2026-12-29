@@ -41,6 +41,37 @@ function made.is_character_near(self: types.Handle, sim: types.Sim): boolean
     return false
 end
 
+-- The values that `is_next_due` keeps on a maker.
+export type Waiting = {
+    -- The world time of the next one, while there is none.
+    due: number?,
+}
+
+-- Returns true when a maker should make the next one, this many seconds of world time after
+-- the last one went. Call it every turn, and clear `due` once the next one is made.
+function made.is_next_due(self: types.Self<Waiting>, sim: types.Sim, is_there: boolean, seconds: number): boolean
+    if is_there then
+        if self.due then
+            self.due = nil
+        end
+        return false
+    end
+    -- The time comes first, because looking around takes far longer.
+    local now = sim:get_world_time()
+    if self.due and now < self.due then
+        return false
+    end
+    -- With nobody near, the last one could be asleep.
+    if not made.is_character_near(self, sim) then
+        return false
+    end
+    if not self.due then
+        self.due = now + seconds
+        return false
+    end
+    return true
+end
+
 -- Returns true if its maker is gone, so that a new maker makes another one.
 function made.is_left_over(self: types.Self<Made>, sim: types.Sim): boolean
     local maker, position = self.made_by, sim:get_position(self)

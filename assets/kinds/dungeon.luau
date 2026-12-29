@@ -8,6 +8,7 @@ local kinds = require("@game/dungeon/kinds")
 local levels = require("@game/dungeon/level")
 local outsides = require("@game/dungeon/outside")
 local rooms = require("@game/dungeon/rooms")
+local timing = require("@game/kinds/shared/timing")
 local types = require("@sim")
 
 type Dungeon = {
@@ -99,8 +100,7 @@ local dungeon: types.Kind<Dungeon> & grounds.Ground = {
                     message.inside_from, message.inside_size, message.exit
             end
         end
-        local now = sim:get_world_time()
-        if math.floor(now * LOOKS_A_SECOND) == math.floor((now - sim.turn_seconds) * LOOKS_A_SECOND) then
+        if not timing.is_time_for(sim, LOOKS_A_SECOND) then
             return
         end
         local from, size, exit = self.inside_from, self.inside_size, self.exit

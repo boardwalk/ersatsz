@@ -3,8 +3,9 @@
 -- opens from its far side. Only a marker shows where the lock is.
 
 local types = require("@sim")
+local made = require("@game/kinds/shared/made")
 
-type Lock = {
+type Lock = made.Waiting & {
     -- The number of the door's key. Barred doors have none.
     lock: number?,
     -- In metres. The door's corner is at the lock. This is not named `box`, which
@@ -18,8 +19,6 @@ type Lock = {
     making: number?,
     -- The last one that it made.
     door: types.Object?,
-    -- The world time when it comes back, while it is gone.
-    door_due: number?,
 }
 type Self = types.Self<Lock>
 
@@ -48,7 +47,7 @@ local function make_door(self: Self, sim: types.Sim, position: types.Position)
         dungeon = self.dungeon,
         making = self.making,
     })
-    self.door_due = nil
+    self.due = nil
 end
 
 local lock: types.Kind<Lock> = {
@@ -58,13 +57,7 @@ local lock: types.Kind<Lock> = {
             return
         end
         local door = self.door
-        if not door then
-            make_door(self, sim, position)
-        elseif door.kind ~= nil then
-            return
-        elseif not self.door_due then
-            self.door_due = sim:get_world_time() + DOOR_WAIT
-        elseif sim:get_world_time() >= self.door_due and is_doorway_clear(self, sim) then
+        if not door or made.is_next_due(self, sim, door.kind ~= nil, DOOR_WAIT) and is_doorway_clear(self, sim) then
             make_door(self, sim, position)
         end
     end,
