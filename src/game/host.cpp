@@ -777,10 +777,6 @@ void Host::send_all_to_partitions(std::vector<PartitionMessage> messages) {
 Host::~Host() {
     try {
         save();
-        // Try again if something could not be written.
-        if (world_ && world_->store && !world_->store->flush()) {
-            save();
-        }
     } catch (const std::exception& error) {
         logging::log_error(kLog, "could not save the world: {}", error.what());
     }
@@ -1124,10 +1120,6 @@ void Host::save() {
     }
     // Everything is written in one batch, so that a save is complete or not
     // there at all.
-    const bool lost = world_->store->take_write_error();
-    if (lost) {
-        world_->unsaved_places.insert_range(world_->new_places);
-    }
     store::Batch batch;
     batch.put(std::string(kFormatKey), encode_record(kFormat));
     for (const sim::ObjectId id : std::exchange(world_->unsaved_places, {})) {
@@ -1147,7 +1139,7 @@ void Host::save() {
     batch.put(std::string(kSendRateKey), encode_record(send_rate_));
     batch.put(std::string(kObjectsKey),
               encode_record(sim::unload_columns(simulation_->save().objects)));
-    columns_->save(batch, simulation_->get_column_contents(), lost);
+    columns_->save(batch, simulation_->get_column_contents());
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
         // Players outside the world keep the position they left from.
         const SavedPlayer saved{

@@ -65,7 +65,7 @@ std::vector<std::uint64_t> get_numbers(const sim::ColumnContents& contents) {
 
 void save(store::Store& store, game::ColumnStore& columns) {
     store::Batch batch;
-    columns.save(batch, {}, false);
+    columns.save(batch, {});
     store.write(std::move(batch));
 }
 
@@ -145,7 +145,7 @@ void check_nothing_left(const std::filesystem::path& folder) {
     static_cast<void>(columns.load(kColumn));
     columns.set_filled(kColumn);
     store::Batch batch;
-    columns.save(batch, {contents}, false);
+    columns.save(batch, {contents});
     (*store)->write(std::move(batch));
     columns.forget_next(2 * game::kForgetSeconds);
     expect(has_record(**store) && !columns.is_bare(kColumn),

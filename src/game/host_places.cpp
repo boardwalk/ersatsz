@@ -339,7 +339,6 @@ sim::ObjectId Host::add_place(const places::Placement& placement, const dungeon:
     simulation_->load_column({.column = column, .values = {}, .objects = {object}});
     world.places->add(id, placement);
     world.unsaved_places.insert(id);
-    world.new_places.insert(id);
     // They get the objects inside once the place is there.
     for (const world::Sector each : places::get_columns(placement.area)) {
         columns_->set_bare(each);

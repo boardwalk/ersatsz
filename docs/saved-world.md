@@ -26,7 +26,9 @@ Old worlds are not converted. Any change to what is saved raises `kFormat`, and 
 
 The host works in memory, and a thread of the store writes to the disk, so ticks never wait for it. Changes are given in batches. A batch is written completely or not at all, and batches are written in order. If the program or the machine stops, the newest batches may be lost, but nothing is left half written.
 
-The host saves when a player joins or leaves, when a place is added, and when it closes. While there are players it also saves at least once a minute (`kSaveTicks`), so a crash loses at most about a minute.
+If the store cannot be written to or read, for example because the disk is full, the program logs the reason and ends at once, as it does when a script fails. So nothing is saved on top of a gap, and nobody plays on in a world that is no longer saved. The world is then as it was at the last save.
+
+The host saves when a player joins or leaves, when a place is added, and when it closes. While there are players it also saves at least once a minute (`kSaveSeconds`), so a crash loses at most about a minute.
 
 ## Forgetting
 

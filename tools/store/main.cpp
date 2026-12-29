@@ -73,8 +73,13 @@ bool has_store(const std::filesystem::path& folder) {
     return false;
 }
 
-int flush_store(store::Store& store) {
-    return store.flush() ? 0 : 1;
+// Prints an error if no store can have the key.
+bool is_valid_key(std::string_view key) {
+    if (!key.empty() && key.size() <= store::kMaxKeySize) {
+        return true;
+    }
+    std::println(stderr, "ersatsz-store: invalid key");
+    return false;
 }
 
 int print_dump(const std::filesystem::path& folder, std::string_view prefix) {
@@ -108,11 +113,13 @@ int load(const std::filesystem::path& folder, std::optional<std::string_view> fr
         std::println(stderr, "ersatsz-store: not a valid dump: {}", loaded.error());
         return 1;
     }
-    return flush_store(*store);
+    store->flush();
+    return 0;
 }
 
 int get(const std::filesystem::path& folder, std::string_view key) {
-    const std::unique_ptr<const store::Store> store = open_store(folder);
+    const std::unique_ptr<const store::Store> store =
+        is_valid_key(key) ? open_store(folder) : nullptr;
     if (!store) {
         return 1;
     }
@@ -127,30 +134,33 @@ int get(const std::filesystem::path& folder, std::string_view key) {
 
 int put(const std::filesystem::path& folder, std::string_view key, std::string_view text) {
     const std::optional<record::Value> value = record::read_text(text);
-    if (!value || key.empty() || key.size() > store::kMaxKeySize) {
-        std::println(stderr, "ersatsz-store: invalid key or value");
+    if (!value) {
+        std::println(stderr, "ersatsz-store: invalid value");
         return 1;
     }
-    const std::unique_ptr<store::Store> store = open_store_to_write(folder);
+    const std::unique_ptr<store::Store> store =
+        is_valid_key(key) ? open_store_to_write(folder) : nullptr;
     if (!store) {
         return 1;
     }
     store::Batch batch;
     batch.put(std::string(key), record::write_cbor(*value));
     store->write(std::move(batch));
-    return flush_store(*store);
+    store->flush();
+    return 0;
 }
 
 int erase(const std::filesystem::path& folder, std::string_view key) {
     const std::unique_ptr<store::Store> store =
-        has_store(folder) ? open_store_to_write(folder) : nullptr;
+        is_valid_key(key) && has_store(folder) ? open_store_to_write(folder) : nullptr;
     if (!store) {
         return 1;
     }
     store::Batch batch;
     batch.erase(std::string(key));
     store->write(std::move(batch));
-    return flush_store(*store);
+    store->flush();
+    return 0;
 }
 
 template <typename T> bool read_stored(const store::Store& store, std::string_view key, T& thing) {
@@ -290,8 +300,9 @@ int update_account(const std::filesystem::path& folder, std::span<const std::str
     store::Batch batch;
     batch.put(account::make_key(account.name), record::write_cbor(record::make_value(account)));
     store->write(std::move(batch));
+    store->flush();
     print_account(*store, account);
-    return flush_store(*store);
+    return 0;
 }
 
 int run(std::span<const std::string_view> arguments) {

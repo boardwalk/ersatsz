@@ -9,8 +9,8 @@
 #include <string_view>
 #include <vector>
 
-// Keys and values on disk, sorted by key. docs/saved-world.md has what is
-// guaranteed if the program stops.
+// Keys and values on disk, sorted by key. A failed read or write is logged and ends the
+// program. docs/saved-world.md has what is guaranteed when it stops.
 namespace store {
 
 // In bytes. Keys cannot be empty.
@@ -62,12 +62,8 @@ public:
     // Returns at once. Another thread writes the batch.
     void write(Batch batch);
 
-    // Waits until everything is written. Returns false if something could not
-    // be written since the last call.
-    bool flush();
-
-    // Returns true if a write failed since the last call. Does not wait.
-    [[nodiscard]] bool take_write_error();
+    // Waits until everything is written.
+    void flush();
 
     // This and scan() wait for writes, so they see every batch.
     [[nodiscard]] std::optional<std::string> get(std::string_view key) const;

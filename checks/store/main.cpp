@@ -1,10 +1,11 @@
 // Checks records and the store: CBOR against the examples in RFC 8949, values
 // as text, structs by their fields, and that the store keeps what it is given,
 // in order. A program killed while writing must leave each batch whole or
-// absent.
+// absent, and one that cannot write must stop.
 
 #include "common/check.h"
 #include "files/files.h"
+#include "logging/logging.h"
 #include "record/cbor.h"
 #include "record/fields.h"
 #include "record/text.h"
@@ -19,6 +20,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <format>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -31,8 +34,12 @@
 #include <vector>
 
 #ifndef _WIN32
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #endif
 
 namespace {
@@ -398,27 +405,13 @@ void check_store(const std::filesystem::path& folder) {
         store::Batch more;
         more.put("room/3", "three");
         store->write(std::move(more));
-        expect(store->flush() &&
-                   scan_all(*store, "room/") ==
-                       Pairs{{"room/1", "one"}, {"room/2", "deux"}, {"room/3", "three"}},
+        expect(scan_all(*store, "room/") ==
+                   Pairs{{"room/1", "one"}, {"room/2", "deux"}, {"room/3", "three"}},
                "batches that remove and add keys are written in order");
-        store::Batch bad;
-        bad.put("room/4", "four");
-        bad.put(std::string(store::kMaxKeySize + 1, 'k'), "too long a key");
-        store::Batch good;
-        good.put("room/5", "five");
-        const bool lost_before = store->take_write_error();
-        store->write(std::move(bad));
-        store->write(std::move(good));
-        expect(!store->flush() && !store->get("room/4") && store->flush(),
-               "a batch that cannot be written is not written in part, and is reported once");
-        expect(!lost_before && store->take_write_error() && !store->take_write_error(),
-               "a caller that does not wait is told about the failure once");
-        expect(store->get("room/5") == "five", "a good batch is written even if another one fails");
     }
     const std::unique_ptr<store::Store> again =
         store::Store::open_to_write(folder).value_or(nullptr);
-    expect(again && again->get("room/3") == "three" && scan_all(*again, "").size() == 6,
+    expect(again && again->get("room/3") == "three" && scan_all(*again, "").size() == 5,
            "the store has its values when it is opened again");
     store::Batch kept;
     kept.put("player/0000000001", record::write_cbor(make_map({{"keys", make_list({})}})));
@@ -481,7 +474,7 @@ int write_until_stopped(const std::filesystem::path& folder) {
         }
         store->write(std::move(batch));
         if (round % 8 == 0) {
-            static_cast<void>(store->flush());
+            store->flush();
         }
     }
 }
@@ -520,6 +513,60 @@ void check_stopping(const std::filesystem::path& folder) {
     expect(whole, "a program killed while it writes leaves each batch whole or absent");
     expect(wrote && last > 0, "the batches written before the program was killed are there");
 }
+
+// Expects that a forked copy which opens the store and then runs `fail` is stopped by
+// abort, and that its log has `said`.
+void expect_stopped(const std::filesystem::path& folder, std::string_view said,
+                    const std::function<void(store::Store&)>& fail) {
+    const std::filesystem::path log = folder.parent_path() / "failed.log";
+    const pid_t child = fork();
+    if (child == 0) {
+#ifdef __linux__
+        // The crash is on purpose, so it should leave no core dump.
+        static_cast<void>(prctl(PR_SET_DUMPABLE, 0));
+#endif
+        static_cast<void>(std::freopen("/dev/null", "w", stderr));
+        const std::unique_ptr<store::Store> store =
+            store::Store::open_to_write(folder).value_or(nullptr);
+        if (store && logging::write_to_file(log)) {
+            fail(*store);
+        }
+        _exit(1);
+    }
+    int status = 0;
+    waitpid(child, &status, 0);
+    expect(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT,
+           "a program is stopped by abort when its store fails");
+    expect(files::read(log).value_or("").contains(std::format("{} {}: ", said, folder.string())),
+           "the log says which store failed, and at what");
+}
+
+void check_failures(const std::filesystem::path& folder) {
+    const auto write = [](store::Store& store, std::string key, std::string value) {
+        store::Batch batch;
+        batch.put(std::move(key), std::move(value));
+        store.write(std::move(batch));
+    };
+    if (const auto store = store::Store::open_to_write(folder)) {
+        write(**store, "first", "one");
+    }
+    expect_stopped(folder, "could not write to the store in", [&](store::Store& store) {
+        // Fails like a full disk.
+        constexpr rlim_t kLargestFile = rlim_t{256} * 1024;
+        const rlimit limit{.rlim_cur = kLargestFile, .rlim_max = kLargestFile};
+        static_cast<void>(std::signal(SIGXFSZ, SIG_IGN));
+        static_cast<void>(setrlimit(RLIMIT_FSIZE, &limit));
+        write(store, "large", std::string(4 * kLargestFile, '.'));
+        write(store, "small", "it would fit");
+        store.flush();
+    });
+    expect_stopped(folder, "could not read the store in",
+                   [](store::Store& store) { static_cast<void>(store.get("")); });
+    const std::unique_ptr<store::Store> store =
+        store::Store::open_to_write(folder).value_or(nullptr);
+    expect(store && scan_all(*store, "").size() == 1 && store->get("first") == "one",
+           "nothing is written after a write that failed, and what was there before stays");
+}
 #endif
 
 } // namespace
@@ -532,6 +579,7 @@ int main() {
         check_lock(folder / "lock");
 #ifndef _WIN32
         check_stopping(folder / "stopped");
+        check_failures(folder / "failing");
 #endif
         return check::print_summary("ersatsz-storecheck");
     });

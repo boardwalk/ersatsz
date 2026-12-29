@@ -25,10 +25,8 @@ public:
     [[nodiscard]] sim::ColumnContents load(world::Sector column) override;
     void save(sim::ColumnContents contents, bool replace) override;
 
-    // Adds all changed columns to `batch`, or every column if `lost`: an
-    // earlier write failed. `in_simulation` is what the simulation has now.
-    void save(store::Batch& batch, const std::vector<sim::ColumnContents>& in_simulation,
-              bool lost);
+    // Adds all changed columns to `batch`. `in_simulation` is what the simulation has now.
+    void save(store::Batch& batch, const std::vector<sim::ColumnContents>& in_simulation);
 
     // Call in every tick. Forgets at most one column, which may have to be read.
     void forget_next(double now);

@@ -246,8 +246,7 @@ void ColumnStore::set_bare(world::Sector column) {
     bare_.insert(column);
 }
 
-void ColumnStore::save(store::Batch& batch, const std::vector<sim::ColumnContents>& in_simulation,
-                       bool lost) {
+void ColumnStore::save(store::Batch& batch, const std::vector<sim::ColumnContents>& in_simulation) {
     const auto write = [&](const sim::ColumnContents& column_data) {
         if (!is_empty(column_data)) {
             const SavedColumn saved{
@@ -260,11 +259,6 @@ void ColumnStore::save(store::Batch& batch, const std::vector<sim::ColumnContent
             batch.erase(make_key(column_data.column));
         }
     };
-    if (lost) {
-        for (const auto& [column, column_data] : sleeping_) {
-            unsaved_.insert(column);
-        }
-    }
     // An empty record removes the column from the store.
     std::set<world::Sector> seen;
     std::set<world::Sector> merged;

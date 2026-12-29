@@ -8,6 +8,7 @@
 
 #include <condition_variable>
 #include <cstddef>
+#include <cstdlib>
 #include <expected>
 #include <mutex>
 #include <optional>
@@ -35,17 +36,28 @@ std::string_view get_bytes(const MDB_val& val) {
     return {static_cast<const char*>(val.mv_data), val.mv_size};
 }
 
+// Logs the error and ends the program, as a failed script does.
+[[noreturn]] void stop(MDB_env* env, std::string_view what, int error) {
+    const char* folder = nullptr;
+    static_cast<void>(mdb_env_get_path(env, &folder));
+    logging::log_error(kLog, "could not {} the store in {}: {}", what,
+                       folder != nullptr ? folder : "an unknown folder", mdb_strerror(error));
+    std::abort();
+}
+
+void stop_if_unreadable(MDB_env* env, int result) {
+    if (result != MDB_SUCCESS && result != MDB_NOTFOUND) {
+        stop(env, "read", result);
+    }
+}
+
 class ReadTransaction {
 public:
     explicit ReadTransaction(MDB_env* env) {
-        if (mdb_txn_begin(env, nullptr, MDB_RDONLY, &txn_) != MDB_SUCCESS) {
-            txn_ = nullptr;
-        }
+        stop_if_unreadable(env, mdb_txn_begin(env, nullptr, MDB_RDONLY, &txn_));
     }
     ~ReadTransaction() {
-        if (txn_ != nullptr) {
-            mdb_txn_abort(txn_);
-        }
+        mdb_txn_abort(txn_);
     }
     ReadTransaction(const ReadTransaction&) = delete;
     ReadTransaction& operator=(const ReadTransaction&) = delete;
@@ -101,15 +113,9 @@ public:
         wake_.notify_all();
     }
 
-    bool flush() {
+    void flush() {
         std::unique_lock lock(mutex_);
         idle_.wait(lock, [this] { return queue_.empty() && !writing_; });
-        return !std::exchange(flush_error_, false);
-    }
-
-    bool take_write_error() {
-        const std::scoped_lock lock(mutex_);
-        return std::exchange(write_error_, false);
     }
 
     [[nodiscard]] MDB_env* get_env() const {
@@ -130,23 +136,14 @@ private:
             const std::vector<Batch> batches = std::exchange(queue_, {});
             writing_ = true;
             lock.unlock();
-            bool succeeded = commit(batches);
-            // One batch may be invalid, so write each on its own.
-            if (!succeeded && batches.size() > 1) {
-                succeeded = true;
-                for (const Batch& batch : batches) {
-                    succeeded = commit({batch}) && succeeded;
-                }
-            }
+            commit(batches);
             lock.lock();
             writing_ = false;
-            flush_error_ = flush_error_ || !succeeded;
-            write_error_ = write_error_ || !succeeded;
             idle_.notify_all();
         }
     }
 
-    [[nodiscard]] bool commit(const std::vector<Batch>& batches) const {
+    void commit(const std::vector<Batch>& batches) const {
         MDB_txn* txn = nullptr;
         int result = mdb_txn_begin(env_, nullptr, 0, &txn);
         for (const Batch& batch : batches) {
@@ -168,13 +165,10 @@ private:
         }
         if (result == MDB_SUCCESS) {
             result = mdb_txn_commit(txn);
-        } else if (txn != nullptr) {
-            mdb_txn_abort(txn);
         }
-        if (result != MDB_SUCCESS && batches.size() == 1) {
-            logging::log_error(kLog, "could not write to the store: {}", mdb_strerror(result));
+        if (result != MDB_SUCCESS) {
+            stop(env_, "write to", result);
         }
-        return result == MDB_SUCCESS;
     }
 
     // Released after the destructor has closed the store.
@@ -187,8 +181,6 @@ private:
     std::vector<Batch> queue_;
     bool writing_ = false;
     bool stopping_ = false;
-    bool flush_error_ = false;
-    bool write_error_ = false;
     // Must be last, because it uses the other members.
     std::thread writer_;
 };
@@ -277,36 +269,28 @@ void Store::write(Batch batch) {
     state_->write(std::move(batch));
 }
 
-bool Store::flush() {
-    return state_->flush();
-}
-
-bool Store::take_write_error() {
-    return state_->take_write_error();
+void Store::flush() {
+    state_->flush();
 }
 
 std::optional<std::string> Store::get(std::string_view key) const {
-    static_cast<void>(state_->flush());
+    state_->flush();
     const ReadTransaction transaction(state_->get_env());
     MDB_val key_val = make_val(key);
     MDB_val value;
-    if (transaction.get_txn() == nullptr ||
-        mdb_get(transaction.get_txn(), state_->get_dbi(), &key_val, &value) != MDB_SUCCESS) {
-        return std::nullopt;
-    }
-    return std::string(get_bytes(value));
+    const int result = mdb_get(transaction.get_txn(), state_->get_dbi(), &key_val, &value);
+    stop_if_unreadable(state_->get_env(), result);
+    return result == MDB_SUCCESS ? std::optional(std::string(get_bytes(value))) : std::nullopt;
 }
 
 void Store::scan(
     std::string_view prefix,
     const std::function<bool(std::string_view key, std::string_view value)>& each) const {
-    static_cast<void>(state_->flush());
+    state_->flush();
     const ReadTransaction transaction(state_->get_env());
     MDB_cursor* cursor = nullptr;
-    if (transaction.get_txn() == nullptr ||
-        mdb_cursor_open(transaction.get_txn(), state_->get_dbi(), &cursor) != MDB_SUCCESS) {
-        return;
-    }
+    stop_if_unreadable(state_->get_env(),
+                       mdb_cursor_open(transaction.get_txn(), state_->get_dbi(), &cursor));
     MDB_val key = make_val(prefix);
     MDB_val value;
     int result = mdb_cursor_get(cursor, &key, &value, prefix.empty() ? MDB_FIRST : MDB_SET_RANGE);
@@ -314,6 +298,7 @@ void Store::scan(
            each(get_bytes(key), get_bytes(value))) {
         result = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
     }
+    stop_if_unreadable(state_->get_env(), result);
     mdb_cursor_close(cursor);
 }
 

@@ -1,0 +1,18 @@
+---
+name: code-review
+description: The review of all code on 2026-12-28, its checklist in a private Claude Doc with ticks, how its items are numbered, and where the evidence lies
+metadata:
+  type: project
+---
+
+On 2026-12-28 the user asked for a review of everything (quality, performance, security, players) with a checklist of every possible fix, to tick and hand back. It read commit `398b6ab`. 371 items, 309 tidy-ups.
+
+- The checklist: https://claude.ai/artifact/EDuD1s8q4nJ5FKuiR2z2E3 ("ersatsz code review", private). The user ticks and comments there; read it before starting on fixes.
+- Items are numbered by area: NET, DATA, SIM, SCRIPT, HOST, LAND, VIEW, DRAW, CLIENT, UI, BASE, CHECK, BUILD, DOCS.
+- The evidence is in `/home/boardwalk/.claude/projects/-home-boardwalk-Code-ersatsz/review-2026-12-28/`: `items.json` (each item with `num`, `ids`, `places`, `fix`, `reason`, `measurement`), `review.json` (all findings, refuted ones too, the verdict on each entry of issues.md, the tidy-ups), `tests` (programs that send damaged messages), `measuring`, `patches` (a tried fix for SIM-3).
+
+**Why:** the numbers are how the user will ask for fixes, also in later sessions.
+
+**How to apply:** look an item up in `items.json` and check it against the present code first, since fixes move lines. Items marked "needs your decision" are talked through before building ([[discuss-before-reworking]]). Tidy-ups were not verified by a second reader. One subject was not reviewed as such: a client against a hostile server.
+
+**Settled so far:** 2026-12-29 DATA-2 the other way: the program ends when the store fails, instead of writing again. That also settles DATA-12, CHECK-19 and the first half of DATA-13, and leaves nothing of HOST-7 but telling the player why. HOST-16 still matters for a crash between its two writes. DATA-4 no longer needs to keep failed changes.

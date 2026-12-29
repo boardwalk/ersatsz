@@ -61,9 +61,8 @@ struct WorldState {
     std::uint32_t send_rate = session::kDefaultSendRate;
     std::unique_ptr<store::Store> store;
     std::unique_ptr<places::PlaceStorage> stored_places;
-    // The places added since the last save, and since the world was opened.
+    // The places added since the last save.
     std::set<sim::ObjectId> unsaved_places;
-    std::set<sim::ObjectId> new_places;
     // The hash of each place when the host last made its ground, as far as it has looked.
     std::map<sim::ObjectId, std::uint64_t> made;
     std::set<sim::ObjectId> unsaved_made;
