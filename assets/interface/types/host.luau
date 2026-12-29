@@ -121,7 +121,7 @@ export type Request =
     | { what: "show_login_page" }
     | { what: "use_saved_login", name: string }
     | { what: "log_in", name: string, password: string, remember: boolean }
-    | { what: "create_account", password: string }
+    | { what: "create_account" }
     | { what: "join", character: number }
     | { what: "show_name_page" }
     | { what: "join_new", name: string }

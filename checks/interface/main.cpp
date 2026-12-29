@@ -12,10 +12,12 @@
 #include "text/layout.h"
 #include "text/noto_sans.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <print>
 #include <string>
@@ -48,6 +50,27 @@ void write(const std::filesystem::path& path, const std::string& text) {
 
 bool has_text(const std::string& text, const char* part) {
     return text.contains(part);
+}
+
+// Returns how often the letter was drawn less that lost the most.
+int count_most_removed(const std::vector<render::Quad>& before,
+                       const std::vector<render::Quad>& after) {
+    std::map<std::pair<float, float>, int> removed;
+    const auto add = [&](const std::vector<render::Quad>& quads, int change) {
+        for (const render::Quad& each : quads) {
+            if (each.kind == render::Quad::Kind::Glyph) {
+                // The field can cut off the left of the first letter.
+                removed[{each.u1, each.v1}] += change;
+            }
+        }
+    };
+    add(before, 1);
+    add(after, -1);
+    int most = 0;
+    for (const auto& [letter, times] : removed) {
+        most = std::max(most, times);
+    }
+    return most;
 }
 
 std::size_t count(const std::vector<render::Quad>& drawn, render::Quad::Kind kind) {
@@ -512,7 +535,15 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     type("hush");
     const std::size_t typed = count(draw_frame(main, joining), render::Quad::Kind::Glyph);
     type("!");
-    const std::size_t more = count(draw_frame(main, joining), render::Quad::Kind::Glyph);
+    const std::vector<render::Quad> hidden = draw_frame(main, joining);
+    const std::size_t more = count(hidden, render::Quad::Kind::Glyph);
+    key("tab");
+    static_cast<void>(select());
+    const int fewer_stars = count_most_removed(hidden, draw_frame(main, joining));
+    expect(fewer_stars == 5, "the box for showing the password replaces its stars");
+    static_cast<void>(select());
+    expect(count_most_removed(hidden, draw_frame(main, joining)) == 0,
+           "the password can be hidden again");
     key("tab");
     key("tab");
     static_cast<void>(select());
@@ -527,6 +558,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     key("tab");
     key("tab");
     type("again");
+    key("tab");
     key("tab");
     const std::size_t clear = draw_frame(main, joining).size();
     static_cast<void>(select());
@@ -543,14 +575,11 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
                login->remember,
            "logging in with the box ticked saves the login");
     drawn = at_page("create", "", false, "", "ann");
-    type("again");
-    key("tab");
     static_cast<void>(select());
     requests = main.take_requests();
     expect(main.get_error().empty() &&
-               get_only_request<interface::CreateAccount>(requests) != nullptr &&
-               get_only_request<interface::CreateAccount>(requests)->password == "again",
-           "creating an account sends the password that was typed again");
+               get_only_request<interface::CreateAccount>(requests) != nullptr,
+           "a name without an account can be confirmed, which creates it");
     drawn = at_page("login", "", true, "", "ann");
     static_cast<void>(select());
     go_back();

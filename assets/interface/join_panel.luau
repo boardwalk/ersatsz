@@ -23,6 +23,7 @@ local said = false
 local wants_focus = false
 local name = ""
 local password = ""
+local shows_password = false
 local remember = false
 -- The new character's name.
 local called = ""
@@ -64,8 +65,7 @@ local function send_login()
 end
 
 local function create_account()
-    host.request({ what = "create_account", password = password })
-    password = ""
+    host.request({ what = "create_account" })
 end
 
 local function create_character()
@@ -131,13 +131,23 @@ local function make_login_page(): { ui.Node }
             ui.field({
                 key = "password",
                 text = password,
-                secret = true,
+                secret = not shows_password,
                 disabled = current.busy,
                 on_edit = function(text: string)
                     password = text
                 end,
             })
         ),
+        ui.checkbox({
+            "Show password",
+            key = "show",
+            checked = shows_password,
+            disabled = current.busy,
+            on_change = function(checked: boolean)
+                shows_password = checked
+                window:refresh()
+            end,
+        }),
         ui.checkbox({
             "Remember me",
             key = "remember",
@@ -160,19 +170,6 @@ end
 local function make_create_page(): { ui.Node }
     return {
         ui.text({ `There's no account called {current.name} yet.` }),
-        ui.text({ "Type the password again to make it." }),
-        make_field_row(
-            "Password",
-            ui.field({
-                key = "again",
-                text = password,
-                secret = true,
-                disabled = current.busy,
-                on_edit = function(text: string)
-                    password = text
-                end,
-            })
-        ),
         ui.row({
             gap = 8,
             enter_first = true,
@@ -309,10 +306,9 @@ function panel.update(joining: host.Joining?)
         if turned and joining.page == "login" then
             name = joining.name
             password = ""
+            shows_password = false
         elseif turned and joining.page == "name" then
             called = ""
-        elseif turned and joining.page == "create" then
-            password = ""
         end
         current = joining
         window.title = get_title()
@@ -323,6 +319,7 @@ function panel.update(joining: host.Joining?)
     if not window:is_open() then
         name = joining.name
         password = ""
+        shows_password = false
         remember = false
         called = ""
         window:open()

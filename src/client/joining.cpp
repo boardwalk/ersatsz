@@ -125,8 +125,8 @@ void Joining::handle_request(const interface::Request& request) {
         log_in_with_saved(joiner, saved->name);
     } else if (const auto* login = std::get_if<interface::LogIn>(&request)) {
         start_login(joiner, *login);
-    } else if (const auto* create = std::get_if<interface::CreateAccount>(&request)) {
-        create_account(joiner, create->password);
+    } else if (std::holds_alternative<interface::CreateAccount>(request)) {
+        create_account(joiner);
     } else if (!joiner.account.empty()) {
         handle_account_request(joiner, request);
     }
@@ -193,8 +193,7 @@ bool Joining::can_interface_take(const SDL_Event& event) const {
         return true;
     }
     // Typing uses the keyboard, whatever they play with.
-    const bool typing = joiner_->page == Page::Login || joiner_->page == Page::Create ||
-                        joiner_->page == Page::Name;
+    const bool typing = joiner_->page == Page::Login || joiner_->page == Page::Name;
     const std::optional<Device> from = get_device(event);
     return from == joiner_->device || (typing && from == kKeyboard);
 }
@@ -530,7 +529,7 @@ void Joining::start_login(Joiner& joiner, const interface::LogIn& login) const {
         joiner.message.clear();
         joiner.remember = login.remember;
         joiner.pending_name = *name;
-        joiner.pending_password = login.password;
+        joiner.is_password_strong = account::is_strong_password(login.password, *name);
         joiner.pending_proof =
             work::start_task([realm = accounts_.realm, name = *name, password = login.password] {
                 return account::make_proof(realm, name, password);
@@ -538,22 +537,18 @@ void Joining::start_login(Joiner& joiner, const interface::LogIn& login) const {
     }
 }
 
-void Joining::create_account(Joiner& joiner, const std::string& password) {
+void Joining::create_account(Joiner& joiner) {
     if (joiner.page != Page::Create) {
         return;
     }
-    if (password != joiner.pending_password) {
-        joiner.message = "That's not the same password.";
-    } else {
-        joiner.message.clear();
-        send_login({
-            .seat = joiner.seat,
-            .name = joiner.pending_name,
-            .proof = joiner.proof,
-            .remember = joiner.remember,
-            .create = true,
-        });
-    }
+    joiner.message.clear();
+    send_login({
+        .seat = joiner.seat,
+        .name = joiner.pending_name,
+        .proof = joiner.proof,
+        .remember = joiner.remember,
+        .create = true,
+    });
 }
 
 void Joining::send_login(const LoginAttempt& attempt) {
@@ -587,7 +582,6 @@ void Joining::handle_login_answer(session::Seat seat, const game::LoginDenied* d
             user::save_login(user_folder_, accounts_.realm, attempt.name, attempt.proof);
         }
         joiner.account = attempt.name;
-        joiner.pending_password.clear();
         if (joiner.page == Page::Create) {
             // Going back from the characters leads to the login.
             joiner.page = Page::Login;
@@ -602,7 +596,7 @@ void Joining::handle_login_answer(session::Seat seat, const game::LoginDenied* d
         return;
     }
     if (told_unknown_ && !attempt.was_saved) {
-        if (!account::is_strong_password(joiner.pending_password, attempt.name)) {
+        if (!joiner.is_password_strong) {
             joiner.message =
                 "No account called " + attempt.name + ". A new one needs a stronger password.";
             return;

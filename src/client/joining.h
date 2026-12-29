@@ -84,7 +84,7 @@ private:
         std::string name;
         work::Task<account::Proof> pending_proof;
         std::string pending_name;
-        std::string pending_password;
+        bool is_password_strong = false;
         // From a login with an unknown name, for the page that creates it.
         account::Proof proof{};
         bool remember = false;
@@ -133,7 +133,7 @@ private:
 
     void log_in_with_saved(const Joiner& joiner, std::string_view name);
     void start_login(Joiner& joiner, const interface::LogIn& login) const;
-    void create_account(Joiner& joiner, const std::string& password);
+    void create_account(Joiner& joiner);
     void send_login(const LoginAttempt& attempt);
     // `denied` is null if the host accepted it.
     void handle_login_answer(session::Seat seat, const game::LoginDenied* denied);

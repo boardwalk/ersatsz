@@ -125,10 +125,9 @@ struct LogIn {
     std::string password;
     bool remember = false;
 };
-// Makes the account that was not there, if this is the password typed before.
+// Makes the account that was not there, with the password typed before.
 struct CreateAccount {
     static constexpr std::string_view kWhat = "create_account";
-    std::string password;
 };
 // `character` is its number.
 struct Join {
@@ -170,9 +169,6 @@ template <typename Fields> void describe(Fields& fields, LogIn& asked) {
     fields("name", asked.name);
     fields("password", asked.password);
     fields("remember", asked.remember);
-}
-template <typename Fields> void describe(Fields& fields, CreateAccount& asked) {
-    fields("password", asked.password);
 }
 template <typename Fields> void describe(Fields& fields, Join& asked) {
     fields("character", asked.character);
