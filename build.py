@@ -325,7 +325,7 @@ MODULES = [
     define_check("net", uses=("net",)),
     define_check("logging", uses=("logging",)),
     define_check("files"),
-    define_check("fault", uses=("work", "assets", "settings", "record", "script", "world", "land", "physics", "sim")),
+    define_check("fault", uses=("work", "assets", "settings", "record", "script", "world", "land", "physics", "sim"), libraries=("Luau",)),
     define_check("fetch", uses=("assets", "seal", "fetch")),
     define_check("work", uses=("logging", "work")),
     define_check("settings", uses=("logging", "settings")),

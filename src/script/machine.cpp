@@ -37,9 +37,12 @@ Machine::Machine(const logging::Tag& tag, SharedCompiled scripts, std::vector<st
     modules_ref_ = lua_ref(L, -1);
     lua_pop(L, 1);
     luaL_sandbox(L);
+    lua_callbacks(L)->userdata = this;
+    watched_ = std::make_unique<Watched>(L, stop_endless);
 }
 
 Machine::~Machine() {
+    watched_.reset();
     lua_close(state_);
 }
 
@@ -57,6 +60,7 @@ void Machine::call(int count, int results) const {
     const int handler = lua_gettop(L) - count;
     lua_pushcfunction(L, add_trace, "add_trace");
     lua_insert(L, handler);
+    const Watched::Run run(*watched_);
     if (lua_pcall(L, count, results, handler) != LUA_OK) {
         const char* message = lua_tostring(L, -1);
         stop(message != nullptr ? message : "no message");
@@ -65,6 +69,7 @@ void Machine::call(int count, int results) const {
 }
 
 bool Machine::resume(lua_State* thread, int count) const {
+    const Watched::Run run(*watched_);
     const int status = lua_resume(thread, nullptr, count);
     if (status != LUA_OK && status != LUA_YIELD) {
         luaL_traceback(state_, thread, luaL_tolstring(thread, -1, nullptr), 0);
@@ -76,6 +81,18 @@ bool Machine::resume(lua_State* thread, int count) const {
 void Machine::stop(std::string_view what) const {
     logging::log_error(tag_, "a script failed: {}", what);
     std::abort();
+}
+
+// Luau calls this at the next loop or call. During garbage collection (gc >= 0), nothing may
+// be done.
+void Machine::stop_endless(lua_State* L, int gc) {
+    if (gc >= 0) {
+        return;
+    }
+    const Machine& machine = *static_cast<const Machine*>(lua_callbacks(L)->userdata);
+    lua_checkstack(L, LUA_MINSTACK);
+    luaL_traceback(L, L, "it ran for too long", 0);
+    machine.stop(lua_tostring(L, -1));
 }
 
 int Machine::print(lua_State* L) {

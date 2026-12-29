@@ -6,7 +6,10 @@
 #include "fault/fault.h"
 #include "files/files.h"
 #include "logging/logging.h"
+#include "lua.h"
 #include "physics/runtime.h"
+#include "script/compiled_scripts.h"
+#include "script/machine.h"
 #include "settings/settings.h"
 #include "sim/scripts.h"
 #include "sim/sim.h"
@@ -139,6 +142,49 @@ void check_script_errors(const check::Folder& folder) {
         "a program is stopped by abort when a kind declares an unknown type");
 }
 
+// Each of these scripts never ends, and must be stopped.
+void check_endless_scripts(const check::Folder& folder) {
+    struct Case {
+        const char* name;
+        const char* source;
+        std::string_view where;
+    };
+    constexpr auto kCases = std::to_array<Case>({
+        {
+            .name = "loop",
+            .source = "local function wait()\n"
+                      "    while true do end\n"
+                      "end\n"
+                      "return { step = function() wait() end }\n",
+            .where = "endless.luau:2",
+        },
+        {
+            .name = "caught",
+            .source = "return { step = function()\n"
+                      "    while true do pcall(error) end end }\n",
+            .where = "endless.luau:2",
+        },
+    });
+    for (const Case& each : kCases) {
+        const std::filesystem::path log = folder / std::format("endless_{}.log", each.name);
+        const int status = run_in_child(log, [&] {
+            script::Machine machine(kLog,
+                                    std::make_shared<const script::CompiledScripts>(
+                                        std::make_shared<const script::Scripts>(
+                                            script::Scripts{{"endless", each.source}})),
+                                    {"@sim"});
+            machine.set_limit(0.5);
+            machine.run("endless");
+            lua_getfield(machine.get_state(), -1, "step");
+            machine.call(0, 0);
+        });
+        expect_told(log, status, SIGABRT, "a script failed: it ran for too long",
+                    "a program is stopped by abort when a script never ends");
+        expect(has_text(files::read(log).value_or(""), each.where),
+               "the log says which line of an endless script ran");
+    }
+}
+
 // Scripts may keep nothing between calls, so each of these must stop the program.
 void check_kept_state(const check::Folder& folder) {
     struct Case {
@@ -228,6 +274,7 @@ int run() {
     const check::Folder folder("faultcheck");
     check_script_errors(folder);
     check_kept_state(folder);
+    check_endless_scripts(folder);
 
     const std::filesystem::path crashed = folder / "crashed.log";
     expect_told(crashed, run_in_child(crashed, [] { read_through(nullptr); }), SIGSEGV,

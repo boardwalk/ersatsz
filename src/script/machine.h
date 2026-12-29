@@ -2,10 +2,12 @@
 
 #include "script/approved_libraries.h"
 #include "script/compiled_scripts.h"
+#include "script/watchdog.h"
 
 #include "logging/logging.h"
 #include "lua.h"
 
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +37,12 @@ public:
         return scripts_->get_scripts();
     }
 
+    // A script that runs for longer than this stops the program. It is ten seconds unless
+    // this is called.
+    void set_limit(double seconds) {
+        watched_->set_limit(seconds);
+    }
+
     // Runs a script, such as "dungeon/main", and pushes what it returns.
     void run(const std::string& path) const;
 
@@ -49,6 +57,7 @@ public:
     [[noreturn]] void stop(std::string_view what) const;
 
 private:
+    static void stop_endless(lua_State* L, int gc);
     static int print(lua_State* L);
     static int require(lua_State* L);
 
@@ -62,6 +71,7 @@ private:
     ApprovedLibraries libraries_;
     // The results of the required scripts, by path.
     int modules_ref_ = LUA_NOREF;
+    std::unique_ptr<Watched> watched_;
 };
 
 } // namespace script

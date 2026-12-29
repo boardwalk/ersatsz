@@ -516,10 +516,12 @@ std::size_t run_scripts(const std::filesystem::path& checks, const char* types,
     Made made;
     script::Scripts scripts = *check::get_scripts();
     script::add_scripts(scripts, checks);
-    const script::Machine machine(kLog,
-                                  std::make_shared<const script::CompiledScripts>(
-                                      std::make_shared<const script::Scripts>(std::move(scripts))),
-                                  std::vector<std::string>{types});
+    script::Machine machine(kLog,
+                            std::make_shared<const script::CompiledScripts>(
+                                std::make_shared<const script::Scripts>(std::move(scripts))),
+                            std::vector<std::string>{types});
+    // A check runs worlds of its own, which is slow with a sanitizer.
+    machine.set_limit(120.0);
     lua_State* L = machine.get_state();
     for (std::filesystem::path& file : files) {
         machine.run(file.replace_extension().generic_string());
