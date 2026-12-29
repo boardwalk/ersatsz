@@ -179,8 +179,12 @@ template <typename Fields> void describe(Fields& fields, Snapshot::Character& ch
     for (const auto& [name, each] : map->get_fields()) {
         Value read;
         ok = decode(each, read) && ok;
-        set_value(values, name, std::move(read));
+        if (!std::holds_alternative<std::monostate>(read)) {
+            values.emplace_back(name, std::move(read));
+        }
     }
+    // Sorted once, because a map has them in another order.
+    std::ranges::sort(values, {}, &Values::value_type::first);
     return ok;
 }
 

@@ -23,6 +23,13 @@ constexpr int kGoodbyeCount = 3;
 constexpr double kHandshakeSeconds = 5.0;
 constexpr std::size_t kMaxHandshakes = 256;
 
+// Each step of a handshake that needs keys takes a quarter of a millisecond, and anyone
+// can ask for one. Clients ask again if they are ignored.
+constexpr int kKeyStepsPerTick = 4;
+
+// Clients only send small messages.
+constexpr ReceiveLimits kLimitsForClients = {.message = 64U << 10U, .early = 256U << 10U};
+
 std::string make_prologue(std::uint64_t build) {
     Writer prologue;
     prologue.write_bytes("ersatsz");
@@ -126,6 +133,10 @@ void Server::handle_hello(const Address& from, std::string_view datagram) {
         datagrams_->send(from, make_refusal(hello_id, Refusal::Full));
         return;
     }
+    if (key_steps_left_ == 0) {
+        return;
+    }
+    key_steps_left_ -= 1;
     Handshake handshake(false, own_, generate_random_key(), make_prologue(build_));
     if (!handshake.read(first)) {
         return;
@@ -154,7 +165,7 @@ void Server::handle_hello(const Address& from, std::string_view datagram) {
         .created_at = now_,
         .connected = false,
         .disconnected = false,
-        .connection = Connection(id),
+        .connection = Connection(id, kLimitsForClients),
         .handshake = std::nullopt,
         .welcome = make_welcome(hello_id, id, handshake.write()),
         .key = {},
@@ -169,9 +180,10 @@ void Server::handle_finish(const Address& from, std::string_view datagram) {
     Reader reader(datagram.substr(1));
     const std::uint64_t id = reader.read_u64();
     const auto found = clients_.find(id);
-    if (found == clients_.end() || found->second->connected) {
+    if (found == clients_.end() || found->second->connected || key_steps_left_ == 0) {
         return;
     }
+    key_steps_left_ -= 1;
     Client& client = *found->second;
     // Use a copy, so that a forged message does not spoil the real one.
     std::optional<Handshake> handshake = client.handshake;
@@ -217,6 +229,7 @@ void Server::drop_client(std::uint64_t id, Client& client) {
 
 void Server::receive() {
     now_ += 1;
+    key_steps_left_ = kKeyStepsPerTick;
     while (std::optional<std::pair<Address, std::string>> received = datagrams_->receive()) {
         const std::string_view datagram = received->second;
         if (datagram.size() < 9) {
@@ -264,6 +277,12 @@ std::vector<std::uint64_t> Server::take_disconnected() {
         clients_.erase(id);
     }
     return std::exchange(disconnected_, {});
+}
+
+void Server::disconnect(std::uint64_t id) {
+    if (const auto client = clients_.find(id); client != clients_.end()) {
+        drop_client(id, *client->second);
+    }
 }
 
 Connection* Server::find_connection(std::uint64_t id) {

@@ -155,13 +155,13 @@ void check_sending() {
     std::vector<std::string> sent_up;
     std::vector<std::string> sent_down;
     for (int number = 0; number < 200; ++number) {
-        const std::size_t length = number == 77 ? 200'000 : static_cast<std::size_t>(number) * 17;
-        sent_up.push_back(make_message(number, length));
-        // One of these is 200 kB, far more than a packet.
+        sent_up.push_back(make_message(number, static_cast<std::size_t>(number) * 17));
         up.send(sent_up.back());
     }
     for (int number = 0; number < 50; ++number) {
-        sent_down.push_back(make_message(1000 + number, static_cast<std::size_t>(number) * 40));
+        // One of these is 200 kB, far more than a packet.
+        const std::size_t length = number == 7 ? 200'000 : static_cast<std::size_t>(number) * 40;
+        sent_down.push_back(make_message(1000 + number, length));
         down.send(sent_down.back());
     }
     std::vector<std::string> got_up;
@@ -210,6 +210,13 @@ void check_sending() {
                std::ranges::find(flood, make_message(9999, 100)) != flood.end() &&
                std::ranges::find(flood, make_message(9000, 100)) == flood.end(),
            "when there are too many loose messages, the newest are sent and the oldest dropped");
+    up.send(std::string(100'000, 'x'));
+    std::vector<std::uint64_t> went;
+    for (int ticks = 0; ticks < 60; ++ticks) {
+        tick();
+        went.append_range(server.take_disconnected());
+    }
+    expect(went == came, "a client that sends a message much larger than the game's is dropped");
 }
 
 void check_refusing() {
@@ -460,20 +467,39 @@ void check_timeouts() {
            "a client gives up on a server that never answers");
 }
 
-void check_forged_hello() {
-    Wires wires;
-    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1));
-    // A client's hello from an address that never hears the answer.
-    const net::Address forged{.ip = 50, .port = 9};
+std::string make_hello(char id) {
     std::string hello;
     hello.push_back(static_cast<char>(net::DatagramType::Hello));
     hello.append({static_cast<char>(net::kProtocol), 0, 0, 0});
     for (int part = 0; part < 8; ++part) {
         hello.push_back(static_cast<char>((kBuild >> (8U * static_cast<unsigned>(part))) & 0xFFU));
     }
-    hello.append(8, '\x07');
+    hello.append(8, id);
     hello.append(32, '\x09');
     hello.resize(160, '\0');
+    return hello;
+}
+
+// Each hello costs the server much more than its sender.
+void check_many_hellos() {
+    Wires wires;
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1));
+    const net::Address stranger{.ip = 50, .port = 9};
+    for (int number = 0; number < 100; ++number) {
+        wires.send(stranger, kServerAt, make_hello(static_cast<char>(number)));
+    }
+    wires.now += 1;
+    server.run_tick();
+    expect(wires.crossing[stranger].size() == 4,
+           "a server answers only a few of many hellos in a tick");
+}
+
+void check_forged_hello() {
+    Wires wires;
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1));
+    // A client's hello from an address that never hears the answer.
+    const net::Address forged{.ip = 50, .port = 9};
+    const std::string hello = make_hello('\x07');
     wires.send(forged, kServerAt, hello);
     for (int ticks = 0; ticks < 400; ++ticks) {
         wires.now += 1;
@@ -740,6 +766,7 @@ int main() {
         check_stream_limits();
         check_packing();
         check_timeouts();
+        check_many_hellos();
         check_forged_hello();
         check_sealing();
         check_slow_and_moved_host();

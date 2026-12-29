@@ -38,6 +38,14 @@ void Map::set(std::string name, Value value) {
     }
 }
 
+bool Map::append(std::string name, Value value) {
+    if (!fields_.empty() && !is_before(fields_.back().first, name)) {
+        return false;
+    }
+    fields_.emplace_back(std::move(name), std::move(value));
+    return true;
+}
+
 bool Map::operator==(const Map& other) const {
     return fields_ == other.fields_;
 }

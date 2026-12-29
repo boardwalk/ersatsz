@@ -25,11 +25,18 @@ struct ConnectionStats {
     std::uint64_t messages_dropped = 0;
 };
 
+// The most that the other end may send, in bytes.
+struct ReceiveLimits {
+    std::uint32_t message = 16U << 20U;
+    // For all that arrives before the bytes ahead of it. Also limits how far ahead.
+    std::size_t early = 4U << 20U;
+};
+
 // One end of a connection. It turns messages into packets and back, and the
 // caller sends and receives the packets. docs/network.md explains the format.
 class Connection {
 public:
-    explicit Connection(std::uint64_t id);
+    explicit Connection(std::uint64_t id, ReceiveLimits limits = {});
 
     [[nodiscard]] std::uint64_t get_id() const {
         return id_;
@@ -116,6 +123,7 @@ private:
     [[nodiscard]] std::vector<Piece> write_stream(Writer& frames);
 
     std::uint64_t id_;
+    ReceiveLimits limits_;
     timing::TickRate tick_rate_;
     // The end of the outgoing stream, from the first byte that is not
     // confirmed.

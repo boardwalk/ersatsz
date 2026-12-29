@@ -195,17 +195,16 @@ private:
     [[nodiscard]] CommandResult run_command(const RemoveFlag& remove);
     [[nodiscard]] CommandResult update_flag(const std::string& name, const std::string& flag,
                                             bool on);
-    [[nodiscard]] sim::CharacterId get_new_number(const std::vector<CharacterInfo>& all) const;
+    [[nodiscard]] sim::CharacterId get_new_number() const;
     // Returns the reason a player may not join, which may be empty, or nothing
     // if they may. Sets `name` for a new character.
-    [[nodiscard]] std::optional<std::string> check_join(session::ClientId client,
-                                                        const Join& request,
-                                                        const std::vector<CharacterInfo>& all,
-                                                        std::string& name) const;
+    [[nodiscard]] std::optional<std::string>
+    check_join(session::ClientId client, const Join& request, std::string& name) const;
 
     [[nodiscard]] ActivePlayer* find_player_in_seat(session::ClientId client, Seat seat);
-    [[nodiscard]] std::vector<CharacterInfo> load_characters() const;
-    [[nodiscard]] std::vector<CharacterInfo> load_characters(const account::Account& account) const;
+    [[nodiscard]] ActivePlayer* find_player_by_number(sim::CharacterId number) const;
+    [[nodiscard]] bool is_name_taken(std::string_view name) const;
+    [[nodiscard]] std::vector<CharacterInfo> list_characters(const account::Account& account) const;
     // Tells followers about a change. `touched` is every column it involves,
     // or nothing if all followers need it.
     void report_change(Change change, std::optional<std::vector<PartId>> touched);
@@ -335,8 +334,9 @@ private:
     std::unique_ptr<sim::Simulation> simulation_;
     // In the order they joined.
     std::vector<std::unique_ptr<ActivePlayer>> players_;
-    // The paths of saved players who are not playing.
-    std::map<sim::CharacterId, places::Trail> absent_trails_;
+    // Those who are saved or were here before, and are not playing.
+    std::map<sim::CharacterId, places::Player> absent_players_;
+    std::uint64_t highest_saved_number_ = 0;
     // Declared last so that it is destroyed first: its background work reads
     // the land.
     class PlannerWorld;

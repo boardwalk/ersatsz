@@ -48,6 +48,10 @@ Every tick still has its own `TickUpdate`, but packets leave for each client onl
 - Acknowledgements and resent pieces wait for the same moment (`HostTransport::send`). So the round trip that each end measures includes the wait.
 - Clients still send every tick, because an input must arrive before its tick.
 
+## Requests from strangers
+
+Anyone can connect to a server, and some requests are slow, such as one that creates an account. So the server handles only two requests of each client in a tick, and the rest later (`Server::receive_from`). A client with more than 1,000 waiting is disconnected. Inputs and reports are always handled, and the host's own client has no limit.
+
 ## Lost messages
 
 `Input`, `FollowProgress` and `TickUpdate` can be lost or arrive out of order, because each is soon out of date. Everything else arrives, in order.

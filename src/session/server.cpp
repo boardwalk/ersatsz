@@ -132,6 +132,11 @@ void Server::receive_from(Client& client) {
     // Handling a message can change clients_.
     const std::shared_ptr<Link> link = client.link;
     const ClientId id = client.id;
+    const bool limited = !client.trusted;
+    // Some requests are slow, so only a few of a stranger's are handled in each tick.
+    constexpr int kRequestsPerTick = 2;
+    int requests = 0;
+    std::deque<ClientMessage> waiting;
     for (; !link->to_host.empty(); link->to_host.pop_front()) {
         const ClientMessage& message = link->to_host.front();
         if (const auto* input = std::get_if<Input>(&message)) {
@@ -143,10 +148,14 @@ void Server::receive_from(Client& client) {
             if (Client* sender = find_client(id)) {
                 handle_follower_message(*sender, message);
             }
+        } else if (limited && requests == kRequestsPerTick) {
+            waiting.push_back(message);
         } else {
+            requests += 1;
             game_->handle_message(id, message);
         }
     }
+    link->to_host = std::move(waiting);
 }
 
 void Server::receive_input(SeatedPlayer& player, const Input& input) const {

@@ -59,6 +59,8 @@ public:
     // found until they are returned here.
     [[nodiscard]] std::vector<std::uint64_t> take_connected();
     [[nodiscard]] std::vector<std::uint64_t> take_disconnected();
+    // Takes no more from a client, which hears nothing and times out.
+    void disconnect(std::uint64_t id);
     [[nodiscard]] Connection* find_connection(std::uint64_t id);
     [[nodiscard]] std::optional<Key> find_key(std::uint64_t id) const;
 
@@ -89,7 +91,8 @@ private:
     std::size_t max_clients_;
     chance::Stream chance_;
     timing::TickRate tick_rate_;
-    std::uint64_t now_ = 0; // in ticks
+    std::uint64_t now_ = 0;  // in ticks
+    int key_steps_left_ = 0; // in this tick
     std::map<std::uint64_t, std::unique_ptr<Client>> clients_;
     std::vector<std::uint64_t> connected_;
     std::vector<std::uint64_t> disconnected_;

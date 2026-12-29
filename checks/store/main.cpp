@@ -134,8 +134,8 @@ void check_cbor() {
     expect(writes, "values are written as in the examples of RFC 8949");
     expect(reads, "values are read back from the examples of RFC 8949");
 
-    // Read but never written: two-byte reals, numbers in more bytes than they
-    // need, and a map with its names out of order.
+    // Read but never written: two-byte reals, and numbers in more bytes than they
+    // need.
     const std::vector<Example> read_only = {
         {"0.0", "f90000"},
         {"-0.0", "f98000"},
@@ -149,7 +149,6 @@ void check_cbor() {
         {"-Infinity", "f9fc00"},
         {"1", "1b0000000000000001"},
         {R"("a")", "7a0000000161"},
-        {R"({"a": 1, "bb": 2})", "a262626202616101"},
     };
     bool lenient = true;
     for (const auto& [text, hex] : read_only) {
@@ -160,14 +159,15 @@ void check_cbor() {
                std::isnan(*not_a_number->get_if<float>()),
            "other valid ways to write CBOR are read too");
 
-    // Bytes that are not a value here, such as tags and repeated names, and
-    // values cut short.
+    // Bytes that are not a value here, such as tags and names that are repeated or out
+    // of order, and values cut short.
     bool refused = true;
     const std::vector<const char*> not_values = {
         "c074323031332d30332d32315432303a30343a30305a",
         "f7",
         "a10102",
         "a2616101616102",
+        "a262626202616101",
         "3bffffffffffffffff",
         "9f01ff",
         "bf616101ff",

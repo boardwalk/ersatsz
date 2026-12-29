@@ -21,7 +21,7 @@ It takes three datagrams, which carry the three messages of the handshake:
 2. **Welcome**, from the server: the hello id, the new connection's id and the second message. A server that will not accept the client sends **Refuse** with a reason instead. The same hello always gets the same answer.
 3. **Finish**, from the client: the connection's id and the third message. It is sent again until a packet arrives from the server.
 
-Only a client that finishes has shown that it receives datagrams at its address. Before that, the server reports no connection and sends nothing else. A hello is padded to be longer than any answer, so nobody can use a server to flood someone else by forging their address. Unfinished handshakes do not take a client's place, and only a limited number are kept.
+Only a client that finishes has shown that it receives datagrams at its address. Before that, the server reports no connection and sends nothing else. A hello is padded to be longer than any answer, so nobody can use a server to flood someone else by forging their address. Unfinished handshakes do not take a client's place, and only a limited number are kept. The server works on only a few in each tick and ignores the rest, because the key work takes much longer than sending a hello. So a flood of them cannot stop the world, but it can keep others from joining.
 
 An end that leaves says so in a few packets. An end that is silent for ten seconds counts as gone.
 
@@ -52,7 +52,7 @@ If compression makes the frames shorter, the packet is sent compressed. Packets 
 
 ## Messages
 
-- **In order:** all of these form one stream of bytes, with each message's length before it. Pieces are sent again until they are acknowledged, so every message arrives once and in order, at any length.
+- **In order:** all of these form one stream of bytes, with each message's length before it. Pieces are sent again until they are acknowledged, so every message arrives once and in order. A server breaks off with a client that sends a message of more than 64 kB, which the game never does. A client takes up to 16 MB.
 - **Loose:** sent once in a single packet. It arrives once or not at all, in any order. If too many are waiting, the oldest are dropped.
 
 ## Resending

@@ -617,6 +617,23 @@ struct Elsewhere {
     std::vector<game::Welcome> welcomes;
 };
 
+// A stranger can send any number of requests at once, but not make a tick long with them.
+void check_many_requests(session::Server& host) {
+    const std::shared_ptr<session::Link> link = host.connect();
+    for (int number = 0; number < 100; ++number) {
+        link->to_host.emplace_back(game::ListCharacters{.seat = {1}});
+        link->to_host.emplace_back(session::FollowProgress{});
+    }
+    host.receive_messages();
+    expect(link->to_host.size() == 98 &&
+               std::ranges::all_of(link->to_host,
+                                   [](const auto& each) {
+                                       return std::holds_alternative<game::ListCharacters>(each);
+                                   }),
+           "a host handles a few of a stranger's requests in a tick, and the rest later");
+    host.disconnect(*link);
+}
+
 void check_transport() {
     const game::Recipe recipe = game::make_first_dungeon_recipe();
     std::optional<game::Level> made = game::make_level(recipe, {}, check::get_scripts());
@@ -690,6 +707,15 @@ void check_transport() {
                one.ahead.get_stats().mismatches == 0 &&
                one.ahead.get_simulation()->get_characters().size() == 1,
            "the players of a client that leaves are removed, and the other client sees it");
+    check_many_requests(host);
+    for (int number = 0; number < 2000; ++number) {
+        one.joining.get_link()->to_host.emplace_back(game::ListCharacters{.seat = {1}});
+    }
+    for (int tick = 0; tick < 120 && hosting.count_clients() > 0; ++tick) {
+        turn({}, {});
+    }
+    expect(hosting.count_clients() == 0 && host.count_players() == 0,
+           "a client that sends requests much faster than they are handled is disconnected");
 }
 
 void check_flying() {
@@ -845,7 +871,10 @@ Answered ask(session::Server& host, session::Link& link, std::vector<session::Cl
     for (session::ClientMessage& each : asks) {
         link.to_host.push_back(std::move(each));
     }
-    host.receive_messages();
+    // A stranger's requests are not all handled at once.
+    while (!link.to_host.empty()) {
+        host.receive_messages();
+    }
     Answered all;
     for (; !link.to_client.empty(); link.to_client.pop_front()) {
         const session::HostMessage& each = link.to_client.front();

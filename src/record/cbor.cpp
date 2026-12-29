@@ -268,14 +268,14 @@ private:
                 major == kText ? read_number(low) : std::nullopt;
             const std::optional<std::string_view> name =
                 length ? take_bytes(*length) : std::nullopt;
-            if (!name || map.find(*name) != nullptr) {
+            if (!name) {
                 return std::nullopt;
             }
+            // Sorting the names here would let a stranger's message take minutes.
             std::optional<Value> value = read_item(depth + 1);
-            if (!value) {
+            if (!value || !map.append(std::string(*name), std::move(*value))) {
                 return std::nullopt;
             }
-            map.set(std::string(*name), std::move(*value));
         }
         return Value(std::move(map));
     }

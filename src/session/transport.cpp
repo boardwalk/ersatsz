@@ -1,5 +1,6 @@
 #include "session/transport.h"
 
+#include "logging/logging.h"
 #include "net/connection.h"
 
 #include <utility>
@@ -9,9 +10,13 @@ namespace session {
 
 namespace {
 
+const logging::Tag kLog("session");
+
 // In bytes. Anything larger does not fit in a packet, so it is sent in order.
 constexpr std::size_t kMaxLooseSize = 1000;
 constexpr std::size_t kMaxClients = 64;
+// The host takes a few in each tick, and the game never sends this many.
+constexpr std::size_t kMaxWaitingRequests = 1000;
 
 } // namespace
 
@@ -29,6 +34,12 @@ void HostTransport::receive() {
     for (const auto& [id, link] : links_) {
         net::Connection* connection = server_.find_connection(id);
         if (connection == nullptr) {
+            continue;
+        }
+        if (link->to_host.size() > kMaxWaitingRequests) {
+            logging::log_warning(kLog, "disconnecting a client with {} requests waiting",
+                                 link->to_host.size());
+            server_.disconnect(id);
             continue;
         }
         for (const bool loose : {false, true}) {

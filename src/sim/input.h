@@ -119,6 +119,10 @@ inline constexpr std::string_view kUseControl = "use";
 // tick keeps its earlier value, so that a short press is not lost.
 [[nodiscard]] inline Input merge_inputs(const Input& earlier, Input later) {
     for (const Control& control : earlier.controls) {
+        // Clients refuse an input with more.
+        if (later.controls.size() >= kMaxControls) {
+            break;
+        }
         if (find_control(later, control.name) == nullptr) {
             const auto at =
                 std::ranges::lower_bound(later.controls, control.name, {}, &Control::name);

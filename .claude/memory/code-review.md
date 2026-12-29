@@ -15,4 +15,6 @@ On 2026-12-28 the user asked for a review of everything (quality, performance, s
 
 **How to apply:** look an item up in `items.json` and check it against the present code first, since fixes move lines. Items marked "needs your decision" are talked through before building ([[discuss-before-reworking]]). Tidy-ups were not verified by a second reader. One subject was not reviewed as such: a client against a hostile server.
 
+**After each fix:** update the document too, which the user asked for so as not to go over anything twice: "Done:" in the item's title and the commit in its text, and a new text for other items that the fix changes. Ticks are the user's requests, so leave them alone.
+
 **Settled so far:** 2026-12-29 DATA-2 the other way: the program ends when the store fails, instead of writing again. That also settles DATA-12, CHECK-19 and the first half of DATA-13, and leaves nothing of HOST-7 but telling the player why. HOST-16 still matters for a crash between its two writes. DATA-4 no longer needs to keep failed changes.

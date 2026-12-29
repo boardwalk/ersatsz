@@ -4,6 +4,7 @@
 #include "collision_checks.h"
 #include "expect.h"
 #include "game/object_messages.h"
+#include "sim/encoding.h"
 #include "sim/ids.h"
 #include "sim/input.h"
 #include "sim/sim.h"
@@ -13,6 +14,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <format>
 #include <string>
 #include <utility>
 #include <vector>
@@ -204,6 +206,16 @@ bool check_objects() {
                sim::predict_input(both) == both,
            "a short press is lost when two inputs are merged, or a held control is let go by a "
            "prediction");
+    sim::Input full;
+    sim::Input other_full;
+    for (std::size_t number = 0; number < sim::kMaxControls; ++number) {
+        sim::push_control(full, std::format("a{}", number));
+        sim::push_control(other_full, std::format("b{}", number));
+    }
+    sim::Input read;
+    const sim::Input merged = sim::merge_inputs(full, other_full);
+    expect(sim::decode(sim::encode(merged), read) && read == other_full,
+           "two merged inputs have more controls than another machine accepts");
     const std::vector<world::Piece> floor = make_floor();
     bool good = check_competing_turns(floor, get_middle());
     good = check_character_object(floor, get_middle()) && good;

@@ -7,7 +7,7 @@ Decisions and explanations belong in the code and the commits, and things that m
 ## Places and the planner
 
 - **Places are read on the main thread.** A place is read from the disk the first time a character comes within two columns of it, a client needs to see it (2.2 km), or a search looks near it. The tick waits for the disk, as it does for the objects of a column, and making each place takes another 0.2 ms. Reading ahead would solve both.
-- **Every player's whole record is read to list characters and to find trails.** The menu's list of characters and the planner's trails both scan all `player/N` records, which also hold each character and what it holds. A small record for each purpose would avoid that.
+- **Every player's record stays in memory while a world runs.** All of them are read when the world opens, for the lists of characters and for the trails that the planner looks at, and most of each is the trail. That is little for hundreds of players, but it grows with everyone who ever played.
 - **A place stays in memory until the host stops.**
 - **A saved place is left out if its dungeon can no longer be made,** for example after the rules change. Only the log says so, and the object that brings it stays. Before 2026-12-20 the whole world failed to open.
 - **On flat land, dungeons appear in plain sight.** There is nothing to hide them, so a tower is visible from everywhere nearby. The planner waits until the player is underground while there is something left to do nearby. A player who walks past everything gets a dungeon 400 to 550 m in front of them: 4 times in a walk of 4.2 km (2026-12-22). It fades in. Accepted for now (2026-12-16), because later changes to the shape of the land should give more hidden places.
@@ -95,7 +95,7 @@ Decisions and explanations belong in the code and the commits, and things that m
 ## The transport
 
 - **The first connection to a host trusts whoever answers.** Packets are sealed, both sides have keys (Noise XX, 2026-12-18), and a client remembers the key of every host. But nothing confirms the key the first time. If a host's key changes, its line in `hosts.txt` has to be deleted by hand.
-- **Refusals are not sealed.** Someone who sees a client's hello can refuse it before the host answers. Each hello also costs the host three key computations before the sender has proved its address, for up to 256 unfinished connections. A cheap cookie should come first.
+- **Refusals are not sealed.** Someone who sees a client's hello can refuse it before the host answers. Each hello also costs the host three key computations before the sender has proved its address, for a few hellos in each tick. So a flood of hellos keeps others from joining. A cheap cookie should come first.
 - **A client's key is a plain file** (`identity.key`, also for a host), readable only by the user. Whoever can read it can use it. A client without a window or `--keep` gets a new key every time.
 - **Keys come from `std::random_device`,** which uses the system's source on Linux. This should be checked on Windows.
 - **There is no congestion control.** A connection sends up to 16 packets a tick, about 1 MB/s, whether they arrive or not.

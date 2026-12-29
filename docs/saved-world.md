@@ -52,7 +52,7 @@ An object says with its value `decays_at` if it should stay ([simulation.md](sim
 
 A value (`record::Value`) is null, a boolean, an integer, a float, text, bytes, a list, or a map with text as names. Since each value has its type with it, tools can show and change any of them without knowing what they are for.
 
-Values are stored and sent as CBOR (RFC 8949), always in its deterministic form: integers and lengths take as few bytes as possible, and map names are sorted by length and then by bytes. Floats keep the width that they have in the code. The reader accepts other valid CBOR too, except tags, `undefined`, items without a length, map names that are not text or appear twice, and negative integers that do not fit in 64 bits.
+Values are stored and sent as CBOR (RFC 8949), always in its deterministic form: integers and lengths take as few bytes as possible, and map names are sorted by length and then by bytes. Floats keep the width that they have in the code. The reader accepts other valid CBOR too, except tags, `undefined`, items without a length, map names that are not text, out of order or there twice, and negative integers that do not fit in 64 bits.
 
 A struct is saved as a map of its fields. A `describe` function beside the struct lists them:
 

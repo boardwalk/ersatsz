@@ -32,9 +32,6 @@ constexpr std::uint64_t kExtraTicksToWait = 4;
 constexpr double kDefaultWait = 0.5; // seconds
 // With nothing to send, send an empty packet this often.
 constexpr double kKeepAliveSeconds = 1.0;
-constexpr std::uint32_t kMaxMessageSize = 16U << 20U;
-// Also limits how far ahead an early piece can start.
-constexpr std::size_t kMaxEarlyBytes = 4U << 20U;
 constexpr std::size_t kMaxEarlyPieces = 8192;
 // About seven packets, so that some of each tick's are left for the stream.
 constexpr std::size_t kMaxLooseBytes = 8000;
@@ -44,7 +41,7 @@ constexpr double kLostPacketSeconds = 10.0;
 
 } // namespace
 
-Connection::Connection(std::uint64_t id) : id_(id) {}
+Connection::Connection(std::uint64_t id, ReceiveLimits limits) : id_(id), limits_(limits) {}
 
 void Connection::send(std::string_view message) {
     Writer length;
@@ -143,12 +140,16 @@ bool Connection::receive(std::string_view datagram, std::uint64_t now) {
     last_heard_ = now;
     stats_.packets_received += 1;
     bool all_kept = true;
+    const std::size_t loose_before = loose_messages_.size();
     if (!read_frames(frames, all_kept)) {
         return false;
     }
-    // Otherwise it is not acknowledged, so it is sent again.
     if (all_kept) {
         add_received(number);
+    } else {
+        // It is not acknowledged, so its pieces are sent again. Another copy of it may
+        // still arrive, so its loose messages count as lost.
+        loose_messages_.resize(loose_before);
     }
     return true;
 }
@@ -292,8 +293,8 @@ bool Connection::receive_piece(std::uint64_t start, std::string_view bytes) {
         if (bytes.size() <= old_size) {
             return true;
         }
-        if (start - stream_received_ > kMaxEarlyBytes - bytes.size() ||
-            early_bytes_ - old_size + bytes.size() > kMaxEarlyBytes ||
+        if (start - stream_received_ > limits_.early - bytes.size() ||
+            early_bytes_ - old_size + bytes.size() > limits_.early ||
             (early == early_pieces_.end() && early_pieces_.size() >= kMaxEarlyPieces)) {
             stats_.pieces_refused += 1;
             return false;
@@ -320,7 +321,7 @@ bool Connection::receive_piece(std::uint64_t start, std::string_view bytes) {
     while (unread_.size() - position >= 4) {
         Reader length(std::string_view(unread_).substr(position, 4));
         const std::uint32_t size = length.read_u32();
-        if (size > kMaxMessageSize) {
+        if (size > limits_.message) {
             broken_ = true;
             break;
         }

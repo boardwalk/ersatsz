@@ -30,6 +30,9 @@ class Map {
 public:
     [[nodiscard]] const Value* find(std::string_view name) const;
     void set(std::string name, Value value);
+    // Returns false if the name does not come after all others, by length and then by
+    // bytes.
+    [[nodiscard]] bool append(std::string name, Value value);
 
     [[nodiscard]] const std::vector<std::pair<std::string, Value>>& get_fields() const {
         return fields_;
