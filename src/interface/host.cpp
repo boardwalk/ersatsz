@@ -220,10 +220,14 @@ public:
 
     template <typename T>
     [[nodiscard]] std::vector<std::pair<std::string, std::string>> get_fields() {
-        FieldCollector collector{.types = *this, .fields = {}};
-        T thing{};
-        describe(collector, thing);
-        return collector.fields;
+        if constexpr (std::is_empty_v<T>) {
+            return {};
+        } else {
+            FieldCollector collector{.types = *this, .fields = {}};
+            T thing{};
+            describe(collector, thing);
+            return collector.fields;
+        }
     }
 
     [[nodiscard]] const std::string& get_declarations() const {

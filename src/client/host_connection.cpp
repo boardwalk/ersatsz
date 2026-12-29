@@ -46,14 +46,9 @@ private:
     timing::Time due_ = timing::get_time();
 };
 
-std::optional<net::KeyPair> load_keys(const std::optional<std::filesystem::path>& user_folder) {
-    return load_or_create_keys(user_folder ? std::optional(*user_folder / "identity.key")
-                                           : std::nullopt);
-}
-
 // Servers do not need to know a client again, so any key will do.
 net::KeyPair load_client_keys(const std::optional<std::filesystem::path>& user_folder) {
-    const std::optional<net::KeyPair> keys = load_keys(user_folder);
+    const std::optional<net::KeyPair> keys = load_or_create_keys(user_folder);
     return keys ? *keys : net::make_key_pair(net::generate_random_key());
 }
 
@@ -598,7 +593,7 @@ std::unique_ptr<HostConnection> create_replay_connection(std::string_view initia
 
 std::unique_ptr<HostConnection> connect_to_local_host(std::unique_ptr<session::Server> host,
                                                       const HostOptions& options) {
-    const std::optional<net::KeyPair> keys = load_keys(options.user_folder);
+    const std::optional<net::KeyPair> keys = load_host_keys(*host, options.user_folder);
     if (!keys) {
         return nullptr;
     }

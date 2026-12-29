@@ -24,7 +24,6 @@
 #include <optional>
 #include <print>
 #include <span>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -189,10 +188,9 @@ void print_account(const store::Store& store, const account::Account& account) {
     for (const sim::CharacterId number : account.characters) {
         characters += (characters.empty() ? " " : ", ") + get_character_label(store, number);
     }
-    std::println("{}: flags:{}; characters:{}{}", account.name,
+    std::println("{}: flags:{}; characters:{}", account.name,
                  flags.empty() ? " none" : flags.c_str(),
-                 characters.empty() ? " none" : characters.c_str(),
-                 account.proof_hash.bytes.empty() ? "; no password" : "");
+                 characters.empty() ? " none" : characters.c_str());
 }
 
 void print_accounts(const store::Store& store) {
@@ -213,15 +211,6 @@ void print_accounts(const store::Store& store) {
 std::optional<std::string> read_password() {
     std::string line;
     return std::getline(std::cin, line) && !line.empty() ? std::optional(line) : std::nullopt;
-}
-
-// A world's host keeps its keys next to the folder of the world.
-std::optional<account::HostKey> read_host_key(const std::filesystem::path& folder) {
-    std::istringstream in(files::read(folder / ".." / "identity.key").value_or(""));
-    std::string kept;
-    const std::optional<net::Key> secret =
-        std::getline(in, kept) ? net::parse_key(kept) : std::nullopt;
-    return secret ? std::optional(net::make_key_pair(*secret).public_key) : std::nullopt;
 }
 
 // Prints an error if there is none.
@@ -268,21 +257,16 @@ int update_account(const std::filesystem::path& folder, std::span<const std::str
     account::Account& account = *found;
     const std::string_view what = rest[1];
     if ((what == "flag" || what == "unflag") && rest.size() == 3) {
-        std::erase(account.flags, std::string(rest[2]));
-        if (what == "flag") {
-            account.flags.emplace_back(rest[2]);
+        if (!account::set_flag(account, rest[2], what == "flag")) {
+            std::println(stderr, "ersatsz-store: there is no flag {}", rest[2]);
+            return 1;
         }
     } else if (what == "password" && rest.size() == 2) {
-        record::Bytes kept_realm;
-        const std::optional<account::Realm> realm =
-            read_stored(*store, account::kRealmKey, kept_realm) ? account::read_realm(kept_realm)
-                                                                : std::nullopt;
-        const std::optional<account::HostKey> host = read_host_key(folder);
-        if (!realm || !host) {
-            std::println(stderr, "ersatsz-store: {}",
-                         realm ? "could not read identity.key, which must be next to the store's "
-                                 "folder, so the password cannot be set"
-                               : "the store has no realm, so it is not a world's store");
+        account::Realm realm{};
+        account::HostKey secret{};
+        if (!read_stored(*store, account::kRealmKey, realm) ||
+            !read_stored(*store, account::kHostKeyKey, secret)) {
+            std::println(stderr, "ersatsz-store: this is not a world's store");
             return 1;
         }
         const std::optional<std::string> password = read_password();
@@ -290,9 +274,9 @@ int update_account(const std::filesystem::path& folder, std::span<const std::str
             std::println(stderr, "ersatsz-store: no password was given on standard input");
             return 1;
         }
-        const account::ProofHash kept = account::hash_proof(account::make_proof(
-            account::make_client_realm(*realm, *host), account.name, *password));
-        account.proof_hash.bytes.assign(kept.begin(), kept.end());
+        const account::HostKey host = net::make_key_pair(secret).public_key;
+        account.proof_hash = account::hash_proof(
+            account::make_proof(account::make_client_realm(realm, host), account.name, *password));
     } else {
         return print_usage();
     }

@@ -26,7 +26,7 @@ A saved world has accounts. An account is created the first time a name logs in,
 
 When joining a server, the user's folder (or the one given with `--keep`) holds this machine's key (`identity.key`) and the keys of the servers it has met (`hosts.txt`). A server whose key has changed is refused.
 
-Passwords depend on the server's key. So a server does not start if its `identity.key` is there but cannot be read, and the log says so. It only makes a new key if there is no file.
+A saved world has the key of its server in it, so it can be moved to another machine as it is. Whoever can read the world's folder can pose as the server.
 
 ## Files
 

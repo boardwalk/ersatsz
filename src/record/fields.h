@@ -2,6 +2,8 @@
 
 #include "record/value.h"
 
+#include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstdint>
 #include <limits>
@@ -75,6 +77,8 @@ concept HasEncode = requires(const T& object, const Value& value, T& target) {
 
 template <typename T> struct IsVector : std::false_type {};
 template <typename T> struct IsVector<std::vector<T>> : std::true_type {};
+template <typename T> struct IsByteArray : std::false_type {};
+template <std::size_t Size> struct IsByteArray<std::array<std::uint8_t, Size>> : std::true_type {};
 template <typename T> struct IsOptional : std::false_type {};
 template <typename T> struct IsOptional<std::optional<T>> : std::true_type {};
 
@@ -142,6 +146,10 @@ template <typename T> Value make_value(const T& object) {
         return Value(std::move(list));
     } else if constexpr (detail::IsOptional<T>::value) {
         return object ? make_value(*object) : Value(Null{});
+    } else if constexpr (detail::IsByteArray<T>::value) {
+        return Value(Bytes{.bytes = std::string(object.begin(), object.end())});
+    } else if constexpr (std::is_empty_v<T>) {
+        return Value(Map());
     } else {
         static_assert(detail::HasDescribe<T>, "this type has no describe() or encode()");
         detail::FieldWriter writer;
@@ -184,6 +192,15 @@ template <typename T> bool read_value(const Value& value, T& object) {
         }
         object.emplace();
         return read_value(value, *object);
+    } else if constexpr (detail::IsByteArray<T>::value) {
+        const auto* stored = value.get_if<Bytes>();
+        if (stored == nullptr || stored->bytes.size() != object.size()) {
+            return false;
+        }
+        std::ranges::copy(stored->bytes, object.begin());
+        return true;
+    } else if constexpr (std::is_empty_v<T>) {
+        return value.get_if<Map>() != nullptr;
     } else {
         static_assert(detail::HasDescribe<T>, "this type has no describe() or encode()");
         const auto* map = value.get_if<Map>();

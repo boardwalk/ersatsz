@@ -8,6 +8,7 @@ Numbers in keys have at least ten digits. Values are encoded as described below.
 |---|---|
 | `world/format` | The version of this format, `kFormat` in `host.cpp`. |
 | `world/realm` | The world's own random number, which is mixed into the passwords of its accounts. |
+| `world/host_key` | The secret key of the server that runs this world. Clients recognize the server by the public one, and passwords depend on it. |
 | `world/objects` | What the simulation keeps besides the objects themselves: unused ids, and messages not handled yet (`sim::ObjectsState`). |
 | `world/time` | The world time in seconds, and the date when it was saved (`game::SavedTime`). |
 | `world/tick_rate` | The ticks a second. 60 if it is missing. |

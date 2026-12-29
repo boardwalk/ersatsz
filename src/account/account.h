@@ -1,7 +1,6 @@
 #pragma once
 
 #include "record/fields.h"
-#include "record/value.h"
 #include "sim/ids.h"
 
 #include <array>
@@ -44,11 +43,12 @@ using ProofHash = std::array<std::uint8_t, 32>;
 [[nodiscard]] bool is_correct_proof(const Proof& proof, const ProofHash& expected);
 
 [[nodiscard]] Realm make_realm();
+[[nodiscard]] HostKey make_host_secret();
 
 // Saved in the store.
 struct Account {
     std::string name;
-    record::Bytes proof_hash;
+    ProofHash proof_hash{};
     std::vector<sim::CharacterId> characters;
     std::vector<std::string> flags;
 
@@ -64,14 +64,12 @@ template <typename Fields> void describe(Fields& fields, Account& account) {
 
 constexpr std::string_view kAccountPrefix = "account/";
 constexpr std::string_view kRealmKey = "world/realm";
+constexpr std::string_view kHostKeyKey = "world/host_key";
 [[nodiscard]] std::string make_key(std::string_view name);
 
 constexpr std::string_view kAdmin = "admin";
 
-[[nodiscard]] record::Bytes convert_to_bytes(const Realm& realm);
-[[nodiscard]] record::Bytes convert_to_bytes(const Proof& proof);
-// These return nothing if the length is wrong.
-[[nodiscard]] std::optional<Realm> read_realm(const record::Bytes& bytes);
-[[nodiscard]] std::optional<Proof> read_proof(const record::Bytes& bytes);
+// Adds or removes a flag. Returns false for one to add that means nothing.
+[[nodiscard]] bool set_flag(Account& account, std::string_view flag, bool on);
 
 } // namespace account

@@ -41,4 +41,4 @@ An account can have flags, which are words that allow it to do more. `admin` all
 | `account FOLDER NAME unflag WORD` | Removes a flag. |
 | `account FOLDER NAME password` | Sets the password to a line from standard input. |
 
-Setting a password needs the host's keys, in `identity.key` next to the folder.
+The only flag so far is `admin`.

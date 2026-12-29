@@ -18,9 +18,8 @@ inline void make_admin(store::Store& store, std::string_view name) {
     const std::optional<std::string> bytes = store.get(key);
     account::Account account;
     if (!bytes || !record::decode_cbor(*bytes, account)) {
-        const account::ProofHash hash = account::hash_proof({1, 2, 3});
         account.name = name;
-        account.proof_hash.bytes.assign(hash.begin(), hash.end());
+        account.proof_hash = account::hash_proof({1, 2, 3});
     }
     if (!account.has_flag(account::kAdmin)) {
         account.flags.emplace_back(account::kAdmin);

@@ -125,16 +125,31 @@ bool is_correct_proof(const Proof& proof, const ProofHash& expected) {
     return crypto_verify32(actual.data(), expected.data()) == 0;
 }
 
-Realm make_realm() {
+namespace {
+
+template <std::size_t Size> void fill_randomly(std::array<std::uint8_t, Size>& bytes) {
+    static_assert(Size % 4 == 0);
     std::random_device device;
-    Realm realm{};
-    for (std::size_t index = 0; index < realm.size(); index += 4) {
+    for (std::size_t index = 0; index < Size; index += 4) {
         const std::uint32_t random = device();
         for (std::size_t part = 0; part < 4; ++part) {
-            realm.at(index + part) = static_cast<std::uint8_t>((random >> (8U * part)) & 0xFFU);
+            bytes.at(index + part) = static_cast<std::uint8_t>((random >> (8U * part)) & 0xFFU);
         }
     }
+}
+
+} // namespace
+
+Realm make_realm() {
+    Realm realm{};
+    fill_randomly(realm);
     return realm;
+}
+
+HostKey make_host_secret() {
+    HostKey secret{};
+    fill_randomly(secret);
+    return secret;
 }
 
 bool Account::has_flag(std::string_view flag) const {
@@ -146,30 +161,15 @@ std::string make_key(std::string_view name) {
     return std::string(kAccountPrefix) + std::string(name);
 }
 
-record::Bytes convert_to_bytes(const Realm& realm) {
-    return {.bytes = std::string(realm.begin(), realm.end())};
-}
-
-record::Bytes convert_to_bytes(const Proof& proof) {
-    return {.bytes = std::string(proof.begin(), proof.end())};
-}
-
-std::optional<Realm> read_realm(const record::Bytes& bytes) {
-    Realm realm{};
-    if (bytes.bytes.size() != realm.size()) {
-        return std::nullopt;
+bool set_flag(Account& account, std::string_view flag, bool on) {
+    if (on && flag != kAdmin) {
+        return false;
     }
-    std::memcpy(realm.data(), bytes.bytes.data(), realm.size());
-    return realm;
-}
-
-std::optional<Proof> read_proof(const record::Bytes& bytes) {
-    Proof proof{};
-    if (bytes.bytes.size() != proof.size()) {
-        return std::nullopt;
+    std::erase(account.flags, flag);
+    if (on) {
+        account.flags.emplace_back(flag);
     }
-    std::memcpy(proof.data(), bytes.bytes.data(), proof.size());
-    return proof;
+    return true;
 }
 
 } // namespace account

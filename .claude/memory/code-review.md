@@ -25,4 +25,6 @@ Later the same day NET-29, by compressing a large message as a whole before it i
 
 2026-12-29, the Network tab: NET-4 to NET-11, NET-13, NET-14, NET-16, NET-17, NET-19 to NET-28 then NET-15 and NET-18, and NET-22: the limit is 128 clients. Ticks with everyone in one spot, before and after NET-15: 64 clients 4.2 and 2.1 ms, 128 16.2 and 5.7, 200 43.6 and 11.5 (`measuring/crowd_transport.cpp`). NET-32, sending on several threads, is left for a higher limit; of 11.5 ms, sending is 5.7.
 
+2026-12-29, the Saved data tab, all of it (DATA-1 to DATA-23). A world now has its host's secret key in it (`world/host_key`, format 40), an account always has a password, and `identity.key` is only this machine's own. The user also wants new passwords to be strong enough, "based on entropy rather than silly rules": a design is proposed, not built.
+
 **The user's view of who to protect (2026-12-29):** wary of complexity that only protects the game from itself. Open which modes ship: local play, an official server, servers run by players. Fixes that protect a server are wanted in any case. Those that only protect a client from its server (CLIENT-1, not ticked) wait until players may run servers, which would need a review of its own.

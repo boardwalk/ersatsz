@@ -787,8 +787,23 @@ void check_unsaved_world(const std::shared_ptr<const land::MapLand>& map,
     if (const std::optional<game::OpenedWorld> begun = game::open_world(map, setup)) {
         realm = begun->state.realm;
     }
-    const std::optional<game::OpenedWorld> again = game::open_world(map, setup);
+    std::optional<game::OpenedWorld> again = game::open_world(map, setup);
     expect(again && again->state.realm == realm, "a new world opens as the same world again");
+    if (!again) {
+        return;
+    }
+    store::Batch damage;
+    damage.put(std::string(account::kRealmKey), "damaged");
+    again->state.store->write(std::move(damage));
+    again->state.store->flush();
+}
+
+// With another realm, every password would be wrong.
+void check_damaged_realm(const std::shared_ptr<const land::MapLand>& map,
+                         const std::filesystem::path& keep) {
+    expect(!game::open_world(
+               map, {.start = std::nullopt, .save_folder = keep, .block = 4, .levels = 11}),
+           "a world with a damaged realm does not open");
 }
 
 void check_accounts(const std::shared_ptr<const land::MapLand>& map,
@@ -938,6 +953,9 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
                again->state.realm == realm,
            "the world keeps the account, its characters and the realm");
     hostcheck::make_admin(*again->state.store, "ann");
+    store::Batch damage;
+    damage.put(account::make_key("dora"), "damaged");
+    again->state.store->write(std::move(damage));
     session::Server host(game::create_host(std::move(again->level), std::move(again->state),
                                            check::get_scripts(), false));
     const std::shared_ptr<session::Link> link = host.connect();
@@ -951,6 +969,10 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
                back.listed->size() == 1 && back.listed->front().number == anns &&
                back.logged_in->flags == std::vector<std::string>{"admin"},
            "logging in again needs the right password");
+    const Answered damaged =
+        ask(host, *host.get_link(), {game::Login{.seat = {4}, .name = "dora", .proof = wrong}});
+    expect(damaged.denied == 1 && !damaged.logged_in,
+           "nobody can log in to an account whose record is damaged");
     const Answered joined =
         ask(host, *link, {game::Join{.seat = {1}, .character = anns, .name = {}}});
     if (joined.welcomes.empty()) {
@@ -1434,6 +1456,7 @@ int run(const char* map_path) {
     check_world(map, keep.get_path(), map_path);
     keep.clear();
     check_unsaved_world(map, keep.get_path());
+    check_damaged_realm(map, keep.get_path());
     keep.clear();
     hostcheck::check_planner(map);
     keep.clear();

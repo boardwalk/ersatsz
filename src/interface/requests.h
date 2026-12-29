@@ -146,25 +146,18 @@ struct StayOut {
     static constexpr std::string_view kWhat = "stay_out";
 };
 
-template <typename Fields> void describe(Fields& /*fields*/, Play& /*asked*/) {}
-template <typename Fields> void describe(Fields& /*fields*/, Quit& /*asked*/) {}
-template <typename Fields> void describe(Fields& /*fields*/, LeaveGame& /*asked*/) {}
 template <typename Fields> void describe(Fields& fields, HostServer& asked) {
     fields("address", asked.address);
 }
 template <typename Fields> void describe(Fields& fields, Connect& asked) {
     fields("address", asked.address);
 }
-template <typename Fields> void describe(Fields& /*fields*/, Cancel& /*asked*/) {}
-template <typename Fields> void describe(Fields& /*fields*/, AddPlayer& /*asked*/) {}
 template <typename Fields> void describe(Fields& fields, UseObject& asked) {
     fields("id", asked.id);
 }
 template <typename Fields> void describe(Fields& fields, DropObject& asked) {
     fields("id", asked.id);
 }
-template <typename Fields> void describe(Fields& /*fields*/, CloseInventory& /*asked*/) {}
-template <typename Fields> void describe(Fields& /*fields*/, ShowLoginPage& /*asked*/) {}
 template <typename Fields> void describe(Fields& fields, UseSavedLogin& asked) {
     fields("name", asked.name);
 }
@@ -176,14 +169,9 @@ template <typename Fields> void describe(Fields& fields, LogIn& asked) {
 template <typename Fields> void describe(Fields& fields, Join& asked) {
     fields("character", asked.character);
 }
-template <typename Fields> void describe(Fields& /*fields*/, ShowNamePage& /*asked*/) {}
 template <typename Fields> void describe(Fields& fields, JoinNew& asked) {
     fields("name", asked.name);
 }
-template <typename Fields> void describe(Fields& /*fields*/, GoBack& /*asked*/) {}
-template <typename Fields> void describe(Fields& /*fields*/, StayOut& /*asked*/) {}
-template <typename Fields> void describe(Fields& /*fields*/, ShowControls& /*asked*/) {}
-template <typename Fields> void describe(Fields& /*fields*/, CloseControls& /*asked*/) {}
 template <typename Fields> void describe(Fields& fields, ControlPlace& place) {
     fields("layer", place.layer);
     fields("name", place.name);
@@ -193,7 +181,6 @@ template <typename Fields> void describe(Fields& fields, Bind& asked) {
     describe(fields, asked.place);
     fields("which", asked.which);
 }
-template <typename Fields> void describe(Fields& /*fields*/, StopBinding& /*asked*/) {}
 template <typename Fields> void describe(Fields& fields, SetWay& asked) {
     describe(fields, asked.place);
     fields("which", asked.which);
@@ -209,8 +196,6 @@ template <typename Fields> void describe(Fields& fields, ResetControl& asked) {
 template <typename Fields> void describe(Fields& fields, ResetControls& asked) {
     fields("device", asked.device);
 }
-template <typename Fields> void describe(Fields& /*fields*/, SwapSticks& /*asked*/) {}
-
 using Request =
     std::variant<Play, Quit, LeaveGame, HostServer, Connect, Cancel, AddPlayer, ShowLoginPage,
                  UseSavedLogin, LogIn, Join, ShowNamePage, JoinNew, GoBack, StayOut, ShowControls,

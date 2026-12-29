@@ -18,10 +18,6 @@ namespace game {
 [[nodiscard]] bool decode(const record::Value& value, WorldInfo& world);
 [[nodiscard]] record::Value encode(const ScriptsComing& coming);
 [[nodiscard]] bool decode(const record::Value& value, ScriptsComing& coming);
-[[nodiscard]] record::Value encode(const AccountsInfo& accounts);
-[[nodiscard]] bool decode(const record::Value& value, AccountsInfo& accounts);
-[[nodiscard]] record::Value encode(const Login& login);
-[[nodiscard]] bool decode(const record::Value& value, Login& login);
 
 template <typename Fields> void describe(Fields& fields, ListCharacters& list) {
     fields("seat", list.seat);
@@ -107,6 +103,17 @@ template <typename Fields> void describe(Fields& fields, LoginAccepted& accepted
     fields("seat", accepted.seat);
     fields("name", accepted.name);
     fields("flags", accepted.flags);
+}
+
+template <typename Fields> void describe(Fields& fields, AccountsInfo& accounts) {
+    fields("enabled", accounts.enabled);
+    fields("realm", accounts.realm);
+}
+
+template <typename Fields> void describe(Fields& fields, Login& login) {
+    fields("seat", login.seat);
+    fields("name", login.name);
+    fields("proof", login.proof);
 }
 
 template <typename Fields> void describe(Fields& fields, CharacterAdded& added) {

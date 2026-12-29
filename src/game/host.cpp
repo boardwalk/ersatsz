@@ -7,7 +7,6 @@
 #include "places/encoding.h"
 #include "record/fields.h"
 #include "record/struct_cbor.h"
-#include "record/value.h"
 #include "sim/encoding.h"
 #include "sim/scripts.h"
 
@@ -34,7 +33,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 39;
+constexpr std::uint64_t kFormat = 40;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kObjectsKey = "world/objects";
@@ -186,23 +185,23 @@ bool read_world(WorldState& state) {
     if (const std::optional<std::string> bytes = state.store->get(kSendRateKey)) {
         good = good && record::decode_cbor(*bytes, state.send_rate);
     }
-    // A new world has no number yet.
     const std::optional<std::string> realm = state.store->get(account::kRealmKey);
-    record::Bytes kept_realm;
-    const std::optional<account::Realm> read = realm && record::decode_cbor(*realm, kept_realm)
-                                                   ? account::read_realm(kept_realm)
-                                                   : std::nullopt;
-    if (read) {
-        state.realm = *read;
-    } else {
+    const std::optional<std::string> host_secret = state.store->get(account::kHostKeyKey);
+    if (!realm && !host_secret) {
+        // A new world.
         state.realm = account::make_realm();
+        state.host_secret = account::make_host_secret();
         store::Batch batch;
         // Written with the format, so that the store is valid even if nothing else is
         // saved.
         batch.put(std::string(kFormatKey), record::encode_cbor(kFormat));
-        batch.put(std::string(account::kRealmKey),
-                  record::encode_cbor(account::convert_to_bytes(state.realm)));
+        batch.put(std::string(account::kRealmKey), record::encode_cbor(state.realm));
+        batch.put(std::string(account::kHostKeyKey), record::encode_cbor(state.host_secret));
         state.store->write(std::move(batch));
+    } else {
+        // Without either, every password would be wrong.
+        good = good && realm && host_secret && record::decode_cbor(*realm, state.realm) &&
+               record::decode_cbor(*host_secret, state.host_secret);
     }
     if (!good) {
         logging::log_error(kLog, "could not read the saved world");
@@ -628,7 +627,7 @@ bool Host::has_permission(session::ClientId client, Seat seat, std::string_view 
     return account && account->has_flag(flag);
 }
 
-// Creates an account for an unknown name, or sets a password that was removed.
+// Creates an account for an unknown name.
 // Repeated wrong proofs make others wait, but not the host's own player.
 void Host::handle(session::ClientId client, const Login& login) {
     constexpr int kMostDenied = 5;
@@ -646,14 +645,20 @@ void Host::handle(session::ClientId client, const Login& login) {
     }
     info.accounts.erase(login.seat);
     const std::optional<std::string> name = account::normalize_name(login.name);
-    if (!has_accounts() || !name || info.failed_logins >= kMostDenied ||
+    if (!world_ || !world_->store || !name || info.failed_logins >= kMostDenied ||
         info.accounts.size() >= kMaxSeats) {
         deny();
         return;
     }
-    account::Account account = load_account(*name).value_or(account::Account());
-    account::ProofHash saved_proof{};
-    if (account.proof_hash.bytes.size() == saved_proof.size()) {
+    std::optional<account::Account> saved = load_account(*name);
+    if (!saved && world_->store->get(account::make_key(*name))) {
+        // A new account would overwrite it.
+        logging::log_error(kLog, "could not read the saved account {}", *name);
+        deny();
+        return;
+    }
+    account::Account account = std::move(saved).value_or(account::Account());
+    if (!account.name.empty()) {
         const bool limited = !server_->is_trusted(client);
         const double now = simulation_->get_world_time();
         if (const auto delay = login_delays_.find(*name);
@@ -661,8 +666,7 @@ void Host::handle(session::ClientId client, const Login& login) {
             server_->send(client, LoginDenied{.seat = login.seat, .wait = true});
             return;
         }
-        std::ranges::copy(account.proof_hash.bytes, saved_proof.begin());
-        if (!account::is_correct_proof(login.proof, saved_proof)) {
+        if (!account::is_correct_proof(login.proof, account.proof_hash)) {
             if (limited) {
                 LoginDelay& delay = login_delays_[*name];
                 delay.failures += 1;
@@ -677,9 +681,8 @@ void Host::handle(session::ClientId client, const Login& login) {
         }
         login_delays_.erase(*name);
     } else {
-        const account::ProofHash proof_hash = account::hash_proof(login.proof);
         account.name = *name;
-        account.proof_hash.bytes.assign(proof_hash.begin(), proof_hash.end());
+        account.proof_hash = account::hash_proof(login.proof);
         save_account(account);
     }
     server_->send(client, LoginAccepted{

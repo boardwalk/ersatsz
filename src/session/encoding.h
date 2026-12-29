@@ -23,8 +23,6 @@ template <typename Fields> void describe(Fields& fields, FollowProgress& progres
     fields("newest", progress.newest);
 }
 
-template <typename Fields> void describe(Fields& /*fields*/, FollowStopped& /*stopped*/) {}
-
 template <typename Fields> void describe(Fields& fields, TickUpdate& update) {
     fields("tick", update.tick);
     fields.add_unless_empty("dropped_parts", update.dropped_parts);

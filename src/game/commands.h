@@ -42,14 +42,12 @@ struct RemoveFlag {
 using AdminCommand =
     std::variant<ListCommands, SetTickRate, SetSendRate, ReloadScripts, SetFlag, RemoveFlag>;
 
-template <typename Fields> void describe(Fields& /*fields*/, ListCommands& /*list*/) {}
 template <typename Fields> void describe(Fields& fields, SetTickRate& set) {
     fields("per_second", set.per_second);
 }
 template <typename Fields> void describe(Fields& fields, SetSendRate& set) {
     fields("per_second", set.per_second);
 }
-template <typename Fields> void describe(Fields& /*fields*/, ReloadScripts& /*reload*/) {}
 template <typename Fields> void describe(Fields& fields, SetFlag& set) {
     fields("account", set.account);
     fields("flag", set.flag);

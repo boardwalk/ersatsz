@@ -641,11 +641,7 @@ int run_server(const client::Options& options, const client::ListenAddress& addr
         logging::log_error(kLog, "could not start the scene {}", options.scene);
         return 1;
     }
-    // The keys stay with the world, since saved passwords depend on them.
-    const std::optional<std::filesystem::path> save_folder = client::get_save_folder(options);
-    return client::run_server(std::move(host), address,
-                              save_folder ? std::optional(*save_folder / "identity.key")
-                                          : std::nullopt);
+    return client::run_server(std::move(host), address, client::get_save_folder(options));
 }
 
 struct PlayContext {

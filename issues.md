@@ -78,7 +78,6 @@ Decisions and explanations belong in the code and the commits, and things that m
 - **The menu is empty behind its windows,** apart from the colour of the sky. So is the window that asks who plays first.
 - **The menu does not say why a game could not start,** for example because a port is in use. It only refers to the log.
 - **The proof of a password is enough to log in.** Anyone who gets it can log in to that host until the password changes. It is useless on other hosts and for other names, and finding the password from it takes many slow guesses. `logins.txt` has it for remembered accounts, readable only by the user. A method that proves the password without sending the proof is for later.
-- **Accounts depend on the host's key.** Passwords are combined with the key in `identity.key`, next to the world's folder. If a world is moved without it or the key is made again, every password must be set again with the store tool.
 - **A false host can collect proofs on the first visit.** See the transport's first connection below.
 - **Someone who guesses passwords also locks out the owner.** After two wrong attempts for an account, all attempts are refused for a second, then two, up to a minute. After five wrong attempts, a client is refused until it connects again. The client in the host's own program is never limited.
 - **Anyone can make any number of accounts** on a host that accepts clients.
@@ -95,7 +94,7 @@ Decisions and explanations belong in the code and the commits, and things that m
 
 - **The first connection to a host trusts whoever answers.** Packets are sealed, both sides have keys (Noise XX, 2026-12-18), and a client remembers the key of every host. But nothing confirms the key the first time. If a host's key changes, its line in `hosts.txt` has to be deleted by hand.
 - **Refusals are not sealed.** Someone who sees a client's hello can refuse it before the host answers. Each hello also costs the host three key computations before the sender has proved its address, for a few hellos in each tick. So a flood of hellos keeps others from joining. A cheap cookie should come first.
-- **A client's key is a plain file** (`identity.key`, also for a host), readable only by the user. Whoever can read it can use it. A client without a window or `--keep` gets a new key every time.
+- **A client's key is a plain file** (`identity.key`, and `world/host_key` in a saved world), readable only by the user. Whoever can read it can use it. A client without a window or `--keep` gets a new key every time.
 - **Keys come from `std::random_device`,** which uses the system's source on Linux. This should be checked on Windows.
 - **There is no congestion control.** A connection sends up to 16 packets a tick, about 1 MB/s, whether they arrive or not.
 - **Lost packets are detected only by time:** after twice the round trip and four ticks. So the stream resumes slowly after a loss. Detecting losses from later packets was tried, but sent too much twice when one tick has many packets.

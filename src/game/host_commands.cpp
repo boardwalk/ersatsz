@@ -128,12 +128,11 @@ Host::CommandResult Host::run_command(const RemoveFlag& remove) {
 Host::CommandResult Host::update_flag(const std::string& name, const std::string& flag, bool on) {
     const std::optional<std::string> normalized = account::normalize_name(name);
     std::optional<account::Account> account = normalized ? load_account(*normalized) : std::nullopt;
-    if (!account || flag.empty()) {
-        return std::unexpected(account ? "a flag is a word" : "there is no account " + name);
+    if (!account) {
+        return std::unexpected("there is no account " + name);
     }
-    std::erase(account->flags, flag);
-    if (on) {
-        account->flags.push_back(flag);
+    if (!account::set_flag(*account, flag, on)) {
+        return std::unexpected("there is no flag " + flag);
     }
     save_account(*account);
     record::Map answer;

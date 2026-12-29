@@ -74,29 +74,38 @@ std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool
         game::create_host(std::move(*made), std::move(opened->state), scripts, false, recipe));
 }
 
-std::optional<net::KeyPair> load_or_create_keys(const std::optional<std::filesystem::path>& file) {
-    if (!file) {
+std::optional<net::KeyPair>
+load_or_create_keys(const std::optional<std::filesystem::path>& folder) {
+    if (!folder) {
         return net::make_key_pair(net::generate_random_key());
     }
+    const std::filesystem::path file = *folder / "identity.key";
     std::error_code error;
-    if (std::filesystem::exists(*file, error) || error) {
-        const std::optional<net::Key> secret = net::parse_key(files::read(*file).value_or(""));
+    if (std::filesystem::exists(file, error) || error) {
+        const std::optional<net::Key> secret = net::parse_key(files::read(file).value_or(""));
         if (!secret) {
-            // A new key would make every password in the world wrong.
             logging::log_error(kLog,
                                "could not read a key from {}: repair the file, or delete it "
                                "to get a new key",
-                               file->string());
+                               file.string());
             return std::nullopt;
         }
         return net::make_key_pair(*secret);
     }
     const net::KeyPair made = net::make_key_pair(net::generate_random_key());
-    if (!files::write(*file, net::format_key(made.secret) + '\n', files::Readers::Owner)) {
-        logging::log_error(kLog, "could not save the key to {}", file->string());
+    if (!files::write(file, net::format_key(made.secret) + '\n', files::Readers::Owner)) {
+        logging::log_error(kLog, "could not save the key to {}", file.string());
         return std::nullopt;
     }
     return made;
+}
+
+std::optional<net::KeyPair> load_host_keys(const session::Server& host,
+                                           const std::optional<std::filesystem::path>& folder) {
+    if (const auto secret = host.get_host_secret()) {
+        return net::make_key_pair(*secret);
+    }
+    return load_or_create_keys(folder);
 }
 
 std::unique_ptr<net::Udp> listen_on(const ListenAddress& address) {
@@ -123,13 +132,13 @@ std::unique_ptr<net::Udp> listen_on(const ListenAddress& address) {
 }
 
 int run_server(std::unique_ptr<session::Server> host, const ListenAddress& address,
-               const std::optional<std::filesystem::path>& keys) {
+               const std::optional<std::filesystem::path>& folder) {
     std::unique_ptr<net::Udp> socket = listen_on(address);
     if (!socket) {
         return 1;
     }
     logging::log_info(kLog, "running a server without a window");
-    const std::optional<net::KeyPair> key_pair = load_or_create_keys(keys);
+    const std::optional<net::KeyPair> key_pair = load_host_keys(*host, folder);
     if (!key_pair) {
         return 1;
     }
