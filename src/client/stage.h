@@ -138,8 +138,6 @@ struct PlayerSetup {
 };
 
 // On failure, the functions below log the reason and return nothing.
-std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot,
-                                          const HostOptions& options = {});
 
 std::unique_ptr<Stage> make_generated_stage(render::Renderer& renderer, const std::string& kind,
                                             std::uint64_t seed, bool bot,

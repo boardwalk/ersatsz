@@ -33,10 +33,10 @@ void check_scripts_sent() {
     script::Scripts scripts = *check::get_scripts();
     scripts["kinds/shared/only_here"] = "return 1";
     const auto all = std::make_shared<const script::Scripts>(scripts);
-    const game::Recipe recipe = game::make_first_dungeon_recipe();
+    const game::Recipe recipe = game::make_generated_dungeon_recipe("hall", 1);
     std::optional<world::Level> made = game::make_level(recipe, {}, all);
     if (!made) {
-        expect(false, "the first dungeon is generated, to send scripts with");
+        expect(false, "a dungeon is generated, to send scripts with");
         return;
     }
     session::Server host(game::create_host(std::move(*made), std::nullopt, all, false, recipe));
@@ -66,9 +66,9 @@ script::SharedScripts make_slower_scripts() {
     return std::make_shared<const script::Scripts>(std::move(scripts));
 }
 
-// Gets a host with the first dungeon, which finds `found` when it is told to reload.
+// Gets a host with a dungeon, which finds `found` when it is told to reload.
 std::unique_ptr<session::Server> create_switching_host(script::SharedScripts found) {
-    const game::Recipe recipe = game::make_first_dungeon_recipe();
+    const game::Recipe recipe = game::make_generated_dungeon_recipe("hall", 1);
     std::optional<world::Level> made = game::make_level(recipe, {}, check::get_scripts());
     if (!made) {
         return nullptr;
@@ -94,7 +94,7 @@ void send_reload(session::Link& link) {
 void check_scripts_switched() {
     const std::unique_ptr<session::Server> host = create_switching_host(make_slower_scripts());
     if (!host) {
-        expect(false, "the first dungeon is generated, to change scripts in");
+        expect(false, "a dungeon is generated, to change scripts in");
         return;
     }
     const auto make_far = [&](std::uint64_t seed) {

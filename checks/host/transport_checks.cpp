@@ -57,10 +57,10 @@ struct Elsewhere {
 
 // With few packets a second, ticks wait for theirs, which must not count as lost.
 void check_slow_sending() {
-    const game::Recipe recipe = game::make_first_dungeon_recipe();
+    const game::Recipe recipe = game::make_generated_dungeon_recipe("hall", 1);
     std::optional<world::Level> made = game::make_level(recipe, {}, check::get_scripts());
     if (!made) {
-        expect(false, "the first dungeon is generated, to send slowly from");
+        expect(false, "a dungeon is generated, to send slowly from");
         return;
     }
     auto game = std::make_unique<game::Host>(std::move(*made), std::nullopt, check::get_scripts(),
@@ -111,10 +111,10 @@ void check_many_requests(session::Server& host) {
 } // namespace
 
 void check_transport() {
-    const game::Recipe recipe = game::make_first_dungeon_recipe();
+    const game::Recipe recipe = game::make_generated_dungeon_recipe("hall", 1);
     std::optional<world::Level> made = game::make_level(recipe, {}, check::get_scripts());
     if (!made) {
-        expect(false, "the first dungeon is generated, for clients on other machines");
+        expect(false, "a dungeon is generated, for clients on other machines");
         return;
     }
     session::Server host(

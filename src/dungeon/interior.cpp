@@ -4,6 +4,7 @@
 #include "logging/logging.h"
 #include "lua.h"
 #include "lualib.h"
+#include "script/reader.h"
 
 #include <algorithm>
 #include <bit>
@@ -103,11 +104,12 @@ int get_land_field(lua_State* L) {
     return 1;
 }
 
-// Reads what the scripts return. Each function reads the value on top of the
-// stack and leaves it there.
-class Reader {
+// Adds what only the scripts that make ground return.
+class Reader : public script::Reader {
 public:
-    explicit Reader(const script::Machine& machine) : machine_(machine), L(machine.get_state()) {}
+    // `kind` is the name of the script.
+    Reader(const script::Machine& machine, std::string_view kind, const char* function)
+        : script::Reader(machine, kind, function), L(machine.get_state()) {}
 
     [[nodiscard]] Interior read_interior() const {
         return {
@@ -141,7 +143,7 @@ public:
         const double height = read_field("height", &Reader::read_number);
         const auto is_possible = [](double cells) { return cells >= 0.0 && cells < 65536.0; };
         if (size.x <= 0 || size.z <= 0 || !is_possible(uneven) || !is_possible(height)) {
-            machine_.stop("a claim has an impossible size");
+            stop("has an impossible size");
         }
         return {
             .size = {size.x, size.z},
@@ -157,16 +159,7 @@ public:
     template <auto kReadEach>
     [[nodiscard]] std::vector<std::invoke_result_t<decltype(kReadEach), const Reader&>>
     read_list() const {
-        check_type(LUA_TTABLE);
-        std::vector<std::invoke_result_t<decltype(kReadEach), const Reader&>> list;
-        const int count = lua_objlen(L, -1);
-        list.reserve(static_cast<std::size_t>(count));
-        for (int i = 1; i <= count; ++i) {
-            lua_rawgeti(L, -1, i);
-            list.push_back((this->*kReadEach)());
-            lua_pop(L, 1);
-        }
-        return list;
+        return script::Reader::read_list([this] { return (this->*kReadEach)(); });
     }
 
 private:
@@ -177,35 +170,13 @@ private:
         "north",
     };
 
-    void check_type(int type) const {
-        if (lua_type(L, -1) != type) {
-            machine_.stop(std::format("a dungeon has a {} in place of a {}", luaL_typename(L, -1),
-                                      lua_typename(L, type)));
-        }
-    }
-
-    template <typename T>
-    [[nodiscard]] T read_field(const char* name, T (Reader::*read)() const) const {
-        check_type(LUA_TTABLE);
-        lua_getfield(L, -1, name);
-        T value = (this->*read)();
-        lua_pop(L, 1);
-        return value;
-    }
-
-    [[nodiscard]] double read_number() const {
-        check_type(LUA_TNUMBER);
-        return lua_tonumber(L, -1);
-    }
-
-    [[nodiscard]] std::string read_text() const {
-        check_type(LUA_TSTRING);
-        return lua_tostring(L, -1);
+    template <typename T, typename Owner>
+    [[nodiscard]] T read_field(const char* name, T (Owner::*read)() const) const {
+        return script::Reader::read_field(name, [&] { return (this->*read)(); });
     }
 
     [[nodiscard]] world::Vec3 read_vector() const {
-        check_type(LUA_TVECTOR);
-        const float* parts = lua_tovector(L, -1);
+        const std::array<float, 3> parts = read_parts();
         return {parts[0], parts[1], parts[2]};
     }
 
@@ -214,7 +185,7 @@ private:
         const world::Vec3 read = read_vector();
         const auto is_near = [](float value) { return std::abs(value) < 65536.0F; };
         if (!is_near(read.x) || !is_near(read.y) || !is_near(read.z)) {
-            machine_.stop("a dungeon has a position that is too far away");
+            stop("is too far away");
         }
         return read;
     }
@@ -223,7 +194,7 @@ private:
         const world::Vec3 read = read_point();
         const auto is_whole = [](float value) { return std::floor(value) == value; };
         if (!is_whole(read.x) || !is_whole(read.y) || !is_whole(read.z)) {
-            machine_.stop("a dungeon has a position or size that is not in whole cells");
+            stop("is not in whole cells");
         }
         return {static_cast<std::int32_t>(read.x), static_cast<std::int32_t>(read.y),
                 static_cast<std::int32_t>(read.z)};
@@ -244,7 +215,7 @@ private:
         const std::string name = read_text();
         const auto* const found = std::ranges::find(kSideNames, name);
         if (found == kSideNames.end()) {
-            machine_.stop("a dungeon has an unknown side: " + name);
+            stop("is no side: " + name);
         }
         return static_cast<world::Side>(found - kSideNames.begin());
     }
@@ -259,17 +230,24 @@ private:
             };
         }
         if (shape != "box") {
-            machine_.stop("a dungeon has a part of an unknown shape: " + shape);
+            stop("has an unknown shape: " + shape);
         }
         return {.box = read_box()};
     }
 
     [[nodiscard]] PlacedObject read_object() const {
-        return {
+        PlacedObject object{
             .kind = read_field("kind", &Reader::read_text),
             .at = read_field("at", &Reader::read_point),
             .values = read_field("values", &Reader::read_values),
         };
+        for (const auto& [name, value] : object.values) {
+            if (std::ranges::contains(kEngineValues, name)) {
+                stop(std::format("is a {} with the value {}, which the engine sets itself",
+                                 object.kind, name));
+            }
+        }
+        return object;
     }
 
     // Sorted by name, because the order in a table means nothing.
@@ -292,7 +270,7 @@ private:
                 values.emplace_back(name, read_vector());
                 break;
             default:
-                machine_.stop("an object of a dungeon has an unsuitable value: " + name);
+                stop("has an unsuitable value: " + name);
             }
         }
         std::ranges::sort(values, {}, [](const auto& value) { return value.first; });
@@ -318,7 +296,6 @@ private:
         return {read_field("from", &Reader::read_cell), read_field("to", &Reader::read_cell)};
     }
 
-    const script::Machine& machine_;
     lua_State* L;
 };
 
@@ -343,7 +320,7 @@ void check_claim(const script::Machine& machine, const Request& request,
 
 } // namespace
 
-Designer::Designer(script::SharedScripts scripts)
+Designer::Designer(script::SharedCompiled scripts)
     : machine_(kLog, std::move(scripts), {"@dungeon", "@sim"}) {
     lua_State* L = machine_.get_state();
     lua_createtable(L, 0, 1);
@@ -361,7 +338,7 @@ Designer::Designer(script::SharedScripts scripts)
     lua_setuserdatametatable(L, kLandTag);
     // The kinds that have ground are those with a function for what stands outside.
     lua_createtable(L, 0, 1);
-    for (const std::string& path : *machine_.get_scripts() | std::views::keys) {
+    for (const std::string& path : machine_.get_scripts() | std::views::keys) {
         if (!path.starts_with(kKindsFolder) || path.rfind('/') + 1 != kKindsFolder.size()) {
             continue;
         }
@@ -386,7 +363,10 @@ std::vector<Kind> Designer::read_kinds() const {
     lua_getref(L, kinds_ref_);
     std::vector<Kind> kinds;
     for (lua_pushnil(L); lua_next(L, -2) != 0; lua_pop(L, 1)) {
-        kinds.push_back({.name = lua_tostring(L, -2), .plans = Reader(machine_).read_plans()});
+        kinds.push_back({
+            .name = lua_tostring(L, -2),
+            .plans = Reader(machine_, lua_tostring(L, -2), "plans").read_plans(),
+        });
     }
     lua_pop(L, 1);
     std::ranges::sort(kinds, {}, &Kind::name);
@@ -400,7 +380,7 @@ std::optional<Claim> Designer::read_claim(std::string_view kind, std::string_vie
     }
     lua_pushlstring(L, plan.data(), plan.size());
     machine_.call(1, 1);
-    const Claim claim = Reader(machine_).read_claim();
+    const Claim claim = Reader(machine_, kind, "get_claim").read_claim();
     lua_pop(L, 1);
     return claim;
 }
@@ -433,7 +413,7 @@ std::optional<Design> Designer::make_design(const Request& request, const Ground
     std::optional<Design> design;
     if (!lua_isnil(L, -1)) {
         design = Design{
-            .outside = Reader(machine_).read_outside(),
+            .outside = Reader(machine_, request.kind, "get_outside").read_outside(),
             .has_rooms = false,
             .interior = std::nullopt,
         };
@@ -444,7 +424,7 @@ std::optional<Design> Designer::make_design(const Request& request, const Ground
             lua_pushvalue(L, place + 2);
             machine_.call(2, 1);
             if (!lua_isnil(L, -1)) {
-                design->interior = Reader(machine_).read_interior();
+                design->interior = Reader(machine_, request.kind, "get_inside").read_interior();
             }
             lua_pop(L, 1);
         }
@@ -461,7 +441,8 @@ std::vector<Interior> Designer::make_samples() const {
             continue;
         }
         machine_.call(0, 1);
-        samples.append_range(Reader(machine_).read_list<&Reader::read_interior>());
+        samples.append_range(
+            Reader(machine_, kind.name, "make_samples").read_list<&Reader::read_interior>());
         lua_pop(L, 1);
     }
     return samples;

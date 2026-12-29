@@ -28,6 +28,19 @@ function made.is_awake(self: types.Handle, sim: types.Sim, offset: vector): bool
     return false
 end
 
+-- It is safe to say that something is gone while a character is this near its maker, in
+-- metres. Baddies go up to 60 m away.
+local NEAR = 100
+
+function made.is_character_near(self: types.Handle, sim: types.Sim): boolean
+    for _, other in sim:find_near(self, NEAR) do
+        if other.kind == "character" then
+            return true
+        end
+    end
+    return false
+end
+
 -- Returns true if its maker is gone, so that a new maker makes another one.
 function made.is_left_over(self: types.Self<Made>, sim: types.Sim): boolean
     local maker, position = self.made_by, sim:get_position(self)

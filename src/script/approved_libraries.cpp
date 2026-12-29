@@ -8,7 +8,9 @@
 #include <Jolt/Math/Trigonometry.h>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
+#include <numbers>
 #include <utility>
 
 namespace script {
@@ -65,6 +67,18 @@ template <float (*kFunction)(float)> int call_with_one(lua_State* L) {
     return 1;
 }
 
+// The same for an angle in radians. A large one would lose its precision in 32 bits, and a
+// huge one gives results that differ between processors, so it is brought within one turn.
+template <float (*kFunction)(float)> int call_with_angle(lua_State* L) {
+    const double angle = luaL_checknumber(L, 1);
+    if (!std::isfinite(angle)) {
+        luaL_error(L, "an angle is not finite");
+    }
+    const double within_turn = std::fmod(angle, 2.0 * std::numbers::pi);
+    lua_pushnumber(L, static_cast<double>(kFunction(static_cast<float>(within_turn))));
+    return 1;
+}
+
 int call_atan2(lua_State* L) {
     const auto y = static_cast<float>(luaL_checknumber(L, 1));
     const auto x = static_cast<float>(luaL_checknumber(L, 2));
@@ -81,9 +95,9 @@ constexpr std::array<Replacement, 7> kReplacements = {
     Replacement{.name = "asin", .function = call_with_one<JPH::ASin>},
     Replacement{.name = "atan", .function = call_with_one<JPH::ATan>},
     Replacement{.name = "atan2", .function = call_atan2},
-    Replacement{.name = "cos", .function = call_with_one<JPH::Cos>},
-    Replacement{.name = "sin", .function = call_with_one<JPH::Sin>},
-    Replacement{.name = "tan", .function = call_with_one<JPH::Tan>},
+    Replacement{.name = "cos", .function = call_with_angle<JPH::Cos>},
+    Replacement{.name = "sin", .function = call_with_angle<JPH::Sin>},
+    Replacement{.name = "tan", .function = call_with_angle<JPH::Tan>},
 };
 
 } // namespace

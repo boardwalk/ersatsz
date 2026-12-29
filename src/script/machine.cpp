@@ -5,8 +5,6 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <format>
-#include <optional>
 #include <utility>
 
 namespace script {
@@ -25,7 +23,7 @@ const Machine& get_machine(lua_State* L) {
 
 } // namespace
 
-Machine::Machine(const logging::Tag& tag, SharedScripts scripts, std::vector<std::string> types)
+Machine::Machine(const logging::Tag& tag, SharedCompiled scripts, std::vector<std::string> types)
     : tag_(tag), scripts_(std::move(scripts)), types_(std::move(types)), state_(luaL_newstate()),
       libraries_(state_) {
     lua_State* L = state_;
@@ -94,23 +92,18 @@ int Machine::print(lua_State* L) {
 }
 
 bool Machine::load(lua_State* L, const std::string& path) const {
-    const auto script = scripts_->find(path);
-    if (script == scripts_->end()) {
+    const CompiledScripts::Result* compiled = scripts_->find(path, libraries_);
+    if (compiled == nullptr) {
         lua_pushfstring(L, "there is no script %s", path.c_str());
         return false;
     }
-    const std::string file = path.substr(path.rfind('/') + 1) + ".luau";
-    if (const std::optional<OuterAssignment> found = find_outer_assignment(script->second)) {
-        const std::string message =
-            std::format("{}:{}: a function sets {}, a variable from outside it, but scripts may "
-                        "keep nothing between calls",
-                        file, found->line, found->variable);
-        lua_pushlstring(L, message.data(), message.size());
+    if (!compiled->error.empty()) {
+        lua_pushlstring(L, compiled->error.data(), compiled->error.size());
         return false;
     }
-    const std::string chunk_name = "=" + file;
-    const ApprovedLibraries::Bytecode code = libraries_.make_bytecode(script->second);
-    return luau_load(L, chunk_name.c_str(), code.bytes.get(), code.size, 0) == 0;
+    const std::string chunk_name = "=" + get_file_name(path);
+    return luau_load(L, chunk_name.c_str(), compiled->bytecode.data(), compiled->bytecode.size(),
+                     0) == 0;
 }
 
 // Runs each script once.

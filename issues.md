@@ -23,11 +23,9 @@ Decisions and explanations belong in the code and the commits, and things that m
 - **A hollow of the land counts as under the land.** Someone standing in one, on ground that a place claims, would be put on the surface when they arrive.
 - **Every set of scripts that was read stays in memory** until the program ends, with the Lua states that made places with it.
 - **Replacing scripts makes every place near a player again,** in the background, also when no script that makes ground has changed. Nothing tells which scripts those are.
-- **The engine gives each object of a place the values `dungeon`, `index` and `making`.** A kind that uses one of those names for something else breaks, as a spawner did with `made`.
 - **The simulation loads the scripts that make dungeons,** though it never calls them, because the script of the kind `dungeon` has both its turns and its ground. The host could do both when a script asked, but nothing in the game did, so that was taken out on 2026-12-25 (`33ab073` still has it).
-- **A character looks for a usable object in every tick,** so that the client can show which one `use` would use. Like the dungeon script below, it checks everything nearby each time.
+- **A character looks for a usable object in every tick,** so that the client can show which one `use` would use. It asks everything within 8 m each time.
 - **A baddie's turn takes longer with more baddies near it,** because each one looks at everything within reach. Measured in release on 2026-12-24 with 100 idle ones close together: 1.1 ms a tick, about 45% in looking for a target (each goes through the list from `find_near`, and every value it reads is a separate call that looks the object up again) and 45% in moving, mostly Jolt, though they stand still. Repeating ticks after a wrong prediction multiplies this. The user wants `find_near` left alone until more scripts show what they need from it; looking less often or cheaper reads would help any script.
-- **The dungeon script checks everything near it in every tick,** to find the characters. That matters on a remote client, which simulates about nine ticks for each one that it receives. Every script that only needs characters has this cost.
 - **A place only remembers who was inside while it is awake.** If a character is taken out of a dungeon and is later put directly at its exit, which only an admin can do, that counts as completing it.
 
 ## Several players on one screen
@@ -155,7 +153,6 @@ On 2026-12-18 the user asked for the game's own rules to be separate from simula
 - **A crowd in one column gets no help from threads,** because a column's turns stay on one thread. With 200 players in one spot a tick of the simulation takes 3.5 ms, and sending another 6 ms, which grows with the square of the players because each is told every input. Measured on 2026-12-29.
 - **Characters cannot push each other or walking objects.** They are solid to each other. Only an overlap moves them apart, and in one tick, so someone who stands where a body falls rises by up to 0.3 m at once. Whether they should push has not been tried in play.
 - **A baddie forgets a character as soon as it loses sight of it,** even behind a pillar, and walks home.
-- **A baddie does not show that it winds up, strikes or is hurt.** Only the debug view `collisions` shows the strike.
 - **`Objects::collect_infos` makes and sorts a new list of every object each time.** Drawing calls it several times a frame, and once more each tick. Measured 2026-12-24 with 100 baddies: about 0.1% of a tick, so it is untidy rather than slow.
 - **A script can still get a result that differs between machines in two ways.** A loop over a table whose keys are tables or functions goes in the order of their addresses, and `tostring` of a table or function gives its address. No script did either on 2026-12-28, and nothing reports it.
 - **Nothing confirms that a bind point was used.** The user wants an animation or something like it one day (2026-12-24), and no saved value for it.

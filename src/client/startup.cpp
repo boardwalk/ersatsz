@@ -209,9 +209,6 @@ std::unique_ptr<Stage> create_stage(const Options& options, render::Renderer& re
     if (options.join) {
         return make_joined_stage(renderer, make_join_setup(options));
     }
-    if (options.scene == "dungeon") {
-        return make_dungeon_stage(renderer, has_bot(options), make_host_options(options));
-    }
     const int levels = static_cast<int>(std::lround(kLandLevels.get()));
     if (options.scene == "made") {
         return make_generated_stage(renderer, get_dungeon_kind(options), options.seed,
@@ -332,9 +329,6 @@ WorldSetup make_world_setup(const Options& options,
 
 std::unique_ptr<session::Server>
 create_host(const Options& options, const std::optional<std::filesystem::path>& save_folder) {
-    if (options.scene == "dungeon") {
-        return create_level_host(game::make_first_dungeon_recipe(), options.bot);
-    }
     if (options.scene == "made") {
         return create_level_host(
             game::make_generated_dungeon_recipe(get_dungeon_kind(options), options.seed),

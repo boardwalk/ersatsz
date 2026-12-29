@@ -23,6 +23,8 @@ type Baddie = movement.Moving & melee_attack.Attacking & health.Living & made.Ma
     chase_ends: number?,
     -- The world time when its body goes, once it is dead.
     decays_at: number?,
+    -- The world time when it was last hurt, for as long as it shows that.
+    hurt_at: number?,
     -- True while it carries its loot, and false once that is taken.
     has_loot: boolean?,
     -- The number of the key that it carries, if any, which it shows.
@@ -217,7 +219,12 @@ local DEAD_COLOR = vector.create(0.35, 0.35, 0.36)
 
 local baddie: types.Kind<Baddie> = {
     step = function(self, sim)
-        health.take_damage(self, sim, MAX_HEALTH)
+        local damage = health.take_damage(self, sim, MAX_HEALTH)
+        if damage > 0 then
+            self.hurt_at = sim:get_world_time()
+        elseif self.hurt_at and not animations.is_hurt_shown(self.hurt_at, sim:get_world_time()) then
+            self.hurt_at = nil
+        end
         if self.health == 0 then
             step_dead(self, sim)
             return
@@ -303,6 +310,10 @@ local baddie: types.Kind<Baddie> = {
             return { animations.DEATH }
         end
         local playing: { types.Animation } = { animations.get_moving(motion) }
+        if self.hurt_at then
+            table.insert(playing, animations.get_hurt(motion, self.hurt_at))
+        end
+        -- Its strike covers that, so that one can always see it coming.
         if self.melee_attack_at then
             table.insert(playing, animations.get_melee_attack(motion, self.melee_attack_at, STRIKE))
         end

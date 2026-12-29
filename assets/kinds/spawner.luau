@@ -3,6 +3,7 @@
 
 local types = require("@sim")
 local health = require("@game/kinds/shared/health")
+local made = require("@game/kinds/shared/made")
 
 type Spawner = {
     -- The kind that it makes.
@@ -20,39 +21,31 @@ type Spawner = {
 }
 
 local WAIT = 300 -- seconds of world time
--- It only looks while a character is this near, in metres. Further away, the last
--- one could be asleep, which looks the same from here as being gone.
-local NEAR = 100
-
-local function is_character_near(self: types.Self<Spawner>, sim: types.Sim): boolean
-    for _, other in sim:find_near(self, NEAR) do
-        if other.kind == "character" then
-            return true
-        end
-    end
-    return false
-end
 
 local spawner: types.Kind<Spawner> = {
     step = function(self, sim)
         if self.for_bot then
             return
         end
-        local made = self.made
-        if made and made.kind ~= nil and not health.is_dead(made) then
+        local last = self.made
+        if last and last.kind ~= nil and not health.is_dead(last) then
             if self.due then
                 self.due = nil
             end
             return
         end
-        local position = sim:get_position(self)
-        if not position or not is_character_near(self, sim) then
+        local now = sim:get_world_time()
+        if self.due and now < self.due then
             return
         end
-        if made and not self.due then
-            self.due = sim:get_world_time() + WAIT
+        -- With nobody near, the last one could be asleep, which looks the same from here as
+        -- being gone.
+        local position = sim:get_position(self)
+        if not position or not made.is_character_near(self, sim) then
+            return
         end
-        if self.due and sim:get_world_time() < self.due then
+        if last and not self.due then
+            self.due = now + WAIT
             return
         end
         self.made = sim:make(self.makes, position, {

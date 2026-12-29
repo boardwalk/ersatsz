@@ -121,6 +121,20 @@ end
 emit(check_near("sin", math.sin(math.pi / 6), 0.5))
 emit(check_near("cos", math.cos(math.pi * 2 / 3), -0.5))
 emit(check_near("tan", math.tan(math.pi / 4), 1))
+-- Large angles, such as a world time, must not lose their precision.
+for _, turns in { 1000, 1000000 } do
+    emit(check_near("sin", math.sin(turns * math.tau + math.pi / 6), 0.5))
+end
+for _, angle in { 4e9, -4e9, 1e15, 1e300 } do
+    emit(math.sin(angle))
+    emit(math.cos(angle))
+    emit(math.tan(angle))
+end
+for _, wrong in { math.huge, -math.huge, 0 / 0 } do
+    if pcall(math.sin, wrong) or pcall(math.cos, wrong) or pcall(math.tan, wrong) then
+        error("the sine of a number that is not finite has a result")
+    end
+end
 emit(check_near("asin", math.asin(0.5), math.pi / 6))
 emit(check_near("acos", math.acos(-0.5), math.pi * 2 / 3))
 emit(check_near("atan", math.atan(-1), -math.pi / 4))

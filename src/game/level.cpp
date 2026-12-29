@@ -1,5 +1,4 @@
 #include "game/level.h"
-#include "dungeon/first.h"
 
 #include "dungeon/generator.h"
 #include "land/land.h"
@@ -12,7 +11,6 @@ namespace game {
 
 namespace {
 
-constexpr const char* kFirstDungeon = "dungeon";
 constexpr const char* kGeneratedDungeon = "made";
 constexpr const char* kTrialLand = "land";
 constexpr const char* kWorld = "world";
@@ -33,7 +31,7 @@ std::optional<world::Level> make_generated_dungeon(const Recipe& recipe,
         return std::nullopt;
     }
     const auto seed = std::bit_cast<std::uint64_t>(recipe.parameters[0]);
-    return dungeons.make_alone(kind->name, recipe.dungeon, seed, dungeon::kFirstDungeonBase).level;
+    return dungeons.make_alone(kind->name, recipe.dungeon, seed, dungeon::kLoneDungeonBase).level;
 }
 
 std::optional<world::Level> make_world_land(const std::vector<std::int64_t>& with,
@@ -67,10 +65,6 @@ std::optional<world::Level> make_world_land(const std::vector<std::int64_t>& wit
 
 } // namespace
 
-Recipe make_first_dungeon_recipe() {
-    return {.kind = kFirstDungeon, .parameters = {}, .dungeon = {}};
-}
-
 Recipe make_generated_dungeon_recipe(std::string kind, std::uint64_t seed) {
     return {
         .kind = kGeneratedDungeon,
@@ -93,9 +87,6 @@ Recipe make_world_recipe(bool level, world::Cell start, int block, int levels) {
 
 std::optional<world::Level> make_level(const Recipe& recipe, const std::string& map_path,
                                        const script::SharedScripts& scripts) {
-    if (recipe.kind == kFirstDungeon && recipe.parameters.empty()) {
-        return dungeon::make_first_dungeon(dungeon::kFirstDungeonBase);
-    }
     if (recipe.kind == kGeneratedDungeon) {
         return make_generated_dungeon(recipe, scripts);
     }

@@ -6,6 +6,7 @@
 #include "lua.h"
 #include "lualib.h"
 #include "script/machine.h"
+#include "script/reader.h"
 #include "work/work.h"
 
 #include <algorithm>
@@ -31,7 +32,7 @@ struct ValueReader;
 
 // The scripts that all kinds share, and the turn being taken.
 struct ScriptState {
-    explicit ScriptState(script::SharedScripts scripts)
+    explicit ScriptState(script::SharedCompiled scripts)
         : machine(kLog, std::move(scripts), {"@sim", "@dungeon"}), state(machine.get_state()) {}
 
     script::Machine machine;
@@ -93,205 +94,115 @@ ScriptState::ReaderSlot add_value_reader(lua_State* L) {
     return slot;
 }
 
-// Returns the vector NAME of the table on top of the stack.
-std::optional<world::Vec3> read_vector(lua_State* L, const char* name) {
-    lua_getfield(L, -1, name);
-    const float* parts = lua_tovector(L, -1);
-    const std::optional<world::Vec3> read =
-        parts != nullptr ? std::optional(world::Vec3(parts[0], parts[1], parts[2])) : std::nullopt;
-    lua_pop(L, 1);
-    return read;
+world::Vec3 read_vector(const script::Reader& reader) {
+    const std::array<float, 3> parts = reader.read_parts();
+    return {parts[0], parts[1], parts[2]};
 }
 
-// Returns the text NAME of the table on top of the stack.
-std::optional<std::string> read_text(lua_State* L, const char* name) {
-    lua_getfield(L, -1, name);
-    std::optional<std::string> read;
-    if (lua_type(L, -1) == LUA_TSTRING) {
-        read = lua_tostring(L, -1);
-    }
-    lua_pop(L, 1);
-    return read;
+// These read the field NAME of the table on top of the stack.
+std::optional<float> read_float(const script::Reader& reader, const char* name) {
+    return reader.read_optional_field(name,
+                                      [&] { return static_cast<float>(reader.read_number()); });
+}
+std::optional<std::string> read_text(const script::Reader& reader, const char* name) {
+    return reader.read_optional_field(name, [&] { return reader.read_text(); });
+}
+world::Vec3 read_vector(const script::Reader& reader, const char* name) {
+    return reader.read_field(name, [&] { return read_vector(reader); });
 }
 
-// Returns the number NAME of the table on top of the stack.
-std::optional<float> read_number(lua_State* L, const char* name) {
-    lua_getfield(L, -1, name);
-    std::optional<float> read;
-    if (lua_type(L, -1) == LUA_TNUMBER) {
-        read = static_cast<float>(lua_tonumber(L, -1));
-    }
-    lua_pop(L, 1);
-    return read;
-}
-
-// Reads the list `paces` of the table on top of the stack.
-std::vector<Animation::Pace> read_paces(const script::Machine& machine) {
-    lua_State* L = machine.get_state();
-    std::vector<Animation::Pace> paces;
-    lua_getfield(L, -1, "paces");
-    const int count = lua_istable(L, -1) ? lua_objlen(L, -1) : 0;
-    for (int i = 1; i <= count; ++i) {
-        lua_rawgeti(L, -1, i);
-        const bool is_table = lua_istable(L, -1);
-        const std::optional<std::string> clip = is_table ? read_text(L, "clip") : std::nullopt;
-        const std::optional<float> speed = is_table ? read_number(L, "speed") : std::nullopt;
-        if (!clip || !speed || *speed <= (paces.empty() ? 0.0F : paces.back().speed)) {
-            machine.stop(
-                "each pace of an animation needs a clip, and a higher speed than the last");
+// Each pace needs a higher speed than the last.
+std::vector<Animation::Pace> read_paces(const script::Reader& reader) {
+    std::vector<Animation::Pace> paces = reader.read_list([&] {
+        return Animation::Pace{
+            .clip = reader.read_field("clip", [&] { return reader.read_text(); }),
+            .speed = static_cast<float>(
+                reader.read_field("speed", [&] { return reader.read_number(); })),
+        };
+    });
+    float last = 0.0F;
+    for (const Animation::Pace& pace : paces) {
+        if (pace.speed <= last) {
+            reader.stop("needs a higher speed in each pace than in the last");
         }
-        paces.push_back({.clip = *clip, .speed = *speed});
-        lua_pop(L, 1);
+        last = pace.speed;
     }
-    lua_pop(L, 1);
     return paces;
 }
 
-// Reads the box on top of the stack.
-LookPart read_look_box(const script::Machine& machine) {
-    lua_State* L = machine.get_state();
-    const std::optional<world::Vec3> size = read_vector(L, "size");
-    const std::optional<world::Vec3> color = read_vector(L, "color");
-    if (!size || !color) {
-        machine.stop("a box in a look needs a size and a color");
-    }
+LookPart read_look_box(const script::Reader& reader) {
     return {
-        .size = *size,
-        .middle = read_vector(L, "middle").value_or(world::Vec3()),
-        .color = *color,
+        .size = read_vector(reader, "size"),
+        .middle = reader.read_optional_field("middle", [&] { return read_vector(reader); })
+                      .value_or(world::Vec3()),
+        .color = read_vector(reader, "color"),
     };
 }
 
-// Reads the list `attached` of the model on top of the stack.
-std::vector<LookModel::Attached> read_attached(const script::Machine& machine) {
-    lua_State* L = machine.get_state();
-    std::vector<LookModel::Attached> attached;
-    lua_getfield(L, -1, "attached");
-    const int count = lua_istable(L, -1) ? lua_objlen(L, -1) : 0;
-    for (int i = 1; i <= count; ++i) {
-        lua_rawgeti(L, -1, i);
-        std::optional<std::string> bone = lua_istable(L, -1) ? read_text(L, "bone") : std::nullopt;
-        if (!bone) {
-            machine.stop("each box attached to a model needs a bone");
-        }
-        attached.push_back({.bone = std::move(*bone), .box = read_look_box(machine)});
-        lua_pop(L, 1);
-    }
-    lua_pop(L, 1);
-    return attached;
-}
-
-// Reads the part of a look on top of the stack.
-LookModel read_look_model(const script::Machine& machine) {
-    lua_State* L = machine.get_state();
-    std::optional<std::string> file = read_text(L, "file");
-    const std::optional<float> height = read_number(L, "height");
-    const std::optional<world::Vec3> color = read_vector(L, "color");
-    if (!file || !height || !color) {
-        machine.stop("a model in a look needs a file, a height and a color");
-    }
+LookModel read_look_model(const script::Reader& reader) {
+    const auto read_attached = [&] {
+        return reader.read_list([&] {
+            return LookModel::Attached{
+                .bone = reader.read_field("bone", [&] { return reader.read_text(); }),
+                .box = read_look_box(reader),
+            };
+        });
+    };
     return {
-        .file = std::move(*file),
-        .height = *height,
-        .color = *color,
-        .attached = read_attached(machine),
+        .file = reader.read_field("file", [&] { return reader.read_text(); }),
+        .height =
+            static_cast<float>(reader.read_field("height", [&] { return reader.read_number(); })),
+        .color = read_vector(reader, "color"),
+        .attached = reader.read_optional_field("attached", read_attached)
+                        .value_or(std::vector<LookModel::Attached>()),
     };
 }
 
-// Reads the animation on top of the stack.
-Animation read_animation(const script::Machine& machine) {
-    lua_State* L = machine.get_state();
-    if (!lua_istable(L, -1)) {
-        machine.stop("an animation is not a table");
-    }
+Animation read_animation(const script::Reader& reader) {
     Animation animation{
-        .clip = read_text(L, "clip").value_or(std::string()),
-        .from = read_number(L, "from").value_or(0.0F),
-        .speed = read_number(L, "speed").value_or(1.0F),
-        .once = false,
-        .at = read_number(L, "at"),
-        .above = read_text(L, "above").value_or(std::string()),
-        .fade = read_number(L, "fade"),
-        .paces = read_paces(machine),
+        .clip = read_text(reader, "clip").value_or(std::string()),
+        .from = read_float(reader, "from").value_or(0.0F),
+        .speed = read_float(reader, "speed").value_or(1.0F),
+        .once = reader.read_optional_field("once", [&] { return reader.read_boolean(); })
+                    .value_or(false),
+        .at = read_float(reader, "at"),
+        .above = read_text(reader, "above").value_or(std::string()),
+        .fade = read_float(reader, "fade"),
+        .paces = reader.read_optional_field("paces", [&] { return read_paces(reader); })
+                     .value_or(std::vector<Animation::Pace>()),
     };
-    lua_getfield(L, -1, "once");
-    animation.once = lua_toboolean(L, -1) != 0;
-    lua_pop(L, 1);
     if (animation.clip.empty() == animation.paces.empty()) {
-        machine.stop("an animation needs either a clip or paces");
+        reader.stop("needs either a clip or paces");
     }
     return animation;
 }
 
-// Reads and removes what a `get_animations` function returned.
-std::vector<Animation> read_animations(const script::Machine& machine) {
-    lua_State* L = machine.get_state();
-    if (!lua_istable(L, -1)) {
-        machine.stop("a get_animations function does not return a list");
-    }
-    std::vector<Animation> animations;
-    const int count = lua_objlen(L, -1);
-    animations.reserve(static_cast<std::size_t>(count));
-    for (int i = 1; i <= count; ++i) {
-        lua_rawgeti(L, -1, i);
-        animations.push_back(read_animation(machine));
-        lua_pop(L, 1);
-    }
-    lua_pop(L, 1);
-    return animations;
+std::vector<Animation> read_animations(const script::Reader& reader) {
+    return reader.read_list([&] { return read_animation(reader); });
 }
 
-// Reads and removes what a `get_look` function returned.
-Look read_look(const script::Machine& machine) {
-    lua_State* L = machine.get_state();
-    if (!lua_istable(L, -1)) {
-        machine.stop("a get_look function does not return a list of parts");
-    }
+Look read_look(const script::Reader& reader) {
     Look look;
-    const int count = lua_objlen(L, -1);
-    for (int i = 1; i <= count; ++i) {
-        lua_rawgeti(L, -1, i);
-        if (!lua_istable(L, -1)) {
-            machine.stop("a part of a look is not a table");
-        }
-        const std::optional<std::string> shape = read_text(L, "shape");
-        if (shape == "model") {
-            if (look.model) {
-                machine.stop("a look has two models");
-            }
-            look.model = read_look_model(machine);
+    static_cast<void>(reader.read_list([&] {
+        const std::string shape = reader.read_field("shape", [&] { return reader.read_text(); });
+        if (shape == "model" && !look.model) {
+            look.model = read_look_model(reader);
         } else if (shape == "box") {
-            look.parts.push_back(read_look_box(machine));
+            look.parts.push_back(read_look_box(reader));
         } else {
-            machine.stop("a part of a look is not a box or a model");
+            reader.stop(look.model ? "is a second model" : "is not a box or a model");
         }
-        lua_pop(L, 1);
-    }
-    lua_pop(L, 1);
+        return shape;
+    }));
     return look;
 }
 
-// Reads and removes what a `get_use_reach` function returned.
-std::optional<float> read_use_reach(const script::Machine& machine) {
-    lua_State* L = machine.get_state();
-    if (!lua_isnoneornil(L, -1) && lua_type(L, -1) != LUA_TNUMBER) {
-        machine.stop("a get_use_reach function does not return a number or nil");
-    }
-    const std::optional<float> reach =
-        lua_isnil(L, -1) ? std::nullopt : std::optional(static_cast<float>(lua_tonumber(L, -1)));
-    lua_pop(L, 1);
-    return reach;
+std::optional<float> read_use_reach(const script::Reader& reader) {
+    return reader.is_nil() ? std::nullopt : std::optional(static_cast<float>(reader.read_number()));
 }
 
-// Reads and removes what a `get_decay_time` function returned.
-double read_decay_time(const script::Machine& machine) {
-    lua_State* L = machine.get_state();
-    if (lua_type(L, -1) != LUA_TNUMBER) {
-        machine.stop("a get_decay_time function does not return a number");
-    }
-    const double seconds = lua_tonumber(L, -1);
-    lua_pop(L, 1);
-    return seconds;
+double read_decay_time(const script::Reader& reader) {
+    return reader.read_number();
 }
 
 // In metres, for a kind that has a `use` function but does not say.
@@ -302,7 +213,7 @@ struct ScriptLane;
 // The scripts of all kinds, loaded once for each thread that takes turns, because a
 // machine runs one script at a time. Any will do, as scripts cannot keep anything.
 struct ScriptLanes {
-    ScriptLanes(script::SharedScripts scripts_, std::vector<std::string> paths_);
+    ScriptLanes(script::SharedCompiled scripts_, std::vector<std::string> paths_);
     ~ScriptLanes();
     ScriptLanes(const ScriptLanes&) = delete;
     ScriptLanes& operator=(const ScriptLanes&) = delete;
@@ -312,7 +223,7 @@ struct ScriptLanes {
     // Returns the machine of the calling thread, which is made when first needed.
     [[nodiscard]] ScriptLane& get_own();
 
-    script::SharedScripts scripts;
+    script::SharedCompiled scripts;
     // The script of each kind.
     std::vector<std::string> paths;
     std::array<std::unique_ptr<ScriptLane>, work::kMaxLanes> lanes;
@@ -338,14 +249,16 @@ public:
         if (!functions.get_use_reach) {
             return {.result = kUseReach, .read_values = {}, .read_motion = {}};
         }
-        return ask<std::optional<float>>(*functions.get_use_reach, values, read_use_reach);
+        return ask<std::optional<float>>("get_use_reach", *functions.get_use_reach, values,
+                                         read_use_reach);
     }
 
     [[nodiscard]] double get_decay_time(const Values& values) const override {
         const Functions& functions = get_functions();
-        return functions.get_decay_time
-                   ? ask<double>(*functions.get_decay_time, values, read_decay_time).result
-                   : kDecayTime;
+        return functions.get_decay_time ? ask<double>("get_decay_time", *functions.get_decay_time,
+                                                      values, read_decay_time)
+                                              .result
+                                        : kDecayTime;
     }
 
     void use(Turn& turn, ObjectId character, ObjectId with) const override {
@@ -360,7 +273,7 @@ public:
         if (!functions.get_look) {
             return {};
         }
-        return ask<std::optional<Look>>(*functions.get_look, values, read_look);
+        return ask<std::optional<Look>>("get_look", *functions.get_look, values, read_look);
     }
 
     [[nodiscard]] Answer<std::vector<Animation>>
@@ -369,8 +282,8 @@ public:
         if (!functions.get_animations) {
             return {};
         }
-        return ask<std::vector<Animation>>(*functions.get_animations, values, read_animations,
-                                           &motion);
+        return ask<std::vector<Animation>>("get_animations", *functions.get_animations, values,
+                                           read_animations, &motion);
     }
 
     [[nodiscard]] const RequestTypes& get_request_types() const override {
@@ -381,11 +294,13 @@ private:
     // These two are the calling thread's own.
     [[nodiscard]] ScriptState& get_vm() const;
     [[nodiscard]] const Functions& get_functions() const;
+    [[nodiscard]] const std::string& get_path() const {
+        return lanes_->paths[index_];
+    }
 
     // Without a turn, even during one, so the script can only read the values.
-    // `read` takes the result off the stack.
     template <typename T, typename Read>
-    [[nodiscard]] Answer<T> ask(int function, const Values& values, Read read,
+    [[nodiscard]] Answer<T> ask(const char* name, int function, const Values& values, Read read,
                                 const Values* motion = nullptr) const {
         const ScriptState& vm = get_vm();
         lua_State* L = vm.state;
@@ -401,8 +316,10 @@ private:
         replace_turn(L, outer);
         *vm.object_reader.reader = nullptr;
         *vm.motion_reader.reader = nullptr;
+        T result = read(script::Reader(vm.machine, get_path(), name));
+        lua_pop(L, 1);
         return {
-            .result = read(vm.machine),
+            .result = std::move(result),
             .read_values = std::move(reader.read_values),
             .read_motion = std::move(motion_reader.read_values),
         };
@@ -539,7 +456,7 @@ Functions load_functions(const script::Machine& machine, const std::string& path
 
 // One thread's machine, with the functions of every kind in the order of the paths.
 struct ScriptLane {
-    ScriptLane(const script::SharedScripts& scripts, const std::vector<std::string>& paths)
+    ScriptLane(const script::SharedCompiled& scripts, const std::vector<std::string>& paths)
         : vm(scripts) {
         add_functions(vm);
         for (const std::string& path : paths) {
@@ -551,7 +468,7 @@ struct ScriptLane {
     std::vector<Functions> functions;
 };
 
-ScriptLanes::ScriptLanes(script::SharedScripts scripts_, std::vector<std::string> paths_)
+ScriptLanes::ScriptLanes(script::SharedCompiled scripts_, std::vector<std::string> paths_)
     : scripts(std::move(scripts_)), paths(std::move(paths_)) {}
 ScriptLanes::~ScriptLanes() = default;
 
@@ -775,7 +692,8 @@ Kinds load_kinds(const script::SharedScripts& scripts, script::Version version) 
             paths.push_back(path);
         }
     }
-    const auto lanes = std::make_shared<ScriptLanes>(scripts, paths);
+    const auto lanes = std::make_shared<ScriptLanes>(
+        std::make_shared<const script::CompiledScripts>(scripts), paths);
     for (const auto& [index, path] : std::views::enumerate(paths)) {
         kinds.by_name.emplace(
             path.substr(kFolder.size()),

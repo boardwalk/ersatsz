@@ -23,6 +23,10 @@ type Character = movement.Moving & melee_attack.Attacking & ranged_attack.Attack
     -- True if a melee attack started during the ranged attack that still goes on. Its
     -- animation is over then.
     ranged_attack_covered: boolean?,
+    -- The button of an attack that was pressed before the last attack ended, and the world
+    -- time of that.
+    early_attack: string?,
+    early_attack_at: number?,
     -- The world time when it goes back there, while it is dead.
     returns_at: number?,
     -- The direction on the ground, the player's own turning of the camera and
@@ -47,12 +51,18 @@ local STEER_AGAIN = math.rad(25)
 -- sprint.
 local SPRINT_REST = 0.13 -- seconds
 
+-- An attack still starts if its button was pressed this long before the last one ended.
+local EARLY_ATTACK = 0.15 -- seconds
+-- If both are pressed in one turn, the last one counts.
+local ATTACK_BUTTONS = { "slot_2", "slot_1" }
+
 -- Distances to objects are from this far above the feet, in metres.
 local USE_FROM = 0.8
 -- Facing does not matter for objects this near.
 local AT_FEET = 0.5
--- Objects further away than this are not looked at.
-local USE_SEARCH = 16
+-- Objects further away than this are not looked at. It has to cover the longest reach and
+-- the size of the largest door, because a door's position is one of its corners.
+local USE_SEARCH = 8
 
 -- Dropped objects land in front of the character, or under its feet if there
 -- is no room or the ground differs too much. In metres.
@@ -261,6 +271,40 @@ local function drop(self: Self, sim: types.Sim, held: types.Object?)
     end
 end
 
+local function set_early_attack(self: Self, button: string?, pressed_at: number?)
+    if self.early_attack ~= button or self.early_attack_at ~= pressed_at then
+        self.early_attack = button
+        self.early_attack_at = pressed_at
+    end
+end
+
+-- Returns the button of the attack that starts now, if any. There is one attack at a time,
+-- but a melee attack can start once the projectile has left.
+local function get_attack(self: Self, sim: types.Sim): string?
+    local button, pressed_at = self.early_attack, self.early_attack_at
+    for _, each in ATTACK_BUTTONS do
+        if sim:is_pressed(self, each) then
+            button, pressed_at = each, sim:get_world_time()
+        end
+    end
+    if button and pressed_at and sim:get_seconds_since(pressed_at) <= EARLY_ATTACK then
+        local is_ready = not self.melee_attack_at
+        if button == "slot_1" then
+            is_ready = is_ready and not ranged_attack.is_preparing(self)
+        else
+            is_ready = is_ready and not self.ranged_attack_at
+        end
+        if not is_ready then
+            set_early_attack(self, button, pressed_at)
+            return nil
+        end
+    else
+        button = nil
+    end
+    set_early_attack(self, nil, nil)
+    return button
+end
+
 -- Remembers where it stands now if it has no bind position, or if a bind point says
 -- so.
 local function update_bind_position(self: Self, sim: types.Sim)
@@ -282,6 +326,7 @@ local function step_dead(self: Self, sim: types.Sim)
         self.heals_at = nil
         self.usable = nil
         set_sprint(self, false)
+        set_early_attack(self, nil, nil)
         forget_steering(self)
         melee_attack.stop(self)
         ranged_attack.stop(self)
@@ -354,13 +399,10 @@ local character: types.Kind<Character> = {
             jump_pressed = sim:is_pressed(self, "jump"),
             down = sim:is_held(self, "fly_down"),
         })
-        -- One attack at a time, but a melee attack can start once the projectile
-        -- has left.
-        local is_preparing = ranged_attack.is_preparing(self)
-        melee_attack.step(self, sim, MELEE, sim:is_pressed(self, "slot_1") and not is_preparing)
+        local attack = get_attack(self, sim)
+        melee_attack.step(self, sim, MELEE, attack == "slot_1")
         local yaw, pitch = get_camera_angles(self, sim)
-        local wants_ranged = sim:is_pressed(self, "slot_2") and not self.melee_attack_at
-        ranged_attack.step(self, sim, RANGED, wants_ranged, yaw, pitch)
+        ranged_attack.step(self, sim, RANGED, attack == "slot_2", yaw, pitch)
         if self.melee_attack_at and self.ranged_attack_at then
             self.ranged_attack_covered = true
         elseif self.ranged_attack_covered and not self.ranged_attack_at then

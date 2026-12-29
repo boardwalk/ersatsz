@@ -342,7 +342,7 @@ template <typename Work> auto Generator::use_designer(const Work& work) const {
 }
 
 Generator::Generator(script::SharedScripts scripts)
-    : scripts_(std::move(scripts)),
+    : scripts_(std::make_shared<const script::CompiledScripts>(std::move(scripts))),
       kinds_(use_designer([](const Designer& designer) { return designer.read_kinds(); })) {}
 
 Generator::~Generator() = default;

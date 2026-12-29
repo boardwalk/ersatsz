@@ -573,11 +573,6 @@ std::unique_ptr<Stage> create_level_stage(render::Renderer& renderer, const game
 
 } // namespace
 
-std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot,
-                                          const HostOptions& options) {
-    return create_level_stage(renderer, game::make_first_dungeon_recipe(), options, bot, true);
-}
-
 std::unique_ptr<Stage> make_generated_stage(render::Renderer& renderer, const std::string& kind,
                                             std::uint64_t seed, bool bot,
                                             const HostOptions& options) {

@@ -1,11 +1,11 @@
-#include "dungeon/first.h"
+#include "hand_dungeon/hand_dungeon.h"
 
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
 #include <utility>
 
-namespace dungeon {
+namespace check {
 
 namespace {
 
@@ -220,7 +220,7 @@ void add_circuit(Builder& builder) {
 
 } // namespace
 
-world::Level make_first_dungeon(world::Cell base) {
+world::Level make_hand_dungeon(world::Cell base) {
     Builder builder(base);
     add_hollows(builder);
     builder.fill_with_rock({{-48.0F, kBottom, -28.0F}, {96.0F, kField, 48.0F}});
@@ -230,4 +230,4 @@ world::Level make_first_dungeon(world::Cell base) {
     return std::move(builder.get_level());
 }
 
-} // namespace dungeon
+} // namespace check

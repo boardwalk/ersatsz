@@ -436,8 +436,9 @@ return nil
 Planner::Planner(WorldAccess& access, script::SharedScripts scripts,
                  dungeon::SharedGenerator dungeons)
     : access_(access), dungeons_(std::move(dungeons)),
-      machine_(std::make_unique<script::Machine>(kLog, std::move(scripts),
-                                                 std::vector<std::string>{"@planner"})) {
+      machine_(std::make_unique<script::Machine>(
+          kLog, std::make_shared<const script::CompiledScripts>(std::move(scripts)),
+          std::vector<std::string>{"@planner"})) {
     load_script();
 }
 

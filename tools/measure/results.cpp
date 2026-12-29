@@ -1,6 +1,6 @@
 #include "results.h"
 
-#include "dungeon/first.h"
+#include "dungeon/generator.h"
 #include "looks.h"
 #include "scripts.h"
 #include "work/work.h"
@@ -54,7 +54,7 @@ Measured measure_dungeon(const Plan& plan, std::uint64_t seed, const Abilities& 
     Measured measured;
     measured.seed = seed;
     measured.made =
-        get_dungeons().make_alone(plan.kind, plan.name, seed, dungeon::kFirstDungeonBase);
+        get_dungeons().make_alone(plan.kind, plan.name, seed, dungeon::kLoneDungeonBase);
     measured.map = make_map(measured.made, measured.made.outside.inside, abilities);
     measured.played = play(measured.map);
     if (walks) {

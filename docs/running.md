@@ -8,7 +8,7 @@ With no options it opens a window and starts at the menu. "The user's folder" be
 
 ## What to play
 
-- `--scene NAME`: `world` is the game (the default). `dungeon` is a single dungeon, `made` is a generated one (`made:SEED` picks the seed, otherwise 1, and `made:crypt:SEED` also picks the plan, and `random` is the other one), and `land` is a stretch of ground for trying out terrain. `menu` shows the menu.
+- `--scene NAME`: `world` is the game (the default). `made` is a single dungeon (`made:SEED` picks the seed, otherwise 1, and `made:crypt:SEED` also picks the plan, and `random` is the other one), and `land` is a stretch of ground for trying out terrain. `menu` shows the menu.
 - `--start E,S`: in the world, new players start E km east and S km south of the middle. Saved characters return to where they were.
 - `--map-land`: use the hills, cliffs and sea of the map in the world. Without this the land is flat.
 - `--bot`: let a bot play `dungeon` or `made`.

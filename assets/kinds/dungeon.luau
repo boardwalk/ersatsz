@@ -26,6 +26,8 @@ type Dungeon = {
 }
 
 local EXIT_RADIUS = 3 -- metres, seen from above
+-- It looks for characters this often. One that runs gets 2 m further in between.
+local LOOKS_A_SECOND = 5
 
 local function is_inside(offset: vector, size: vector): boolean
     return offset.x >= 0
@@ -97,9 +99,13 @@ local dungeon: types.Kind<Dungeon> & grounds.Ground = {
                     message.inside_from, message.inside_size, message.exit
             end
         end
+        local now = sim:get_world_time()
+        if math.floor(now * LOOKS_A_SECOND) == math.floor((now - sim.turn_seconds) * LOOKS_A_SECOND) then
+            return
+        end
         local from, size, exit = self.inside_from, self.inside_size, self.exit
         local before = self.characters_inside
-        local now: string? = nil
+        local inside: string? = nil
         -- Far enough to see everyone in the dungeon and at its exit.
         local reach = math.max(vector.magnitude(from + size), vector.magnitude(exit) + EXIT_RADIUS)
         for _, other in sim:find_near(self, reach) do
@@ -107,7 +113,7 @@ local dungeon: types.Kind<Dungeon> & grounds.Ground = {
                 local offset = sim:get_offset(self, other)
                 local id = tostring(other)
                 if is_inside(offset - from, size) then
-                    now = if now then now .. "," .. id else id
+                    inside = if inside then inside .. "," .. id else id
                     if not is_listed(before, id) then
                         sim:send_to_world("place_entered", { character = other })
                     end
@@ -119,8 +125,8 @@ local dungeon: types.Kind<Dungeon> & grounds.Ground = {
                 end
             end
         end
-        if now ~= before then
-            self.characters_inside = now
+        if inside ~= before then
+            self.characters_inside = inside
         end
     end,
 }

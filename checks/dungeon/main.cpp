@@ -1,13 +1,13 @@
 // Checks how the engine makes a dungeon from what a script says is in it: the rock
 // around it, the way in and the way out. The script is that of checks/small_game. Also
-// checks the first dungeon, which is made by hand. Run it from the repository's root.
+// checks the dungeon made by hand, which is made by hand. Run it from the repository's root.
 
 #include "assets/assets.h"
 #include "common/check.h"
 #include "common/level_objects.h"
 #include "common/scripts.h"
-#include "dungeon/first.h"
 #include "dungeon/generator.h"
+#include "hand_dungeon/hand_dungeon.h"
 #include "work/work.h"
 #include "world/level.h"
 #include "world/pieces.h"
@@ -37,11 +37,11 @@ bool is_same(const Position& a, const Position& b) {
     return a.sector == b.sector && is_same(a.offset, b.offset);
 }
 
-// The first dungeon, made in two places.
-void check_first_dungeon() {
+// The dungeon made by hand, made in two places.
+void check_hand_dungeon() {
     const Cell shift = world::get_first_cell(Sector(60'000, -5, -40'000));
-    const world::Level here = dungeon::make_first_dungeon(dungeon::kFirstDungeonBase);
-    const world::Level there = dungeon::make_first_dungeon(dungeon::kFirstDungeonBase + shift);
+    const world::Level here = check::make_hand_dungeon(dungeon::kLoneDungeonBase);
+    const world::Level there = check::make_hand_dungeon(dungeon::kLoneDungeonBase + shift);
     bool same_pieces = here.pieces.size() == there.pieces.size();
     for (std::size_t i = 0; same_pieces && i < here.pieces.size(); ++i) {
         const world::Piece& a = here.pieces.at(i);
@@ -76,7 +76,7 @@ void check_first_dungeon() {
     }
     expect(sectors.contains(Sector(3, 0, -2)) && sectors.contains(Sector(4, 0, -2)) &&
                sectors.contains(Sector(3, -1, -2)) && sectors.contains(Sector(4, -1, -2)),
-           "the first dungeon spans four sectors");
+           "the dungeon made by hand spans four sectors");
 
     const auto spaces_at = [&here](const world::Position& feet) {
         const world::Position middle = world::add_offset(feet, {0.0F, 0.8F, 0.0F});
@@ -240,12 +240,12 @@ std::vector<world::Piece> find_pieces_outside(const world::Level& dungeon,
 // The rooms must stay in their box, and everything outside it must be the same for every
 // seed.
 void check_made_envelopes() {
-    const dungeon::GeneratedDungeon first = check::make_hall(1, dungeon::kFirstDungeonBase);
+    const dungeon::GeneratedDungeon first = check::make_hall(1, dungeon::kLoneDungeonBase);
     const world::Box envelope = first.outside.inside;
     bool within = true;
     bool same_outside = true;
     for (std::uint64_t seed = 1; seed <= 32; ++seed) {
-        const dungeon::GeneratedDungeon made = check::make_hall(seed, dungeon::kFirstDungeonBase);
+        const dungeon::GeneratedDungeon made = check::make_hall(seed, dungeon::kLoneDungeonBase);
         const world::Level& dungeon = made.level;
         for (std::size_t space = 0; space + dungeon.open_space_count < dungeon.spaces.size();
              ++space) {
@@ -270,7 +270,7 @@ void check_made_envelopes() {
     bool same_shell = true;
     const std::vector<world::Piece> shell = find_pieces_outside(first.level, envelope);
     for (std::uint64_t seed = 2; seed <= 16; ++seed) {
-        const dungeon::GeneratedDungeon made = check::make_hall(seed, dungeon::kFirstDungeonBase);
+        const dungeon::GeneratedDungeon made = check::make_hall(seed, dungeon::kLoneDungeonBase);
         const std::vector<world::Piece> other = find_pieces_outside(made.level, envelope);
         same_shell = same_shell && other.size() == shell.size();
         for (std::size_t i = 0; same_shell && i < shell.size(); ++i) {
@@ -286,7 +286,7 @@ void check_made_envelopes() {
 // A kind of the small game that brings a block of stone, and no rooms.
 void check_place_without_rooms() {
     const dungeon::GeneratedDungeon cairn =
-        check::get_dungeons()->make_alone("cairn", "cairn", 1, dungeon::kFirstDungeonBase);
+        check::get_dungeons()->make_alone("cairn", "cairn", 1, dungeon::kLoneDungeonBase);
     const auto is_stone = [](const world::Piece& piece) {
         return piece.surface == world::Surface::Stone && piece.size == Vec3(4.0F, 4.0F, 4.0F);
     };
@@ -304,7 +304,7 @@ void check_place_without_rooms() {
 void check_made_dungeons() {
     MadeChecks found;
     for (std::uint64_t seed = 1; seed <= 16; ++seed) {
-        check_made(check::make_hall(seed, dungeon::kFirstDungeonBase), found);
+        check_made(check::make_hall(seed, dungeon::kLoneDungeonBase), found);
     }
     expect(found.pieces, "every piece of a dungeon has a size, and no two overlap");
     expect(found.spaces, "a dungeon has a space for each room, passage and entrance");
@@ -321,10 +321,10 @@ void check_made_dungeons() {
     bool repeats = true;
     bool moves = true;
     for (std::uint64_t seed = 1; seed <= 8; ++seed) {
-        const dungeon::GeneratedDungeon here = check::make_hall(seed, dungeon::kFirstDungeonBase);
-        const dungeon::GeneratedDungeon again = check::make_hall(seed, dungeon::kFirstDungeonBase);
+        const dungeon::GeneratedDungeon here = check::make_hall(seed, dungeon::kLoneDungeonBase);
+        const dungeon::GeneratedDungeon again = check::make_hall(seed, dungeon::kLoneDungeonBase);
         const dungeon::GeneratedDungeon there =
-            check::make_hall(seed, dungeon::kFirstDungeonBase + shift);
+            check::make_hall(seed, dungeon::kLoneDungeonBase + shift);
         repeats = repeats && here.room_names == again.room_names &&
                   here.level.pieces.size() == again.level.pieces.size() &&
                   here.level.circuit.size() == again.level.circuit.size();
@@ -342,8 +342,8 @@ void check_made_dungeons() {
     }
     expect(repeats, "a seed always gives the same dungeon");
     expect(moves, "a dungeon is the same at every place");
-    const dungeon::GeneratedDungeon one = check::make_hall(1, dungeon::kFirstDungeonBase);
-    const dungeon::GeneratedDungeon two = check::make_hall(2, dungeon::kFirstDungeonBase);
+    const dungeon::GeneratedDungeon one = check::make_hall(1, dungeon::kLoneDungeonBase);
+    const dungeon::GeneratedDungeon two = check::make_hall(2, dungeon::kLoneDungeonBase);
     expect(!is_same(find_portals(one.level).front().position,
                     find_portals(two.level).front().position),
            "another seed gives another dungeon");
@@ -356,7 +356,7 @@ void check_threads() {
         std::vector<std::size_t> sizes;
         for (std::uint64_t seed = first; seed < first + 100; ++seed) {
             const dungeon::GeneratedDungeon made =
-                check::make_hall(seed, dungeon::kFirstDungeonBase);
+                check::make_hall(seed, dungeon::kLoneDungeonBase);
             sizes.push_back(made.level.pieces.size() +
                             (std::size_t{1000} * made.room_names.size()));
         }
@@ -378,7 +378,7 @@ void check_threads() {
 int main() {
     return check::run_checks([] {
         assets::use_game("checks/small_game");
-        check_first_dungeon();
+        check_hand_dungeon();
         check_made_dungeons();
         check_threads();
         return check::print_summary("ersatsz-dungeoncheck");

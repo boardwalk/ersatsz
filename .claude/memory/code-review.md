@@ -29,6 +29,8 @@ Later the same day NET-29, by compressing a large message as a whole before it i
 
 2026-12-29, the simulation half of the Simulation and scripts tab: SIM-4 to SIM-14, SIM-16, SIM-18, SIM-21 to SIM-23, and SCRIPT-6 (the user: "standing on the head of a baddie is fine"). SIM-6 as written made characters in exactly the same place slide off together at 44 m/s, so those now ignore each other until one steps away. Not ticked: SIM-15, SIM-17, SIM-20, SCRIPT-3, SCRIPT-9, SCRIPT-14, SCRIPT-15.
 
+2026-12-29, the scripts half of that tab: SCRIPT-2, 4, 5, 7, 8, 10 to 13, 16 and 17. Asked by the user in comments, answered with a proposal, not built: one scheduling mechanism for kinds that wait (SCRIPT-12), and a watchdog in place of counting for scripts that never end (SCRIPT-14), which should cost nothing.
+
 **The user's view of who to protect (2026-12-29):** wary of complexity that only protects the game from itself. Open which modes ship: local play, an official server, servers run by players. Fixes that protect a server are wanted in any case. Those that only protect a client from its server (CLIENT-1, not ticked) wait until players may run servers, which would need a review of its own.
 
 **Rejected by the user:** SIM-19 (2026-12-29), taken out of the document; see [[keep-physics-open]]. It is still in `items.json`, so do not bring it back from there.

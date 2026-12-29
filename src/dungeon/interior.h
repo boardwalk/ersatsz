@@ -18,6 +18,12 @@
 // error in one stops the game.
 namespace dungeon {
 
+// The host gives these values to every object of a place (game/object_messages.h), so a
+// script cannot use the names for its own.
+inline constexpr std::array<std::string_view, 5> kEngineValues = {
+    "at", "dungeon", "index", "kind", "making",
+};
+
 struct Part {
     world::Shape shape = world::Shape::Box;
     world::Box box;
@@ -75,7 +81,7 @@ struct Design {
 // The scripts in a Lua state of their own, which only one thread at a time can use.
 class Designer {
 public:
-    explicit Designer(script::SharedScripts scripts);
+    explicit Designer(script::SharedCompiled scripts);
 
     [[nodiscard]] std::vector<Kind> read_kinds() const;
 

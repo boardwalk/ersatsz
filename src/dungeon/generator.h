@@ -1,5 +1,6 @@
 #pragma once
 
+#include "script/compiled_scripts.h"
 #include "script/scripts.h"
 #include "world/level.h"
 #include "world/position.h"
@@ -16,6 +17,10 @@
 // Makes the ground that an object brings with it, as the script of its kind says: what
 // stands outside, and rooms cut out of the rock in a box (docs/dungeons.md).
 namespace dungeon {
+
+// The corner of a dungeon that is made by itself. It is near the corner of a sector, so that
+// dungeons cross into others.
+inline constexpr world::Cell kLoneDungeonBase(1992, 0, -824);
 
 // A kind of object that brings ground. `plans` are the names that its script knows.
 struct Kind {
@@ -126,7 +131,7 @@ private:
     // Calls `work` with a designer that no other thread is using.
     template <typename Work> auto use_designer(const Work& work) const;
 
-    script::SharedScripts scripts_;
+    script::SharedCompiled scripts_;
     mutable std::mutex mutex_;
     mutable std::vector<std::unique_ptr<Designer>> idle_;
     // Declared last, because a designer reads them.

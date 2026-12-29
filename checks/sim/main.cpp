@@ -1,5 +1,5 @@
 // Checks the simulation with inputs that are fixed in advance. A course, the
-// first dungeon and a stretch of land are walked, and the walk is repeated in
+// dungeon made by hand and a stretch of land are walked, and the walk is repeated in
 // other ways: far across the world, going back and replaying, and from
 // snapshots. Every tick must have the same hash. The hashes make the checksum
 // that `build.py check` compares with the recorded one. It runs the small game in
@@ -11,9 +11,10 @@
 #include "common/check.h"
 #include "common/scripts.h"
 #include "decay_checks.h"
-#include "dungeon/first.h"
+#include "dungeon/generator.h"
 #include "edge_checks.h"
 #include "game/object_messages.h"
+#include "hand_dungeon/hand_dungeon.h"
 #include "land/land.h"
 #include "object_checks.h"
 #include "physics/runtime.h"
@@ -65,7 +66,7 @@ struct Setup {
 };
 
 Setup make_dungeon_setup(world::Cell base) {
-    return {.level = dungeon::make_first_dungeon(base), .ground = {}, .nearby = {}};
+    return {.level = check::make_hand_dungeon(base), .ground = {}, .nearby = {}};
 }
 
 void send_objects(sim::Simulation& simulation, const world::Level& level) {
@@ -666,12 +667,12 @@ int run(std::size_t ticks) {
         make_reference_run(make_blocked_setup(kCourseBase), kMeetTicks, get_course_input);
     good = check_blocked_walk(met) && good;
 
-    const Setup first = make_dungeon_setup(dungeon::kFirstDungeonBase);
+    const Setup first = make_dungeon_setup(dungeon::kLoneDungeonBase);
     const Journal wander = make_reference_run(first, kWanderTicks, get_wander_input);
-    good =
-        report("in the first dungeon, going back and replaying", compare_rollback(first, wander)) &&
-        good;
-    good = report("in the first dungeon, loading into a new partition",
+    good = report("in the dungeon made by hand, going back and replaying",
+                  compare_rollback(first, wander)) &&
+           good;
+    good = report("in the dungeon made by hand, loading into a new partition",
                   compare_from_snapshots(first, wander)) &&
            good;
 
@@ -693,11 +694,12 @@ int run(std::size_t ticks) {
     }
     const double across =
         std::hypot(static_cast<double>(walk.walked.x), static_cast<double>(walk.walked.z));
-    std::println("ersatsz-simcheck: {} ticks along the course, into another sector {} times, {} "
-                 "balls, gates and portals, {} falls; {} ticks in the first dungeon; {:.0f} m "
-                 "across the land, into another sector {} times, {} falls; checksum {:016x}",
-                 ticks, journal.sectors_entered, events.size(), journal.falls, kWanderTicks, across,
-                 walk.sectors_entered, walk.falls, sum.get_hash());
+    std::println(
+        "ersatsz-simcheck: {} ticks along the course, into another sector {} times, {} "
+        "balls, gates and portals, {} falls; {} ticks in the dungeon made by hand; {:.0f} m "
+        "across the land, into another sector {} times, {} falls; checksum {:016x}",
+        ticks, journal.sectors_entered, events.size(), journal.falls, kWanderTicks, across,
+        walk.sectors_entered, walk.falls, sum.get_hash());
     // The walk must cross sectors and use the ball, the gate and a portal, or it
     // checks too little.
     if (journal.sectors_entered == 0 || events.size() < 3 || journal.falls != 0) {

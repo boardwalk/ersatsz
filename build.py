@@ -108,7 +108,7 @@ from tools.toolchain import (
 
 # The checksum that checks/sim must print after CHECK_TICKS ticks. It covers every tick
 # of several runs with fixed inputs: along a course made in checks/sim, through the
-# first dungeon and across the trial land. Every machine and configuration must print
+# dungeon made by hand and across the trial land. Every machine and configuration must print
 # the same value. After an intended change to the simulation, the course, the dungeon,
 # the land or the inputs, run the check and copy the new value here.
 CHECK_TICKS = 3600
@@ -116,7 +116,7 @@ CHECK_CHECKSUM = "5f23a24353a9dfbc"
 
 # The checksum that checks/script must print, for the results of number arithmetic in a
 # Luau script. It must also be the same on every machine.
-SCRIPT_CHECKSUM = "bcb940209089b055"
+SCRIPT_CHECKSUM = "d09c47f4e04fa57d"
 
 # The frames that `build.py check` draws: the picture's name in checks/pictures, and the
 # client's arguments. A failed check prints the folder with its frames. After an
@@ -133,9 +133,9 @@ REPLAYED_CHECK = "dungeon"
 # scripts does not change the pictures.
 SMALL_GAME = ROOT / "checks" / "small_game"
 RENDER_CHECKS = {
-    "dungeon": ["--scene", "dungeon", "--frames", "520"],
-    # The map of the dungeon, opened in the first room.
-    "map": ["--scene", "dungeon", "--frames", "300", "--open-map"],
+    "dungeon": ["--scene", "made:hall", "--frames", "500"],
+    # The map of the dungeon, opened in its room.
+    "map": ["--scene", "made:hall", "--frames", "400", "--open-map"],
     "land": ["--scene", "land", "--frames", "30"],
     # The outlines of what collides, just after a gate opened.
     "collisions": ["--scene", "made:hall", "--frames", "460"],
@@ -307,7 +307,8 @@ MODULES = [
     ),
     # --- The checks. `build.py check` runs all of them except land.
     Module("checks", folder="checks/common"),
-    define_check("sim", uses=("logging", "work", "assets", "record", "script", "world", "land", "dungeon", "places", "physics", "sim")),
+    Module("hand_dungeon", folder="checks/hand_dungeon"),
+    define_check("sim", uses=("hand_dungeon", "logging", "work", "assets", "record", "script", "world", "land", "dungeon", "places", "physics", "sim")),
     # Runs the checks of the game's scripts, which are scripts too.
     define_check(
         "game",
@@ -317,7 +318,7 @@ MODULES = [
     define_check("script", uses=("work", "assets", "record", "script", "world", "land", "physics", "sim"), libraries=("Luau",)),
     define_check(
         "dungeon",
-        uses=("logging", "work", "assets", "record", "script", "world", "dungeon"),
+        uses=("hand_dungeon", "logging", "work", "assets", "record", "script", "world", "dungeon"),
         libraries=("Luau",),
     ),
     define_check("world", uses=("assets", "record", "script", "world", "land", "dungeon", "places")),

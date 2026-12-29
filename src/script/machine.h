@@ -1,7 +1,7 @@
 #pragma once
 
 #include "script/approved_libraries.h"
-#include "script/scripts.h"
+#include "script/compiled_scripts.h"
 
 #include "logging/logging.h"
 #include "lua.h"
@@ -20,7 +20,7 @@ class Machine {
 public:
     // The scripts can require any other of `scripts` as "@game/PATH", and `types`,
     // such as "@sim". Those have only types, so they are nil.
-    Machine(const logging::Tag& tag, SharedScripts scripts, std::vector<std::string> types);
+    Machine(const logging::Tag& tag, SharedCompiled scripts, std::vector<std::string> types);
     ~Machine();
     Machine(const Machine&) = delete;
     Machine& operator=(const Machine&) = delete;
@@ -31,8 +31,8 @@ public:
         return state_;
     }
 
-    [[nodiscard]] const SharedScripts& get_scripts() const {
-        return scripts_;
+    [[nodiscard]] const Scripts& get_scripts() const {
+        return scripts_->get_scripts();
     }
 
     // Runs a script, such as "dungeon/main", and pushes what it returns.
@@ -56,7 +56,7 @@ private:
     [[nodiscard]] bool load(lua_State* L, const std::string& path) const;
 
     const logging::Tag& tag_;
-    SharedScripts scripts_;
+    SharedCompiled scripts_;
     std::vector<std::string> types_;
     lua_State* state_;
     ApprovedLibraries libraries_;

@@ -30,6 +30,7 @@ local CUT_TO = 0.47
 local RAISE_FROM = 0.1
 local RAISE_TO = 0.47
 local LOWER = 0.44 -- seconds for the arm to go down again
+local HURT_LASTS = 0.33 -- seconds
 -- An attack is fast, so it has to show at once.
 local ATTACK_FADE = 0.05
 
@@ -95,6 +96,21 @@ function animations.get_ranged_attack(
         return { clip = "Spell_Simple_Shoot", at = at, above = UPPER_BODY, fade = ATTACK_FADE }
     end
     return { clip = "Spell_Simple_Exit", at = seconds - lower, above = UPPER_BODY }
+end
+
+-- Returns true while something that was hurt at a world time still shows it.
+function animations.is_hurt_shown(hurt_at: number, world_time: number): boolean
+    return world_time - hurt_at < HURT_LASTS
+end
+
+-- For something that was hurt at a world time. Another hit starts it again.
+function animations.get_hurt(motion: types.Motion, hurt_at: number): types.Clip
+    return {
+        clip = "Hit_Chest",
+        at = motion.world_time - hurt_at,
+        above = UPPER_BODY,
+        fade = ATTACK_FADE,
+    }
 end
 
 -- Slower than in the file, which gives it more weight. It takes 3.4 seconds.

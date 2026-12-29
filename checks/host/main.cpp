@@ -521,9 +521,9 @@ void check_camera_guesses() {
 
 // The client makes the dungeon for itself, from the host's recipe.
 void check_messages_as_bytes() {
-    const game::Recipe recipe = game::make_first_dungeon_recipe();
+    const game::Recipe recipe = game::make_generated_dungeon_recipe("hall", 1);
     std::optional<world::Level> made = game::make_level(recipe, {}, check::get_scripts());
-    expect(made.has_value(), "the first dungeon is generated");
+    expect(made.has_value(), "a dungeon is generated");
     if (!made) {
         return;
     }

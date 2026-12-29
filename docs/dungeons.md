@@ -6,7 +6,7 @@ A dungeon is made from a seed, inside a box of the world called its envelope. Th
 2. The plan is fitted into a lattice. Each room gets a design, a place and a rotation, and each passage gets a route (`layout.luau`).
 3. The air, the parts and the objects of each room and passage are listed (`level.luau`).
 
-`src/dungeon` runs the scripts and cuts what they return out of the rock. `src/dungeon/first.h` is separate: a small dungeon placed by hand, which tests use a lot.
+`src/dungeon` runs the scripts and cuts what they return out of the rock.
 
 Every dungeon in the world is an object of the kind `dungeon`, and its value `plan` says how it is made. Its script, `assets/kinds/dungeon.luau`, has the functions that make its ground ([world.md](world.md) says what the engine asks of them). There are two plans, listed in `kinds.luau` with the size of the envelope and the function that makes the rooms. A new one needs an entry there and a rule in `assets/planner.luau` for where it goes, but no C++. The plan `random` is for small dungeons, whose rooms and connections grow from the seed, as described below. The plan `crypt` is made by hand (`crypt.luau`), with 25 rooms and a larger envelope. Its rooms, connections and locks are always the same, but where they are and who guards them depends on the seed. [dungeon-reasons.md](dungeon-reasons.md) says what a crypt is. A third kind, with rooms around a chasm, was taken out again ([stacked-dungeons.md](stacked-dungeons.md)).
 
