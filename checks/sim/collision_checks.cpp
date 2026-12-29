@@ -8,7 +8,10 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <print>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -164,6 +167,79 @@ bool check_low_body(const std::vector<world::Piece>& floor, const world::Positio
         return false;
     }
     return true;
+}
+
+namespace {
+
+// Fast enough to hit two walls at the same moment in many of the runs below.
+sim::Kinds load_fast_kinds() {
+    constexpr std::string_view kSpeed = "RUN_SPEED = 6";
+    script::Scripts scripts = *check::get_scripts();
+    std::string& character = scripts.at("kinds/character");
+    character.replace(character.find(kSpeed), kSpeed.size(), "RUN_SPEED = 12");
+    return sim::load_kinds(std::make_shared<const script::Scripts>(std::move(scripts)));
+}
+
+} // namespace
+
+bool check_flush_walls() {
+    // The floor, and a wall of two pieces.
+    const std::vector<world::Box> boxes = {
+        {.low = {0, 8, 0}, .size = {128, 2, 128}},
+        {.low = {86, 10, 0}, .size = {4, 2, 128}},
+        {.low = {86, 12, 20}, .size = {4, 8, 80}},
+    };
+    sim::PlacedPieces placed;
+    for (const world::Box& box : boxes) {
+        placed.groups.push_back({
+            .id = placed.groups.size() + 1,
+            .pieces = {world::make_grid_piece(world::Shape::Box, box)},
+        });
+    }
+    const auto find_placed = [&](world::Cell, world::Cell) { return placed; };
+    const world::Position above = world::make_position({20, 60, 20});
+    const sim::Input input = sim::make_push_input(0.95F, 0.3F);
+    int differing = 0;
+    for (int start = 0; start < 30; ++start) {
+        sim::Simulation changed({}, {}, find_placed, load_fast_kinds());
+        changed.add_character(kWho,
+                              world::add_offset(world::make_position({66, 10, 66}),
+                                                {0.013F * static_cast<float>(start), 0.0F, 0.0F}));
+        // They come one after the other, far from the wall.
+        for (const std::uint64_t number : {1U, 2U}) {
+            changed.load_column({
+                .column = {above.sector.x, 0, above.sector.z},
+                .values = {},
+                .objects = {{
+                    .id = sim::IdAllocator::kFirstId + number,
+                    .kind = "gate",
+                    .owner = {},
+                    .position = above,
+                    .values = {{"box", world::Vec3(1.0F, 1.0F, 1.0F)}},
+                    .velocity = {},
+                }},
+            });
+        }
+        for (int tick = 0; tick < 20; ++tick) {
+            changed.step({});
+        }
+        sim::Simulation restored({}, {}, find_placed, load_fast_kinds());
+        restored.set_clock(changed.get_clock());
+        bool same = restored.restore(changed.save());
+        for (int tick = 0; tick < 120 && same; ++tick) {
+            changed.step({{kWho, input}});
+            restored.step({{kWho, input}});
+            same = changed.hash() == restored.hash();
+        }
+        differing += same ? 0 : 1;
+    }
+    if (differing > 0) {
+        std::println(stderr,
+                     "ersatsz-simcheck: {} of 30 runs into a wall of two pieces depend on what was "
+                     "solid before",
+                     differing);
+    }
+    return differing == 0;
 }
 
 bool check_pile(const std::vector<world::Piece>& floor, const world::Position& at) {

@@ -102,7 +102,7 @@ public:
         first_ground_id_ = id;
         first_solid_id_ = first_ground_id_ + kSlots;
         update_solid_bodies();
-        finish_ground_change();
+        update_fall_limit();
     }
     ~Partition() override {
         release_shapes();
@@ -372,8 +372,6 @@ public:
         }
     }
 
-    // All bodies are always removed and added again with the same ids, so that
-    // the physics state does not depend on what was there before.
     void update_solid_bodies() {
         remove_bodies(solid_bodies_);
         std::uint32_t id = first_solid_id_;
@@ -383,9 +381,23 @@ public:
             solid_bodies_.push_back(add_body(
                 shape, world::get_offset(origin_, box.corner) + convert_from_jolt(half), id++));
         }
-        if (!solid_boxes_.empty()) {
-            physics_.OptimizeBroadPhase();
+        put_bodies_in_order();
+    }
+
+    // If two bodies are hit at the same moment, Jolt uses the one that it finds first. That
+    // depends on earlier changes, unless all bodies are taken out and added again.
+    void put_bodies_in_order() {
+        JPH::BodyInterface& bodies = physics_.GetBodyInterface();
+        JPH::BodyIDVector ids;
+        physics_.GetBodies(ids);
+        std::ranges::sort(ids, {}, &JPH::BodyID::GetIndex);
+        for (const JPH::BodyID id : ids) {
+            bodies.RemoveBody(id);
         }
+        for (const JPH::BodyID id : ids) {
+            bodies.AddBody(id, JPH::EActivation::DontActivate);
+        }
+        physics_.OptimizeBroadPhase();
     }
 
     // Finds its character each time, because the list of them changes.
@@ -564,7 +576,7 @@ public:
         add_ground();
         add_placed(change.centers);
         update_solid_bodies();
-        finish_ground_change();
+        update_fall_limit();
     }
 
     // Removes its ground, to have it made again when that has changed.
@@ -687,8 +699,7 @@ private:
         ids.clear();
     }
 
-    void finish_ground_change() {
-        physics_.OptimizeBroadPhase();
+    void update_fall_limit() {
         const std::int32_t lowest = std::min(shared_.lowest_start_cell, lowest_ground_cell_);
         if (lowest != std::numeric_limits<std::int32_t>::max()) {
             fall_limit_ = get_corner({0, lowest, 0}).y - kFallDepth;

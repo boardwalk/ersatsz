@@ -18,6 +18,10 @@ bool check_low_body(const std::vector<world::Piece>& floor, const world::Positio
 // other, both would rise into the air.
 bool check_pile(const std::vector<world::Piece>& floor, const world::Position& at);
 
+// Of two walls hit at the same moment, the one that counts must not depend on what was
+// solid before.
+bool check_flush_walls();
+
 // The longest tick must not let a fast body pass through a thin floor.
 bool check_longest_tick();
 
