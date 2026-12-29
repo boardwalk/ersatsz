@@ -91,7 +91,13 @@ from tools.libraries import (
     fetch_slang,
     read_fidelityfx_licence,
 )
-from tools.library_builds import Built, build_curl, build_mac_vulkan, build_sdl
+from tools.library_builds import (
+    Built,
+    build_curl,
+    build_mac_vulkan,
+    build_sdl,
+    make_password_words,
+)
 from tools.toolchain import (
     MACOS_OLDEST,
     Toolchain,
@@ -246,7 +252,7 @@ MODULES = [
     Module("record"),
     Module("store", libraries=("lmdb",)),
     # Accounts: names, passwords and their saved data.
-    Module("account", libraries=("monocypher",)),
+    Module("account", libraries=("monocypher", "zxcvbn")),
     # The files of the person who plays: saved logins, and the servers they have met.
     Module("user", built=("SDL",)),
     # The game's part of a session: its messages, their effects on the simulation, and
@@ -351,7 +357,7 @@ MODULES = [
     # Makes the map of the world.
     define_tool("mapgen", "ersatsz-mapgen", uses=("logging", "assets", "record", "script", "world", "land", "dungeon", "places", "image")),
     # Shows and changes the contents of a store as text.
-    define_tool("store", "ersatsz-store", name="storetool", uses=("logging", "record", "store", "account", "net")),
+    define_tool("store", "ersatsz-store", name="storetool", uses=("logging", "record", "store", "account")),
     # Sends a command to a running server, as an account that the game has saved.
     define_tool("command", "ersatsz-command", name="commandtool", uses=("logging", "fault", "work", "assets", "record", "store", "script", "world", "land", "dungeon", "places", "physics", "sim", "bot", "account", "user", "session", "game", "net"), built=("SDL",)),
     # Seals a file that the game downloads, for `build.py publish`.
@@ -656,6 +662,7 @@ def write_ninja(
 def prepare(config: str, target: Target) -> tuple[Toolchain, Plan]:
     toolchain = find_toolchain() if target == get_host_target() else fetch_cross_toolchain(target)
     built = {"SDL": build_sdl(toolchain, target), "curl": build_curl(toolchain, target)}
+    make_password_words()
     return toolchain, write_ninja(toolchain, target, config, built)
 
 

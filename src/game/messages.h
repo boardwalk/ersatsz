@@ -71,15 +71,18 @@ struct AskCharacter {
     sim::Values values;
 };
 
-// Logs a seat in. An unknown name creates an account with this proof.
+// Logs a seat in.
 struct Login {
     static constexpr std::string_view kName = "login";
     Seat seat;
     std::string name;
     account::Proof proof{};
+    // Makes the account if there is none. Only the host's own player may do this.
+    bool create = false;
 };
 
-// Only for admins. The value is one of game/commands.h, and the answer has the same number.
+// Only for accounts with a flag that allows it. The value is one of game/commands.h, and the answer
+// has the same number.
 struct Command {
     static constexpr std::string_view kName = "command";
     Seat seat;
@@ -127,6 +130,8 @@ struct LoginDenied {
     Seat seat;
     // The proof was not checked, because of too many wrong ones. Try later.
     bool wait = false;
+    // There is no such account. Only the host's own player is told.
+    bool is_unknown = false;
 };
 
 // Only one of `error` and `value` is set.

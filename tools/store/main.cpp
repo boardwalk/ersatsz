@@ -2,8 +2,8 @@
 // docs/saved-world.md and docs/accounts.md explain the commands.
 
 #include "account/account.h"
+#include "account/password.h"
 #include "files/files.h"
-#include "net/noise.h"
 #include "record/cbor.h"
 #include "record/fields.h"
 #include "record/struct_cbor.h"
@@ -38,7 +38,7 @@ int print_usage() {
                  "[FILE]\n       ersatsz-store get FOLDER KEY\n       ersatsz-store put FOLDER KEY "
                  "VALUE\n       ersatsz-store erase FOLDER KEY\n       ersatsz-store account "
                  "FOLDER [NAME]\n       ersatsz-store account FOLDER NAME flag|unflag WORD\n       "
-                 "ersatsz-store account FOLDER NAME password");
+                 "ersatsz-store account FOLDER NAME create|password");
     return 2;
 }
 
@@ -224,6 +224,19 @@ std::optional<account::Account> find_account(const store::Store& store, std::str
     return account;
 }
 
+// Prints an error if the name is invalid or taken. The account has no password yet.
+std::optional<account::Account> make_account(const store::Store& store, std::string_view name) {
+    const std::optional<std::string> normalized = account::normalize_name(name);
+    if (!normalized || store.get(account::make_key(*normalized))) {
+        std::println(stderr, "ersatsz-store: {}",
+                     normalized ? "there is already such an account" : "this is not a valid name");
+        return std::nullopt;
+    }
+    account::Account account;
+    account.name = *normalized;
+    return account;
+}
+
 // Prints one account, or all if there is no name.
 int print_chosen_accounts(const std::filesystem::path& folder,
                           std::optional<std::string_view> name) {
@@ -250,18 +263,19 @@ int update_account(const std::filesystem::path& folder, std::span<const std::str
     if (!store) {
         return 1;
     }
-    std::optional<account::Account> found = find_account(*store, rest[0]);
+    const std::string_view what = rest[1];
+    std::optional<account::Account> found =
+        what == "create" ? make_account(*store, rest[0]) : find_account(*store, rest[0]);
     if (!found) {
         return 1;
     }
     account::Account& account = *found;
-    const std::string_view what = rest[1];
     if ((what == "flag" || what == "unflag") && rest.size() == 3) {
         if (!account::set_flag(account, rest[2], what == "flag")) {
             std::println(stderr, "ersatsz-store: there is no flag {}", rest[2]);
             return 1;
         }
-    } else if (what == "password" && rest.size() == 2) {
+    } else if ((what == "password" || what == "create") && rest.size() == 2) {
         account::Realm realm{};
         account::HostKey secret{};
         if (!read_stored(*store, account::kRealmKey, realm) ||
@@ -274,9 +288,13 @@ int update_account(const std::filesystem::path& folder, std::span<const std::str
             std::println(stderr, "ersatsz-store: no password was given on standard input");
             return 1;
         }
-        const account::HostKey host = net::make_key_pair(secret).public_key;
-        account.proof_hash = account::hash_proof(
-            account::make_proof(account::make_client_realm(realm, host), account.name, *password));
+        const std::optional<account::ProofHash> hash =
+            account::hash_new_password(realm, secret, account.name, *password);
+        if (!hash) {
+            std::println(stderr, "ersatsz-store: {}", account::kWeakPassword);
+            return 1;
+        }
+        account.proof_hash = *hash;
     } else {
         return print_usage();
     }

@@ -25,10 +25,18 @@ from tools.libraries import (
     SDL_SHA256,
     VULKAN_LOADER_SHA256,
     VULKAN_LOADER_VERSION,
+    LIBRARIES,
     fetch,
+    fetch_library,
     fetch_sdl,
 )
-from tools.toolchain import MACOS_OLDEST, Toolchain, read_compiler_version
+from tools.toolchain import (
+    MACOS_OLDEST,
+    Toolchain,
+    find_toolchain,
+    get_standard_library_args,
+    read_compiler_version,
+)
 
 
 @dataclass(frozen=True)
@@ -314,3 +322,28 @@ def read_pkgconfig(path: Path) -> dict[str, str]:
         elif match := re.match(r"^([\w.]+):(.*)$", line):
             fields[match.group(1)] = expand(match.group(2).strip())
     return fields
+
+
+def make_password_words() -> None:
+    """Make the word list that zxcvbn is compiled with, if it is missing. The program that
+    makes it runs on this machine, also when building for another system."""
+    library = next(each for each in LIBRARIES if each.name == "zxcvbn")
+    fetch_library(library)
+    header = library.dir / "dict-src.h"
+    if header.exists():
+        return
+    # On Windows, zxcvbn.c includes a header of its author's Visual Studio project.
+    (library.dir / "stdafx.h").touch()
+    program = library.dir / "dictgen"
+    toolchain = find_toolchain()
+    # It forgets to include <cstdint>, and LLVM's library has no strings of int.
+    text = (library.dir / "dict-generate.cpp").read_text(encoding="utf-8")
+    source = library.dir / "dictgen.cpp"
+    source.write_text(text.replace("basic_string<int>", "basic_string<char32_t>"), encoding="utf-8")
+    flags = ["-std=c++11", "-O2", "-w", "-stdlib=libc++", "-include", "cstdint"]
+    libraries = get_standard_library_args(toolchain, get_host_target())
+    run([str(toolchain.find_compiler("clang++")), *flags, "-o", str(program), str(source), *libraries])
+    words = sorted(str(file) for file in library.dir.glob("words-*.txt"))
+    unfinished = header.with_suffix(".new")
+    run([str(program), "-o", str(unfinished), *words])
+    unfinished.replace(header)

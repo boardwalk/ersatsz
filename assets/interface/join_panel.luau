@@ -63,6 +63,11 @@ local function send_login()
     password = ""
 end
 
+local function create_account()
+    host.request({ what = "create_account", password = password })
+    password = ""
+end
+
 local function create_character()
     host.request({ what = "join_new", name = called })
 end
@@ -152,6 +157,31 @@ local function make_login_page(): { ui.Node }
     }
 end
 
+local function make_create_page(): { ui.Node }
+    return {
+        ui.text({ `There's no account called {current.name} yet.` }),
+        ui.text({ "Type the password again to make it." }),
+        make_field_row(
+            "Password",
+            ui.field({
+                key = "again",
+                text = password,
+                secret = true,
+                disabled = current.busy,
+                on_edit = function(text: string)
+                    password = text
+                end,
+            })
+        ),
+        ui.row({
+            gap = 8,
+            enter_first = true,
+            ui.button({ "Create account", key = "go", disabled = current.busy, on_click = create_account }),
+            make_back_button(),
+        }),
+    }
+end
+
 local function make_characters_page(): { ui.Node }
     local rows: ui.ListProps = { max_height = 200 }
     for _, character in current.characters do
@@ -219,6 +249,8 @@ local function get_title(): string
         return `{current.account}'s characters`
     elseif current.page == "name" then
         return "New character"
+    elseif current.page == "create" then
+        return "New account"
     elseif current.page == "accounts" then
         return "Choose an account"
     elseif current.page == "device" then
@@ -237,6 +269,7 @@ local function make_view(): ui.Node
         then make_accounts_page()
         elseif current.page == "characters" then make_characters_page()
         elseif current.page == "name" then make_name_page()
+        elseif current.page == "create" then make_create_page()
         elseif current.page == "device" then make_device_page()
         else make_login_page()
     for _, row in rows do
@@ -278,6 +311,8 @@ function panel.update(joining: host.Joining?)
             password = ""
         elseif turned and joining.page == "name" then
             called = ""
+        elseif turned and joining.page == "create" then
+            password = ""
         end
         current = joining
         window.title = get_title()

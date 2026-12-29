@@ -461,6 +461,7 @@ Rules Host::get_rules() const {
 // Players' trails are updated once a second.
 void Host::finish_tick() {
     handle_rule_messages();
+    finish_password_changes();
     check_coming_scripts();
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
         if (!active->out_of_world) {
@@ -627,12 +628,26 @@ bool Host::has_permission(session::ClientId client, Seat seat, std::string_view 
     return account && account->has_flag(flag);
 }
 
-// Creates an account for an unknown name.
-// Repeated wrong proofs make others wait, but not the host's own player.
-void Host::handle(session::ClientId client, const Login& login) {
-    constexpr int kMostDenied = 5;
+void Host::limit_logins(const std::string& name) {
     constexpr double kFirstWait = 1.0; // seconds
     constexpr double kLongestWait = 60.0;
+    constexpr std::size_t kMostDelays = 10'000;
+    const double now = simulation_->get_world_time();
+    // Anyone can make up names.
+    if (login_delays_.size() >= kMostDelays) {
+        std::erase_if(login_delays_, [&](const auto& each) { return each.second.until < now; });
+    }
+    LoginDelay& delay = login_delays_[name];
+    delay.failures += 1;
+    if (delay.failures >= 2) {
+        const int doubled = static_cast<int>(std::min<std::uint64_t>(delay.failures - 2, 6));
+        delay.until = now + std::min(std::ldexp(kFirstWait, doubled), kLongestWait);
+    }
+}
+
+// A stranger gets the same answers for an unknown name as for a wrong password.
+void Host::handle(session::ClientId client, const Login& login) {
+    constexpr int kMostDenied = 5;
     ClientInfo& info = clients_[client];
     const auto deny = [&] {
         info.failed_logins += server_->is_trusted(client) ? 0 : 1;
@@ -650,41 +665,36 @@ void Host::handle(session::ClientId client, const Login& login) {
         deny();
         return;
     }
-    std::optional<account::Account> saved = load_account(*name);
+    const std::optional<account::Account> saved = load_account(*name);
     if (!saved && world_->store->get(account::make_key(*name))) {
         // A new account would overwrite it.
         logging::log_error(kLog, "could not read the saved account {}", *name);
         deny();
         return;
     }
-    account::Account account = std::move(saved).value_or(account::Account());
-    if (!account.name.empty()) {
-        const bool limited = !server_->is_trusted(client);
-        const double now = simulation_->get_world_time();
-        if (const auto delay = login_delays_.find(*name);
-            limited && delay != login_delays_.end() && now < delay->second.until) {
-            server_->send(client, LoginDenied{.seat = login.seat, .wait = true});
-            return;
-        }
-        if (!account::is_correct_proof(login.proof, account.proof_hash)) {
-            if (limited) {
-                LoginDelay& delay = login_delays_[*name];
-                delay.failures += 1;
-                if (delay.failures >= 2) {
-                    const int doubled =
-                        static_cast<int>(std::min<std::uint64_t>(delay.failures - 2, 6));
-                    delay.until = now + std::min(std::ldexp(kFirstWait, doubled), kLongestWait);
-                }
-            }
-            deny();
-            return;
-        }
-        login_delays_.erase(*name);
-    } else {
+    const bool trusted = server_->is_trusted(client);
+    if (const auto delay = login_delays_.find(*name);
+        !trusted && delay != login_delays_.end() &&
+        simulation_->get_world_time() < delay->second.until) {
+        server_->send(client, LoginDenied{.seat = login.seat, .wait = true});
+        return;
+    }
+    account::Account account = saved.value_or(account::Account());
+    if (!saved && trusted && login.create) {
         account.name = *name;
         account.proof_hash = account::hash_proof(login.proof);
         save_account(account);
+    } else if (!saved && trusted) {
+        server_->send(client, LoginDenied{.seat = login.seat, .is_unknown = true});
+        return;
+    } else if (!account::is_correct_proof(login.proof, account.proof_hash) || !saved) {
+        if (!trusted) {
+            limit_logins(*name);
+        }
+        deny();
+        return;
     }
+    login_delays_.erase(*name);
     server_->send(client, LoginAccepted{
                               .seat = login.seat,
                               .name = account.name,

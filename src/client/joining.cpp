@@ -1,5 +1,6 @@
 #include "client/joining.h"
 
+#include "account/password.h"
 #include "client/controls.h"
 #include "client/seat.h"
 #include "logging/logging.h"
@@ -13,6 +14,9 @@
 namespace client {
 
 namespace {
+
+// Servers do not tell which of the two is wrong.
+constexpr const char* kWrongLogin = "That's not the right name or password.";
 
 const logging::Tag kLog("client.joining");
 
@@ -121,6 +125,8 @@ void Joining::handle_request(const interface::Request& request) {
         log_in_with_saved(joiner, saved->name);
     } else if (const auto* login = std::get_if<interface::LogIn>(&request)) {
         start_login(joiner, *login);
+    } else if (const auto* create = std::get_if<interface::CreateAccount>(&request)) {
+        create_account(joiner, create->password);
     } else if (!joiner.account.empty()) {
         handle_account_request(joiner, request);
     }
@@ -144,9 +150,9 @@ void Joining::handle_message(const session::HostMessage& message) {
         accounts_received_ = true;
     } else if (const auto* in = std::get_if<game::LoginAccepted>(&message)) {
         account_flags_[in->seat] = in->flags;
-        handle_login_answer(in->seat, true, false);
+        handle_login_answer(in->seat, nullptr);
     } else if (const auto* denied = std::get_if<game::LoginDenied>(&message)) {
-        handle_login_answer(denied->seat, false, denied->wait);
+        handle_login_answer(denied->seat, denied);
     }
 }
 
@@ -187,7 +193,8 @@ bool Joining::can_interface_take(const SDL_Event& event) const {
         return true;
     }
     // Typing uses the keyboard, whatever they play with.
-    const bool typing = joiner_->page == Page::Login || joiner_->page == Page::Name;
+    const bool typing = joiner_->page == Page::Login || joiner_->page == Page::Create ||
+                        joiner_->page == Page::Name;
     const std::optional<Device> from = get_device(event);
     return from == joiner_->device || (typing && from == kKeyboard);
 }
@@ -200,8 +207,12 @@ void Joining::send_finished_proof() {
     }
     Joiner& joiner = *joiner_;
     if (joiner.pending_proof.is_ready()) {
-        send_login(joiner.seat, joiner.pending_name, joiner.pending_proof.take(), false,
-                   joiner.remember);
+        send_login({
+            .seat = joiner.seat,
+            .name = joiner.pending_name,
+            .proof = joiner.pending_proof.take(),
+            .remember = joiner.remember,
+        });
     }
 }
 
@@ -245,6 +256,8 @@ const char* Joining::get_page_name(Page page) {
         return "accounts";
     case Page::Login:
         return "login";
+    case Page::Create:
+        return "create";
     case Page::Characters:
         return "characters";
     case Page::Name:
@@ -289,9 +302,9 @@ session::Seat Joining::find_free_seat() const {
 
 // Returns whether the host accepted the login.
 bool Joining::log_in_and_wait(session::Seat seat, const std::string& name,
-                              const account::Proof& proof) {
+                              const account::Proof& proof, bool create) {
     login_answer_.reset();
-    send_login(seat, name, proof, false, false);
+    send_login({.seat = seat, .name = name, .proof = proof, .create = create});
     static_cast<void>(run_ticks_until([&] { return login_answer_.has_value(); }));
     login_attempt_.reset();
     return login_answer_.value_or(false);
@@ -303,7 +316,7 @@ Joining::LoginResult Joining::log_in_first_player(session::Seat seat, const std:
     const std::vector<user::SavedLogin> saved = user::load_logins(user_folder_, accounts_.realm);
     const auto kept = std::ranges::find(saved, name, &user::SavedLogin::name);
     if (kept != saved.end()) {
-        known = {.succeeded = log_in_and_wait(seat, name, kept->proof), .attempted = true};
+        known = {.succeeded = log_in_and_wait(seat, name, kept->proof, false), .attempted = true};
         // The host may refuse to look at a correct one for a while.
         if (!known.succeeded && !told_to_wait_) {
             user::remove_login(user_folder_, accounts_.realm, name);
@@ -314,7 +327,9 @@ Joining::LoginResult Joining::log_in_first_player(session::Seat seat, const std:
                                                     : std::nullopt;
     if (password) {
         const account::Proof proof = account::make_proof(accounts_.realm, name, *password);
-        known = {.succeeded = log_in_and_wait(seat, name, proof), .attempted = true};
+        // Here, starting with a new name is enough to ask for the account.
+        const bool is_strong = account::is_strong_password(*password, name);
+        known = {.succeeded = log_in_and_wait(seat, name, proof, is_strong), .attempted = true};
     }
     return known;
 }
@@ -339,13 +354,15 @@ void Joining::join_as_requested(const std::string& login) {
             open_page(joiner, Page::Login);
         }
         joiner.name = *name;
-        joiner.message = known.attempted ? "That's not the right password." : "";
+        joiner.message = known.attempted ? kWrongLogin : "";
     } else {
-        logging::log_error(
-            kLog, "{}",
-            known.attempted
-                ? "wrong password"
-                : "this world has accounts: give the password as a line on standard input");
+        const char* reason = "wrong name or password";
+        if (!known.attempted) {
+            reason = "this world has accounts: give the password as a line on standard input";
+        } else if (told_unknown_) {
+            reason = "there is no such account, and the password is too easy to guess to make it";
+        }
+        logging::log_error(kLog, "{}", reason);
     }
 }
 
@@ -491,7 +508,12 @@ void Joining::handle_refusal(const game::JoinRefused& refusal) {
 void Joining::log_in_with_saved(const Joiner& joiner, std::string_view name) {
     const auto saved_login = std::ranges::find(joiner.saved_logins, name, &user::SavedLogin::name);
     if (saved_login != joiner.saved_logins.end()) {
-        send_login(joiner.seat, saved_login->name, saved_login->proof, true, false);
+        send_login({
+            .seat = joiner.seat,
+            .name = saved_login->name,
+            .proof = saved_login->proof,
+            .was_saved = true,
+        });
     }
 }
 
@@ -508,6 +530,7 @@ void Joining::start_login(Joiner& joiner, const interface::LogIn& login) const {
         joiner.message.clear();
         joiner.remember = login.remember;
         joiner.pending_name = *name;
+        joiner.pending_password = login.password;
         joiner.pending_proof =
             work::start_task([realm = accounts_.realm, name = *name, password = login.password] {
                 return account::make_proof(realm, name, password);
@@ -515,20 +538,38 @@ void Joining::start_login(Joiner& joiner, const interface::LogIn& login) const {
     }
 }
 
-void Joining::send_login(session::Seat seat, const std::string& name, const account::Proof& proof,
-                         bool saved, bool remember) {
-    login_attempt_ = LoginAttempt{
-        .seat = seat,
-        .name = name,
-        .proof = proof,
-        .was_saved = saved,
-        .remember = remember,
-    };
-    state_.connection->ask(game::Login{.seat = seat, .name = name, .proof = proof});
+void Joining::create_account(Joiner& joiner, const std::string& password) {
+    if (joiner.page != Page::Create) {
+        return;
+    }
+    if (password != joiner.pending_password) {
+        joiner.message = "That's not the same password.";
+    } else {
+        joiner.message.clear();
+        send_login({
+            .seat = joiner.seat,
+            .name = joiner.pending_name,
+            .proof = joiner.proof,
+            .remember = joiner.remember,
+            .create = true,
+        });
+    }
+}
+
+void Joining::send_login(const LoginAttempt& attempt) {
+    login_attempt_ = attempt;
+    state_.connection->ask(game::Login{
+        .seat = attempt.seat,
+        .name = attempt.name,
+        .proof = attempt.proof,
+        .create = attempt.create,
+    });
     process_messages_(true);
 }
 
-void Joining::handle_login_answer(session::Seat seat, bool accepted, bool wait) {
+void Joining::handle_login_answer(session::Seat seat, const game::LoginDenied* denied) {
+    const bool accepted = denied == nullptr;
+    const bool wait = denied != nullptr && denied->wait;
     if (!login_attempt_ || login_attempt_->seat != seat) {
         return;
     }
@@ -536,6 +577,7 @@ void Joining::handle_login_answer(session::Seat seat, bool accepted, bool wait) 
     login_attempt_.reset();
     login_answer_ = accepted;
     told_to_wait_ = wait;
+    told_unknown_ = denied != nullptr && denied->is_unknown;
     if (!joiner_ || joiner_->seat != seat) {
         return;
     }
@@ -545,12 +587,29 @@ void Joining::handle_login_answer(session::Seat seat, bool accepted, bool wait) 
             user::save_login(user_folder_, accounts_.realm, attempt.name, attempt.proof);
         }
         joiner.account = attempt.name;
+        joiner.pending_password.clear();
+        if (joiner.page == Page::Create) {
+            // Going back from the characters leads to the login.
+            joiner.page = Page::Login;
+            joiner.previous_pages.pop_back();
+        }
         if (joiner.page != Page::Characters) {
             open_page(joiner, Page::Characters);
         }
         joiner.message.clear();
         joiner.characters.clear();
         ask_for_characters(joiner);
+        return;
+    }
+    if (told_unknown_ && !attempt.was_saved) {
+        if (!account::is_strong_password(joiner.pending_password, attempt.name)) {
+            joiner.message =
+                "No account called " + attempt.name + ". A new one needs a stronger password.";
+            return;
+        }
+        joiner.proof = attempt.proof;
+        joiner.name = attempt.name;
+        open_page(joiner, Page::Create);
         return;
     }
     if (attempt.was_saved && !wait) {
@@ -573,7 +632,7 @@ void Joining::handle_login_answer(session::Seat seat, bool accepted, bool wait) 
         return;
     }
     joiner.message = attempt.was_saved ? "The saved password is no longer right. Type the new one."
-                                       : "That's not the right password.";
+                                       : kWrongLogin;
 }
 
 } // namespace client

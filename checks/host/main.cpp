@@ -741,6 +741,7 @@ struct Answered {
     std::optional<game::LoginAccepted> logged_in;
     int denied = 0;
     int waits = 0;
+    bool unknown = false;
     std::optional<game::AccountsInfo> accounts;
 };
 
@@ -767,6 +768,7 @@ Answered ask(session::Server& host, session::Link& link, std::vector<session::Cl
         } else if (const auto* denied = std::get_if<game::LoginDenied>(&each)) {
             all.denied += 1;
             all.waits += denied->wait ? 1 : 0;
+            all.unknown = denied->is_unknown;
         } else if (const auto* accounts = std::get_if<game::AccountsInfo>(&each)) {
             all.accounts = *accounts;
         }
@@ -855,13 +857,20 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
         ann = account::make_proof(realm, "ann", "a password of ann's");
         // The host only compares proofs, so any will do.
         const account::Proof bob{7, 7, 7};
+        const Answered unknown = ask(
+            host, *one, {game::Login{.seat = {1}, .name = "Ann", .proof = ann, .create = true}});
+        const Answered asked =
+            ask(host, *host.get_link(), {game::Login{.seat = {1}, .name = "ann", .proof = ann}});
+        expect(unknown.denied == 1 && !unknown.unknown && asked.denied == 1 && asked.unknown,
+               "only the host's own player is told of an unknown name, and can create an account");
+        hostcheck::create_account(host, "ann", ann);
+        hostcheck::create_account(host, "bob", bob);
         const Answered made =
             ask(host, *one, {game::Login{.seat = {1}, .name = "Ann", .proof = ann}});
         expect(made.logged_in && made.logged_in->name == "ann" &&
                    made.logged_in->seat == session::Seat{1} &&
-                   ask(host, *two, {game::Login{.seat = {1}, .name = "x", .proof = bob}}).denied ==
-                       1,
-               "an unknown name creates an account, and an invalid name is refused");
+                   ask(host, *two, {game::Login{.seat = {1}, .name = "x"}}).denied == 1,
+               "a client logs in to its account, and an invalid name is refused");
         const Answered joined = ask(host, *one,
                                     {
                                         game::Join{.seat = {1}, .character = {}, .name = "Ann"},
@@ -930,13 +939,14 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
         expect(host.get_simulation().get_character(who).modes == 0,
                "an account without permission cannot fly");
         // The host's own player also logs in, and is no admin either.
-        const Answered own = ask(host, *host.get_link(),
-                                 {
-                                     game::Join{.seat = {1}, .character = {}, .name = "Cat"},
-                                     game::Login{.seat = {1}, .name = "cat", .proof = {3}},
-                                     game::Join{.seat = {1}, .character = {}, .name = "Cat"},
-                                     game::SetMode{.seat = {1}, .mode = sim::kFlying, .on = true},
-                                 });
+        const Answered own =
+            ask(host, *host.get_link(),
+                {
+                    game::Join{.seat = {1}, .character = {}, .name = "Cat"},
+                    game::Login{.seat = {1}, .name = "cat", .proof = {3}, .create = true},
+                    game::Join{.seat = {1}, .character = {}, .name = "Cat"},
+                    game::SetMode{.seat = {1}, .mode = sim::kFlying, .on = true},
+                });
         expect(own.refused == 1 && own.logged_in && own.welcomes.size() == 1 &&
                    host.get_simulation().get_character(own.welcomes.front().character).modes == 0,
                "a player on the host itself logs in too, and cannot fly without permission");

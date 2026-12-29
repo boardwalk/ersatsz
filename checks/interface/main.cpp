@@ -542,6 +542,15 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     expect(main.get_error().empty() && login != nullptr && login->password == "again" &&
                login->remember,
            "logging in with the box ticked saves the login");
+    drawn = at_page("create", "", false, "", "ann");
+    type("again");
+    key("tab");
+    static_cast<void>(select());
+    requests = main.take_requests();
+    expect(main.get_error().empty() &&
+               get_only_request<interface::CreateAccount>(requests) != nullptr &&
+               get_only_request<interface::CreateAccount>(requests)->password == "again",
+           "creating an account sends the password that was typed again");
     drawn = at_page("login", "", true, "", "ann");
     static_cast<void>(select());
     go_back();

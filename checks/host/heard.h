@@ -75,8 +75,19 @@ struct Heard {
 
 // The host only compares proofs, so any will do here.
 [[nodiscard]] inline bool log_in(session::Server& host, session::Seat seat, const char* name) {
-    return send_request(host, game::Login{.seat = seat, .name = name, .proof = {1, 2, 3}})
+    return send_request(host,
+                        game::Login{.seat = seat, .name = name, .proof = {1, 2, 3}, .create = true})
                .logged_in == 1;
+}
+
+// Makes an account for a client on another machine, as only the host's own player can.
+inline void create_account(session::Server& host, const char* name,
+                           const account::Proof& proof = {1, 2, 3}) {
+    constexpr session::Seat kSpare{99};
+    host.get_link()->to_host.emplace_back(
+        game::Login{.seat = kSpare, .name = name, .proof = proof, .create = true});
+    host.get_link()->to_host.emplace_back(game::Leave{.seat = kSpare});
+    host.receive_messages();
 }
 
 } // namespace hostcheck

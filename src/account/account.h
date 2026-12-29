@@ -10,9 +10,8 @@
 #include <string_view>
 #include <vector>
 
-// Accounts on a host. The password never leaves the player's machine, and the
-// host stores only a hash of the proof that is sent instead. docs/accounts.md
-// explains this.
+// Accounts on a host, which saves only a hash of the proof that players log in with.
+// docs/accounts.md explains this.
 namespace account {
 
 // A random number that each host makes with its world.
@@ -34,8 +33,7 @@ using ProofHash = std::array<std::uint8_t, 32>;
 // Includes the host's key, so that a fake host cannot use the proofs it gets.
 [[nodiscard]] Realm make_client_realm(const Realm& realm, const HostKey& host);
 
-// Slow on purpose: about 0.1 seconds and 32 MB. `realm` is from
-// make_client_realm().
+// Slow on purpose: about 0.1 seconds and 32 MB. `realm` is from make_client_realm().
 [[nodiscard]] Proof make_proof(const Realm& realm, std::string_view name,
                                std::string_view password);
 
@@ -68,6 +66,8 @@ constexpr std::string_view kHostKeyKey = "world/host_key";
 [[nodiscard]] std::string make_key(std::string_view name);
 
 constexpr std::string_view kAdmin = "admin";
+// Only to create accounts and set passwords.
+constexpr std::string_view kAccounts = "accounts";
 
 // Adds or removes a flag. Returns false for one to add that means nothing.
 [[nodiscard]] bool set_flag(Account& account, std::string_view flag, bool on);

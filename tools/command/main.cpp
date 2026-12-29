@@ -27,6 +27,8 @@
 #include <exception>
 #include <expected>
 #include <filesystem>
+#include <iostream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <print>
@@ -206,10 +208,17 @@ int run(std::string_view place, const std::string& name, std::string_view text) 
 int main(int argc, char** argv) {
     try {
         if (argc != 4) {
-            std::println(stderr, "usage: ersatsz-command HOST[:PORT] ACCOUNT COMMAND");
+            std::println(stderr, "usage: ersatsz-command HOST[:PORT] ACCOUNT COMMAND\n       "
+                                 "COMMAND can be -, to read it from standard input");
             return 2;
         }
-        return run(argv[1], argv[2], argv[3]);
+        // The arguments of a program can be seen by others, so a password must not be there.
+        std::string command = argv[3];
+        if (command == "-") {
+            command.assign(std::istreambuf_iterator<char>(std::cin),
+                           std::istreambuf_iterator<char>());
+        }
+        return run(argv[1], argv[2], command);
     } catch (const std::exception& error) {
         // std::println could throw.
         std::fputs("ersatsz-command: ", stderr);

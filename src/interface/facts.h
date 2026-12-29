@@ -37,7 +37,7 @@ struct Joining {
     std::string device;
     // A message for the player, if any.
     std::string told;
-    // "device", "accounts", "login", "characters" or "name".
+    // "device", "accounts", "login", "create", "characters" or "name".
     std::string page;
     // Waiting for the host.
     bool busy = false;

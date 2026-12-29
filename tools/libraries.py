@@ -187,6 +187,20 @@ LIBRARIES = [
         include_dirs=("src",),
         public_include_dirs=("src",),
     ),
+    # Estimates how easy a password is to guess: a C version of Dropbox's zxcvbn. Its list
+    # of words is made from text files (make_password_words in tools/library_builds.py).
+    Library(
+        name="zxcvbn",
+        version="2.5",
+        sha256="77d6c6ecb35952a8d8ce7f736b7a2bf466275c48210e309b73782d6b7e84dffd",
+        url="https://github.com/tsyrogit/zxcvbn-c/archive/refs/tags/v{version}.tar.gz",
+        archive_dir="zxcvbn-c-{version}",
+        marker="zxcvbn.h",
+        licence="LICENSE.txt",
+        sources=("zxcvbn.c",),
+        include_dirs=(".",),
+        public_include_dirs=(".",),
+    ),
     # Compression for the network: Zstandard. With a dictionary of typical messages,
     # even a packet of a hundred bytes gets smaller. Only the compressor and
     # decompressor are built, without the old formats, the dictionary builder, the tools

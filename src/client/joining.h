@@ -71,7 +71,7 @@ public:
 
 private:
     // The pages of the join window (interface::Joining).
-    enum class Page : std::uint8_t { Device, Accounts, Login, Characters, Name };
+    enum class Page : std::uint8_t { Device, Accounts, Login, Create, Characters, Name };
 
     // A player who is logging in or choosing a character.
     struct Joiner {
@@ -84,6 +84,9 @@ private:
         std::string name;
         work::Task<account::Proof> pending_proof;
         std::string pending_name;
+        std::string pending_password;
+        // From a login with an unknown name, for the page that creates it.
+        account::Proof proof{};
         bool remember = false;
         std::vector<user::SavedLogin> saved_logins;
         std::vector<game::CharacterInfo> characters;
@@ -102,6 +105,7 @@ private:
         account::Proof proof{};
         bool was_saved = false;
         bool remember = false;
+        bool create = false;
     };
 
     [[nodiscard]] static const char* get_page_name(Page page);
@@ -111,7 +115,7 @@ private:
     template <typename Done> bool run_ticks_until(Done done);
     [[nodiscard]] session::Seat find_free_seat() const;
     [[nodiscard]] bool log_in_and_wait(session::Seat seat, const std::string& name,
-                                       const account::Proof& proof);
+                                       const account::Proof& proof, bool create);
     [[nodiscard]] LoginResult log_in_first_player(session::Seat seat, const std::string& name);
     void join_as_requested(const std::string& login);
     void join_first_player(session::Seat seat, const std::string& account_name);
@@ -129,9 +133,10 @@ private:
 
     void log_in_with_saved(const Joiner& joiner, std::string_view name);
     void start_login(Joiner& joiner, const interface::LogIn& login) const;
-    void send_login(session::Seat seat, const std::string& name, const account::Proof& proof,
-                    bool saved, bool remember);
-    void handle_login_answer(session::Seat seat, bool accepted, bool wait);
+    void create_account(Joiner& joiner, const std::string& password);
+    void send_login(const LoginAttempt& attempt);
+    // `denied` is null if the host accepted it.
+    void handle_login_answer(session::Seat seat, const game::LoginDenied* denied);
 
     StageState& state_;
     PlayerSetup player_setup_;
@@ -149,6 +154,7 @@ private:
     std::optional<bool> login_answer_;
     // The host limits how often it checks passwords.
     bool told_to_wait_ = false;
+    bool told_unknown_ = false;
     std::optional<std::vector<game::CharacterInfo>> received_characters_;
     std::string refusal_message_;
     bool finished_ = false;

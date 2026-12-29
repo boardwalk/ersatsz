@@ -4,6 +4,7 @@
 #include "common/scripts.h"
 #include "far.h"
 #include "game/host.h"
+#include "heard.h"
 #include "session/lag.h"
 #include "session/server.h"
 #include "timing/tick_rate.h"
@@ -38,6 +39,7 @@ void check_tick_rate_changed(const std::shared_ptr<const land::MapLand>& map,
                                                  script::read_scripts);
         game::Host& changing = *game;
         session::Server host(std::move(game));
+        hostcheck::create_account(host, "ann");
         Far far(host, {.delay = 3, .jitter = 1, .loss = 0.05F, .seed = 3});
         std::deque<session::ClientMessage>& asks = far.lag.get_link()->to_host;
         asks.emplace_back(game::Login{.seat = {1}, .name = "ann", .proof = {1, 2, 3}});

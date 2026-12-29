@@ -162,7 +162,7 @@ std::string make_key(std::string_view name) {
 }
 
 bool set_flag(Account& account, std::string_view flag, bool on) {
-    if (on && flag != kAdmin) {
+    if (on && flag != kAdmin && flag != kAccounts) {
         return false;
     }
     std::erase(account.flags, flag);

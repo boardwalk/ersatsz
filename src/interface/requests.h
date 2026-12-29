@@ -125,6 +125,11 @@ struct LogIn {
     std::string password;
     bool remember = false;
 };
+// Makes the account that was not there, if this is the password typed before.
+struct CreateAccount {
+    static constexpr std::string_view kWhat = "create_account";
+    std::string password;
+};
 // `character` is its number.
 struct Join {
     static constexpr std::string_view kWhat = "join";
@@ -166,6 +171,9 @@ template <typename Fields> void describe(Fields& fields, LogIn& asked) {
     fields("password", asked.password);
     fields("remember", asked.remember);
 }
+template <typename Fields> void describe(Fields& fields, CreateAccount& asked) {
+    fields("password", asked.password);
+}
 template <typename Fields> void describe(Fields& fields, Join& asked) {
     fields("character", asked.character);
 }
@@ -198,8 +206,8 @@ template <typename Fields> void describe(Fields& fields, ResetControls& asked) {
 }
 using Request =
     std::variant<Play, Quit, LeaveGame, HostServer, Connect, Cancel, AddPlayer, ShowLoginPage,
-                 UseSavedLogin, LogIn, Join, ShowNamePage, JoinNew, GoBack, StayOut, ShowControls,
-                 CloseControls, Bind, StopBinding, SetWay, Unbind, ResetControl, ResetControls,
-                 SwapSticks, UseObject, DropObject, CloseInventory>;
+                 UseSavedLogin, LogIn, CreateAccount, Join, ShowNamePage, JoinNew, GoBack, StayOut,
+                 ShowControls, CloseControls, Bind, StopBinding, SetWay, Unbind, ResetControl,
+                 ResetControls, SwapSticks, UseObject, DropObject, CloseInventory>;
 
 } // namespace interface

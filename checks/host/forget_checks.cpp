@@ -300,7 +300,7 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
     }
     const bool is_new = host.get_simulation().get_tick() == timing::Tick{};
     host.get_link()->to_host.emplace_back(
-        game::Login{.seat = {1}, .name = "ann", .proof = {1, 2, 3}});
+        game::Login{.seat = {1}, .name = "ann", .proof = {1, 2, 3}, .create = true});
     host.get_link()->to_host.emplace_back(game::Join{
         .seat = {1},
         .character = is_new ? std::nullopt : std::optional<sim::CharacterId>({1}),

@@ -176,6 +176,8 @@ private:
     [[nodiscard]] bool has_permission(session::ClientId client, Seat seat,
                                       std::string_view flag) const;
     void save_account(const account::Account& account);
+    // Makes others wait after repeated wrong proofs, but not the host's own player.
+    void limit_logins(const std::string& name);
     using CommandResult = std::expected<record::Value, std::string>;
     // One for each type of message, or handle_message does not compile.
     void handle(session::ClientId client, const ListCharacters& list);
@@ -196,6 +198,23 @@ private:
     [[nodiscard]] CommandResult run_command(const ReloadScripts& reload);
     [[nodiscard]] CommandResult run_command(const SetFlag& set);
     [[nodiscard]] CommandResult run_command(const RemoveFlag& remove);
+    void send_command_answer(session::ClientId client, Seat seat, std::uint32_t number,
+                             const CommandResult& result);
+    // A command that is answered once the password is hashed on another thread.
+    struct PasswordChange {
+        session::ClientId client;
+        Seat seat;
+        std::uint32_t number = 0;
+        std::string name;
+        bool is_new = false;
+        bool by_admin = false;
+        work::Task<std::optional<account::ProofHash>> hash;
+    };
+    [[nodiscard]] std::optional<std::string>
+    check_password_change(const PasswordChange& change) const;
+    [[nodiscard]] std::optional<std::string> start_password_change(PasswordChange change,
+                                                                   const std::string& password);
+    void finish_password_changes();
     [[nodiscard]] CommandResult update_flag(const std::string& name, const std::string& flag,
                                             bool on);
     [[nodiscard]] sim::CharacterId get_new_number() const;
@@ -332,6 +351,7 @@ private:
     std::uint32_t send_rate_ = session::kDefaultSendRate;
     physics::Runtime runtime_;
     std::map<std::string, LoginDelay, std::less<>> login_delays_;
+    std::vector<PasswordChange> password_changes_;
     std::unique_ptr<ColumnStore> columns_;
     std::unique_ptr<sim::Simulation> simulation_;
     // In the order they joined.

@@ -1,5 +1,6 @@
 #include "crash_checks.h"
 #include "common/scripts.h"
+#include "heard.h"
 
 #include "far.h"
 #include "older_world.h"
@@ -29,7 +30,7 @@ namespace {
 // Joins on seat 1 of the host's own client, which follows the simulation.
 void join(session::Server& host) {
     host.get_link()->to_host.emplace_back(
-        game::Login{.seat = {1}, .name = "ann", .proof = {1, 2, 3}});
+        game::Login{.seat = {1}, .name = "ann", .proof = {1, 2, 3}, .create = true});
     host.get_link()->to_host.emplace_back(session::Follow{});
     host.get_link()->to_host.emplace_back(game::Join{.seat = {1}, .character = {}, .name = "Ann"});
     host.run_tick();
@@ -111,6 +112,7 @@ void check_world_time(const std::shared_ptr<const land::MapLand>& map,
     const double time = host.get_simulation().get_world_time();
     expect(*closed_at == 1.5 && time >= *closed_at + kHour && time < *closed_at + (2 * kHour),
            "the time of a world goes on while it is closed, also with another tick rate");
+    hostcheck::create_account(host, "ann");
     Far far(host, {.delay = 3, .jitter = 1, .loss = 0.05F, .seed = 4});
     far.lag.get_link()->to_host.emplace_back(
         game::Login{.seat = {1}, .name = "ann", .proof = {1, 2, 3}});

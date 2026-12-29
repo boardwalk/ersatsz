@@ -22,7 +22,7 @@ With no options it opens a window and starts at the menu. "The user's folder" be
 - `--character NAME`: with `--login`, the character to play. A new one is created if the account has none of that name. The default is the account's first character, or a new one named after the account.
 - `--away D,J,L`: simulate a remote host. Messages take D milliseconds each way, plus up to J more at random, and L percent of those that may be lost are lost. The readout shows how far ahead the client is predicting.
 
-A saved world has accounts. An account is created the first time a name logs in, and each account can only play its own characters. Passwords never leave the machine: the server gets a proof derived from the password, which is saved in `logins.txt` if the player asks for that.
+A saved world has accounts, and each account can only play its own characters. On your own world, the login page makes a new account if the name is unknown. On a server, an admin has to make it ([accounts.md](accounts.md)). When you log in, the password never leaves the machine: the server gets a proof derived from it, which is saved in `logins.txt` if the player asks for that.
 
 When joining a server, the user's folder (or the one given with `--keep`) holds this machine's key (`identity.key`) and the keys of the servers it has met (`hosts.txt`). A server whose key has changed is refused.
 
