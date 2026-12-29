@@ -16,11 +16,10 @@ namespace script {
 namespace {
 
 // Left out are those with which a script could keep something between calls, such as
-// setfenv, and gcinfo, which returns the memory in use.
-constexpr std::array<std::string_view, 17> kFunctionNames = {
-    "assert",       "error",    "getmetatable", "ipairs", "next",   "pairs",
-    "pcall",        "rawequal", "rawget",       "rawlen", "rawset", "select",
-    "setmetatable", "tonumber", "tostring",     "type",   "typeof",
+// setfenv, or call our functions on the wrong value, such as getmetatable.
+constexpr std::array<std::string_view, 16> kFunctionNames = {
+    "assert", "error",  "ipairs", "next",         "pairs",    "pcall",    "rawequal", "rawget",
+    "rawlen", "rawset", "select", "setmetatable", "tonumber", "tostring", "type",     "typeof",
 };
 constexpr std::array<std::string_view, 13> kTableNames = {
     "clear",    "clone", "concat", "create", "find", "freeze", "insert",

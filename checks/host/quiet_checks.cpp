@@ -33,7 +33,7 @@ void check_quiet_ticks() {
         world::Surface::Stone, world::Side::East));
     level.start = world::make_position(base + world::Cell(4, 0, 10));
     session::Server host(
-        game::create_host(std::move(level), std::nullopt, nullptr, check::get_scripts(), false));
+        game::create_host(std::move(level), std::nullopt, check::get_scripts(), false));
     Follower mine(host);
     static_cast<void>(
         send_request(host, game::Join{.seat = {1}, .character = std::nullopt, .name = {}}));

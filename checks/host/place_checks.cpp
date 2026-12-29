@@ -87,7 +87,7 @@ private:
 
 void check_planner(const std::shared_ptr<const land::MapLand>& map) {
     const std::optional<game::OpenedWorld> opened = game::open_world(
-        *map, {.start = std::nullopt, .save_folder = std::nullopt, .block = 4, .levels = 11});
+        map, {.start = std::nullopt, .save_folder = std::nullopt, .block = 4, .levels = 11});
     if (!opened || !opened->level.land) {
         expect(false, "the check has land for a planner to use");
         return;
@@ -155,14 +155,14 @@ void check_saved_places(game::OpenedWorld again, const Placements& placements) {
 // in and come out. Returns the places.
 Placements check_player_progress(const std::shared_ptr<const land::MapLand>& map,
                                  const game::WorldSetup& setup) {
-    std::optional<game::OpenedWorld> opened = game::open_world(*map, setup);
+    std::optional<game::OpenedWorld> opened = game::open_world(map, setup);
     if (!opened) {
         expect(false, "a world is created, for a player to finish places in");
         return {};
     }
     make_admin(*opened->state.store, "ann");
     const world::Land land = opened->level.land.value_or(world::Land());
-    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
+    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
                                            check::get_scripts(), false));
     Follower follower(host);
     Placements places;
@@ -232,7 +232,7 @@ void check_places(const std::shared_ptr<const land::MapLand>& map,
         .levels = 11,
     };
     const Placements places = check_player_progress(map, setup);
-    if (std::optional<game::OpenedWorld> again = game::open_world(*map, setup)) {
+    if (std::optional<game::OpenedWorld> again = game::open_world(map, setup)) {
         check_saved_places(std::move(*again), places);
     } else {
         expect(false, "the world is opened again after a player finished a place");
@@ -248,14 +248,14 @@ void check_place_range(const std::shared_ptr<const land::MapLand>& map) {
         .block = 4,
         .levels = 11,
     };
-    std::optional<game::OpenedWorld> opened = game::open_world(*map, setup);
+    std::optional<game::OpenedWorld> opened = game::open_world(map, setup);
     if (!opened) {
         expect(false, "a world is created, for a player to go near places and away from them");
         return;
     }
     const world::Position start = opened->level.start;
     const world::Land land = opened->level.land.value_or(world::Land());
-    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
+    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
                                            check::get_scripts(), false));
     Follower follower(host);
     Placements shown;

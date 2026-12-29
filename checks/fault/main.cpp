@@ -184,7 +184,7 @@ void check_kept_state(const check::Folder& folder) {
             .way = "the metatable of objects",
             .source = "return { step = function(self)\n"
                       "    (getmetatable(self) :: any).count = 1 end }\n",
-            .said = kReadOnly,
+            .said = "attempt to call a nil value",
         },
         {
             .way = "a variable of the file",

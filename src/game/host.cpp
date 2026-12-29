@@ -280,8 +280,8 @@ world::Cell choose_start_cell(const land::MapLand& map, std::uint64_t number, in
 
 } // namespace
 
-std::optional<OpenedWorld> open_world(const land::MapLand& map, const WorldSetup& setup,
-                                      bool* already_open) {
+std::optional<OpenedWorld> open_world(std::shared_ptr<const land::MapLand> map,
+                                      const WorldSetup& setup, bool* already_open) {
     WorldState state;
     state.places = std::make_unique<places::Places>();
     state.start = setup.start;
@@ -295,8 +295,8 @@ std::optional<OpenedWorld> open_world(const land::MapLand& map, const WorldSetup
             return std::nullopt;
         }
     }
-    world::Level level = land::make_map_level(map, setup.start.value_or(kWorldStart), kLandReach,
-                                              setup.block, setup.levels);
+    world::Level level = land::make_map_level(std::move(map), setup.start.value_or(kWorldStart),
+                                              kLandReach, setup.block, setup.levels);
     if (!level.land) {
         return std::nullopt;
     }
@@ -366,12 +366,10 @@ private:
     places::Places& places_;
 };
 
-Host::Host(world::Level level, std::optional<WorldState> world,
-           std::shared_ptr<const land::MapLand> map, script::SharedScripts scripts, bool bot,
-           Recipe recipe, ScriptSource script_source)
-    : map_(std::move(map)), level_(std::move(level)), recipe_(std::move(recipe)),
-      scripts_(std::move(scripts)), client_scripts_(choose_client_scripts(*scripts_)),
-      script_source_(std::move(script_source)),
+Host::Host(world::Level level, std::optional<WorldState> world, script::SharedScripts scripts,
+           bool bot, Recipe recipe, ScriptSource script_source)
+    : level_(std::move(level)), recipe_(std::move(recipe)), scripts_(std::move(scripts)),
+      client_scripts_(choose_client_scripts(*scripts_)), script_source_(std::move(script_source)),
       shared_places_(std::make_shared<SharedPlaces>(script::Version(), scripts_,
                                                     level_.land.value_or(world::Land{}))),
       dungeons_(shared_places_->find_dungeons({})), world_(std::move(world)), bot_(bot),
@@ -1016,7 +1014,7 @@ void Host::choose_start(ActivePlayer& active) {
     const std::optional<world::Cell> preferred = world_->start;
     for (int attempt = 0; attempt < kMaxStartAttempts; ++attempt) {
         const world::Cell from =
-            preferred.value_or(choose_start_cell(*map_, player.number.value, attempt));
+            preferred.value_or(choose_start_cell(*level_.land->map, player.number.value, attempt));
         const std::int32_t ground =
             land::get_ground_height(*level_.land, world::make_position({from.x, 0, from.z}));
         player.start = world::make_position(
@@ -1185,12 +1183,10 @@ void Host::update_trail(ActivePlayer& active) {
 }
 
 std::unique_ptr<session::Game> create_host(world::Level level, std::optional<WorldState> world,
-                                           std::shared_ptr<const land::MapLand> map,
                                            script::SharedScripts scripts, bool bot, Recipe recipe,
                                            ScriptSource script_source) {
-    return std::make_unique<Host>(std::move(level), std::move(world), std::move(map),
-                                  std::move(scripts), bot, std::move(recipe),
-                                  std::move(script_source));
+    return std::make_unique<Host>(std::move(level), std::move(world), std::move(scripts), bot,
+                                  std::move(recipe), std::move(script_source));
 }
 
 } // namespace game

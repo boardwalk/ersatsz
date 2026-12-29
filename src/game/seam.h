@@ -2,7 +2,6 @@
 
 #include "game/follower_world.h"
 #include "game/messages.h"
-#include "land/map_land.h"
 #include "session/messages.h"
 
 #include <memory>
@@ -45,13 +44,12 @@ class MessageRestorer {
 public:
     explicit MessageRestorer(std::string map_path);
 
-    // Returns false if it cannot be rebuilt.
+    // Returns false if it cannot be rebuilt, or is a second world.
     [[nodiscard]] bool restore(session::HostMessage& message);
 
 private:
     std::string map_path_;
-    // Read by the level's land.
-    std::shared_ptr<const land::MapLand> map_;
+    bool has_world_ = false;
 };
 
 } // namespace game

@@ -24,7 +24,7 @@ using check::expect;
 void check_tick_rate_changed(const std::shared_ptr<const land::MapLand>& map,
                              const std::filesystem::path& folder) {
     const auto open = [&] {
-        return game::open_world(*map,
+        return game::open_world(map,
                                 {.start = {}, .save_folder = folder, .block = 4, .levels = 11});
     };
     std::optional<game::OpenedWorld> opened = open();
@@ -34,7 +34,7 @@ void check_tick_rate_changed(const std::shared_ptr<const land::MapLand>& map,
     }
     {
         auto game = std::make_unique<game::Host>(std::move(opened->level), std::move(opened->state),
-                                                 map, check::get_scripts(), false, game::Recipe(),
+                                                 check::get_scripts(), false, game::Recipe(),
                                                  script::read_scripts);
         game::Host& changing = *game;
         session::Server host(std::move(game));

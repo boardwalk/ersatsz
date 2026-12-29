@@ -36,14 +36,8 @@ struct Recipe {
 [[nodiscard]] Recipe make_trial_land_recipe(int levels);
 [[nodiscard]] Recipe make_world_recipe(bool level, world::Cell start, int block, int levels);
 
-// `map` must live as long as the level, whose land reads from it.
-struct Level {
-    world::Level level;
-    std::shared_ptr<const land::MapLand> map;
-};
-
 // Returns nothing if the recipe is invalid or the map cannot be read.
-[[nodiscard]] std::optional<Level> make_level(const Recipe& recipe, const std::string& map_path,
-                                              const script::SharedScripts& scripts);
+[[nodiscard]] std::optional<world::Level>
+make_level(const Recipe& recipe, const std::string& map_path, const script::SharedScripts& scripts);
 
 } // namespace game

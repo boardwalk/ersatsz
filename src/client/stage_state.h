@@ -31,8 +31,6 @@ struct StageState {
     // Input is ignored, and players come from the recording.
     bool replayed;
     DebugView debug_view = DebugView::Off;
-    // Declared first so it is destroyed last: other threads may still be
-    // building land from the host's map.
     std::unique_ptr<HostConnection> connection;
     // These two come from the host.
     world::Level level;

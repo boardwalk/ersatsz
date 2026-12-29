@@ -702,13 +702,13 @@ void check_beds() {
 }
 
 void check_map_beds() {
-    const land::MapLand bedded(make_steep_map(true));
+    const auto bedded = std::make_shared<const land::MapLand>(make_steep_map(true));
     const land::MapLand plain(make_steep_map(false));
     land::Map buried_map = make_steep_map(true);
     std::ranges::fill(buried_map.sediment, std::uint8_t{255});
     const land::MapLand buried(std::move(buried_map));
-    const world::Cell corner = get_water_cell(bedded.get_map(), 20, 30);
-    const std::int32_t square = land::get_square_size(bedded.get_map());
+    const world::Cell corner = get_water_cell(bedded->get_map(), 20, 30);
+    const std::int32_t square = land::get_square_size(bedded->get_map());
 
     std::int32_t highest_wall = 0;
     world::Cell wall = corner;
@@ -717,8 +717,8 @@ void check_map_beds() {
     for (std::int32_t step = 0; step < 6000; ++step) {
         const world::Cell at(corner.x + (square / 2) - 3000 + step, 0,
                              corner.z + (square / 3) + (step / 3));
-        const land::MapLand::Ground here = bedded.get_ground(at.x, at.z, 1);
-        const land::MapLand::Ground next = bedded.get_ground(at.x + 1, at.z, 1);
+        const land::MapLand::Ground here = bedded->get_ground(at.x, at.z, 1);
+        const land::MapLand::Ground next = bedded->get_ground(at.x + 1, at.z, 1);
         smooth_same = smooth_same && here.smooth == plain.get_height(at.x, at.z, 1);
         no_walls_buried = no_walls_buried && buried.get_height(at.x, at.z, 1) == here.smooth;
         if (std::abs(next.top - here.top) > highest_wall) {
@@ -732,7 +732,7 @@ void check_map_beds() {
 
     const world::Land land = {
         .center = wall,
-        .map = &bedded,
+        .map = bedded,
         .reach = 192,
         .block_size = 2,
         .levels = 13,
@@ -1285,11 +1285,11 @@ FacesFound check_faces(const world::Land& land, const land::LandFaces& faces, st
 }
 
 void check_ground_surface() {
-    const land::MapLand bedded(make_steep_map(true));
-    const world::Cell wall = find_highest_wall(bedded);
+    const auto bedded = std::make_shared<const land::MapLand>(make_steep_map(true));
+    const world::Cell wall = find_highest_wall(*bedded);
     const world::Land land = {
         .center = wall,
-        .map = &bedded,
+        .map = bedded,
         .reach = 768,
         .block_size = 4,
         .levels = 11,
@@ -1339,11 +1339,11 @@ void check_ground_surface() {
 }
 
 void check_map_level() {
-    const land::MapLand hills(make_hilly_map());
-    const land::Map& map = hills.get_map();
+    const auto hills = std::make_shared<const land::MapLand>(make_hilly_map());
+    const land::Map& map = hills->get_map();
     const world::Land land = {
         .center = world::Cell(0, 0, 0),
-        .map = &hills,
+        .map = hills,
         .reach = 192,
         .block_size = 4,
         .levels = 13,
@@ -1366,7 +1366,7 @@ void check_map_level() {
 
     const world::Level level = land::make_map_level(hills, hill_block, 768, 4, 11);
     const world::Land mapped = level.land.value_or(world::Land{});
-    expect(mapped.map == &hills && level.pieces.empty(),
+    expect(mapped.map == hills && level.pieces.empty(),
            "a level on a map has the map's land, and no pieces of its own");
     expect(land::is_in_ground(mapped, hill_block,
                               world::add_offset(level.start, {0.0F, -1.0F, 0.0F})) &&
@@ -1390,11 +1390,11 @@ std::int32_t get_ground_steps(const world::Land& land, std::int32_t x, std::int3
 }
 
 void check_land_holes() {
-    const land::MapLand hills(make_hilly_map());
-    const world::Cell hill = get_water_cell(hills.get_map(), kSeaColumn + 1, 5);
+    const auto hills = std::make_shared<const land::MapLand>(make_hilly_map());
+    const world::Cell hill = get_water_cell(hills->get_map(), kSeaColumn + 1, 5);
     world::Land land = {
         .center = {world::divide_down(hill.x, 64) * 64, 0, world::divide_down(hill.z, 64) * 64},
-        .map = &hills,
+        .map = hills,
         .reach = 768,
         .block_size = 4,
         .levels = 11,
@@ -1437,8 +1437,8 @@ void check_land_holes() {
 }
 
 void check_finding_rooms() {
-    const land::MapLand hills(make_hilly_map());
-    const world::Cell hill = get_water_cell(hills.get_map(), kSeaColumn + 1, 5);
+    const auto hills = std::make_shared<const land::MapLand>(make_hilly_map());
+    const world::Cell hill = get_water_cell(hills->get_map(), kSeaColumn + 1, 5);
     const world::Level level = land::make_map_level(hills, hill, 768, 4, 11);
     const world::Land land = level.land.value_or(world::Land{});
     const places::RoomQuery wanted{
@@ -1563,9 +1563,10 @@ struct Found {
 };
 
 const Found& get_found_place() {
-    static const land::MapLand level_land(land::flatten(make_hilly_map(), 100));
+    static const auto level_land =
+        std::make_shared<const land::MapLand>(land::flatten(make_hilly_map(), 100));
     static const Found found = [] {
-        const world::Cell from = get_water_cell(level_land.get_map(), kSeaColumn + 1, 5);
+        const world::Cell from = get_water_cell(level_land->get_map(), kSeaColumn + 1, 5);
         const world::Level level = land::make_map_level(level_land, from, 768, 4, 11);
         Found made{
             .land = level.land.value_or(world::Land{}),
@@ -1652,8 +1653,8 @@ void check_found_place() {
 }
 
 void check_ways_on_foot() {
-    const land::MapLand hills(make_hilly_map());
-    const world::Cell hill = get_water_cell(hills.get_map(), kSeaColumn + 1, 5);
+    const auto hills = std::make_shared<const land::MapLand>(make_hilly_map());
+    const world::Cell hill = get_water_cell(hills->get_map(), kSeaColumn + 1, 5);
     const world::Level level = land::make_map_level(hills, hill, 768, 4, 11);
     const world::Land land = level.land.value_or(world::Land{});
     const Cell to = hill + Cell(80, 0, 0);

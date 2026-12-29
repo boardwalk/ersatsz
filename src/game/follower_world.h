@@ -19,7 +19,7 @@ sim::GroundSource make_land_ground(const world::Land& land);
 sim::PlacedSource make_place_lookup(const places::Places& places);
 
 // A client's copy of the world, kept in step by the host's changes and inputs.
-// A physics::Runtime and the land's map must outlive it.
+// A physics::Runtime must outlive it.
 class FollowerWorld {
 public:
     explicit FollowerWorld(const WorldInfo& world);

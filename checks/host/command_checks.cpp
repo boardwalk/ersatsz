@@ -56,13 +56,13 @@ std::string send_command(session::Server& host, session::Link& link, std::string
 void check_commands(const std::shared_ptr<const land::MapLand>& map,
                     const std::filesystem::path& folder) {
     std::optional<game::OpenedWorld> opened =
-        game::open_world(*map, {.start = {}, .save_folder = folder, .block = 4, .levels = 11});
+        game::open_world(map, {.start = {}, .save_folder = folder, .block = 4, .levels = 11});
     if (!opened) {
         expect(false, "a world is made to send commands to");
         return;
     }
     make_admin(*opened->state.store, "ann");
-    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
+    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
                                            check::get_scripts(), false));
     const std::shared_ptr<session::Link> stranger = host.connect();
     const std::shared_ptr<session::Link> ann = host.connect();

@@ -48,12 +48,12 @@ std::optional<std::string> read_saved_player(const std::filesystem::path& keep) 
 void check_saving_while_playing(const std::shared_ptr<const land::MapLand>& map,
                                 const std::filesystem::path& keep) {
     std::optional<game::OpenedWorld> opened =
-        game::open_world(*map, {.start = {}, .save_folder = keep, .block = 4, .levels = 11});
+        game::open_world(map, {.start = {}, .save_folder = keep, .block = 4, .levels = 11});
     if (!opened) {
         expect(false, "a world is made to save");
         return;
     }
-    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
+    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
                                            check::get_scripts(), false));
     join(host);
     const std::uint64_t save_at = timing::TickRate().convert_to_ticks(game::kSaveSeconds);
@@ -77,7 +77,7 @@ void check_saving_while_playing(const std::shared_ptr<const land::MapLand>& map,
 void check_world_time(const std::shared_ptr<const land::MapLand>& map,
                       const std::filesystem::path& keep) {
     const auto open = [&] {
-        return game::open_world(*map, {.start = {}, .save_folder = keep, .block = 4, .levels = 11});
+        return game::open_world(map, {.start = {}, .save_folder = keep, .block = 4, .levels = 11});
     };
     constexpr std::uint64_t kPlayed = 90; // ticks
     constexpr double kHour = 3600.0;
@@ -89,7 +89,7 @@ void check_world_time(const std::shared_ptr<const land::MapLand>& map,
             return;
         }
         session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
-                                               map, check::get_scripts(), false));
+                                               check::get_scripts(), false));
         for (std::uint64_t tick = 0; tick < kPlayed; ++tick) {
             host.run_tick();
         }
@@ -105,7 +105,7 @@ void check_world_time(const std::shared_ptr<const land::MapLand>& map,
         return;
     }
     again->state.tick_rate = kOtherRate;
-    session::Server host(game::create_host(std::move(again->level), std::move(again->state), map,
+    session::Server host(game::create_host(std::move(again->level), std::move(again->state),
                                            check::get_scripts(), false));
     const timing::Tick now = host.get_simulation().get_tick();
     const double time = host.get_simulation().get_world_time();
@@ -138,12 +138,12 @@ namespace {
 
 void check_invalid_requests(const std::shared_ptr<const land::MapLand>& map) {
     std::optional<game::OpenedWorld> opened =
-        game::open_world(*map, {.start = {}, .save_folder = {}, .block = 4, .levels = 11});
+        game::open_world(map, {.start = {}, .save_folder = {}, .block = 4, .levels = 11});
     if (!opened) {
         expect(false, "a world is made to send requests in");
         return;
     }
-    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
+    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
                                            check::get_scripts(), false));
     join(host);
     const auto ask = [&](std::string name, sim::Values values) {
@@ -168,13 +168,13 @@ void check_invalid_requests(const std::shared_ptr<const land::MapLand>& map) {
 
 void check_coming_from_far_away(const std::shared_ptr<const land::MapLand>& map) {
     std::optional<game::OpenedWorld> opened =
-        game::open_world(*map, {.start = {}, .save_folder = {}, .block = 4, .levels = 11});
+        game::open_world(map, {.start = {}, .save_folder = {}, .block = 4, .levels = 11});
     if (!opened) {
         expect(false, "a world is made to go far away in");
         return;
     }
     const world::Position away = world::add_offset(opened->level.start, {3000.0F, 0.0F, 0.0F});
-    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
+    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
                                            check::get_scripts(), false));
     Far far(host, {.delay = 3, .jitter = 1, .loss = 0.05F, .seed = 4});
     far.lag.get_link()->to_host.emplace_back(

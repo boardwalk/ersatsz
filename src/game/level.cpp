@@ -25,23 +25,19 @@ bool is_between(std::int64_t given, std::int64_t least, std::int64_t most) {
     return given >= least && given <= most;
 }
 
-std::optional<Level> make_generated_dungeon(const Recipe& recipe,
-                                            const script::SharedScripts& scripts) {
+std::optional<world::Level> make_generated_dungeon(const Recipe& recipe,
+                                                   const script::SharedScripts& scripts) {
     const dungeon::Generator dungeons(scripts);
     const dungeon::Kind* kind = dungeons.find_kind_with(recipe.dungeon);
     if (recipe.parameters.size() != 1 || kind == nullptr) {
         return std::nullopt;
     }
     const auto seed = std::bit_cast<std::uint64_t>(recipe.parameters[0]);
-    return Level{
-        .level =
-            dungeons.make_alone(kind->name, recipe.dungeon, seed, dungeon::kFirstDungeonBase).level,
-        .map = nullptr,
-    };
+    return dungeons.make_alone(kind->name, recipe.dungeon, seed, dungeon::kFirstDungeonBase).level;
 }
 
-std::optional<Level> make_world_land(const std::vector<std::int64_t>& with,
-                                     const std::string& map_path) {
+std::optional<world::Level> make_world_land(const std::vector<std::int64_t>& with,
+                                            const std::string& map_path) {
     constexpr std::int64_t kHalfWorld =
         std::int64_t{world::kWorldSectors / 2} * world::kSectorCells;
     constexpr std::int64_t kBiggestBlock = 16;
@@ -61,12 +57,12 @@ std::optional<Level> make_world_land(const std::vector<std::int64_t>& with,
     const world::Cell start(static_cast<std::int32_t>(with[1]), 0,
                             static_cast<std::int32_t>(with[2]));
     world::Level level =
-        land::make_map_level(*map, start, kLandReach, static_cast<std::int32_t>(with[3]),
+        land::make_map_level(std::move(map), start, kLandReach, static_cast<std::int32_t>(with[3]),
                              static_cast<std::int32_t>(with[4]));
     if (!level.land) {
         return std::nullopt;
     }
-    return Level{.level = std::move(level), .map = std::move(map)};
+    return level;
 }
 
 } // namespace
@@ -95,13 +91,10 @@ Recipe make_world_recipe(bool level, world::Cell start, int block, int levels) {
     };
 }
 
-std::optional<Level> make_level(const Recipe& recipe, const std::string& map_path,
-                                const script::SharedScripts& scripts) {
+std::optional<world::Level> make_level(const Recipe& recipe, const std::string& map_path,
+                                       const script::SharedScripts& scripts) {
     if (recipe.kind == kFirstDungeon && recipe.parameters.empty()) {
-        return Level{
-            .level = dungeon::make_first_dungeon(dungeon::kFirstDungeonBase),
-            .map = nullptr,
-        };
+        return dungeon::make_first_dungeon(dungeon::kFirstDungeonBase);
     }
     if (recipe.kind == kGeneratedDungeon) {
         return make_generated_dungeon(recipe, scripts);
@@ -110,12 +103,8 @@ std::optional<Level> make_level(const Recipe& recipe, const std::string& map_pat
         is_between(recipe.parameters[0], 1, land::kMaxLandLevels)) {
         // An arbitrary position.
         const auto levels = static_cast<std::int32_t>(recipe.parameters[0]);
-        return Level{
-            .level =
-                land::make_trial_level(world::Cell(6000, 0, 2000), levels == 1 ? 192 : kLandReach,
-                                       land::kLandBlock, levels),
-            .map = nullptr,
-        };
+        return land::make_trial_level(world::Cell(6000, 0, 2000), levels == 1 ? 192 : kLandReach,
+                                      land::kLandBlock, levels);
     }
     if (recipe.kind == kWorld) {
         return make_world_land(recipe.parameters, map_path);

@@ -87,16 +87,15 @@ struct OpenedWorld {
 
 // Opens the saved world, or makes a new one. Returns nothing if it cannot be
 // read, or is open already, which also sets `already_open`.
-std::optional<OpenedWorld> open_world(const land::MapLand& map, const WorldSetup& setup,
-                                      bool* already_open = nullptr);
+std::optional<OpenedWorld> open_world(std::shared_ptr<const land::MapLand> map,
+                                      const WorldSetup& setup, bool* already_open = nullptr);
 
 class Host final : public session::Game {
 public:
     // `world` is only given for the world scene. `bot` plays for everyone, in
     // a level of its own. Remote clients build the level from `recipe`.
-    Host(world::Level level, std::optional<WorldState> world,
-         std::shared_ptr<const land::MapLand> map, script::SharedScripts scripts, bool bot,
-         Recipe recipe, ScriptSource script_source);
+    Host(world::Level level, std::optional<WorldState> world, script::SharedScripts scripts,
+         bool bot, Recipe recipe, ScriptSource script_source);
     ~Host() override;
     Host(const Host&) = delete;
     Host& operator=(const Host&) = delete;
@@ -272,8 +271,6 @@ private:
                                                   std::string_view name);
     void update_trail(ActivePlayer& active);
 
-    // Declared first so that it is destroyed last: other members read from it.
-    std::shared_ptr<const land::MapLand> map_;
     // The land has a hole at each place.
     world::Level level_;
     Recipe recipe_;
@@ -346,8 +343,7 @@ private:
 };
 
 [[nodiscard]] std::unique_ptr<session::Game>
-create_host(world::Level level, std::optional<WorldState> world,
-            std::shared_ptr<const land::MapLand> map, script::SharedScripts scripts, bool bot,
-            Recipe recipe = {}, ScriptSource script_source = script::read_scripts);
+create_host(world::Level level, std::optional<WorldState> world, script::SharedScripts scripts,
+            bool bot, Recipe recipe = {}, ScriptSource script_source = script::read_scripts);
 
 } // namespace game

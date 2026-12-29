@@ -108,8 +108,9 @@ struct LandFaces {
                                             std::int32_t block, std::int32_t levels);
 
 // The map's land has to outlast the level.
-[[nodiscard]] world::Level make_map_level(const MapLand& map, world::Cell start, std::int32_t reach,
-                                          std::int32_t block, std::int32_t levels);
+[[nodiscard]] world::Level make_map_level(std::shared_ptr<const MapLand> map, world::Cell start,
+                                          std::int32_t reach, std::int32_t block,
+                                          std::int32_t levels);
 
 // In steps, as if the land had no holes.
 [[nodiscard]] std::int32_t get_ground_height(const world::Land& land, const world::Position& point);

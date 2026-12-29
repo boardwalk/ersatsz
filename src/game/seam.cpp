@@ -27,12 +27,15 @@ MessageRestorer::MessageRestorer(std::string map_path) : map_path_(std::move(map
 
 bool MessageRestorer::restore(session::HostMessage& message) {
     if (auto* world = std::get_if<WorldInfo>(&message)) {
-        std::optional<Level> level = make_level(world->recipe, map_path_, world->scripts);
+        // Clients only use the first, and each needs a map of 172 MB.
+        if (std::exchange(has_world_, true)) {
+            return false;
+        }
+        std::optional<world::Level> level = make_level(world->recipe, map_path_, world->scripts);
         if (!level) {
             return false;
         }
-        map_ = std::move(level->map);
-        world->level = std::move(level->level);
+        world->level = std::move(*level);
         world->places = std::make_shared<SharedPlaces>(world->scripts_version, world->scripts,
                                                        world->level.land.value_or(world::Land{}));
     } else if (const auto* shown = std::get_if<PlaceShown>(&message)) {

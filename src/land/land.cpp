@@ -650,6 +650,7 @@ world::Level make_trial_level(world::Cell center, std::int32_t reach, std::int32
     const bool is_alone = std::clamp(levels, 1, kMaxLandLevels) == 1;
     land.land = world::Land{
         .center = center,
+        .map = nullptr,
         .reach = is_alone ? reach : compute_first_reach(reach, block),
         .block_size = block,
         .levels = std::clamp(levels, 1, kMaxLandLevels),
@@ -701,12 +702,12 @@ world::Level make_trial_level(world::Cell center, std::int32_t reach, std::int32
     return land;
 }
 
-world::Level make_map_level(const MapLand& map, world::Cell start, std::int32_t reach,
-                            std::int32_t block, std::int32_t levels) {
+world::Level make_map_level(std::shared_ptr<const MapLand> map, world::Cell start,
+                            std::int32_t reach, std::int32_t block, std::int32_t levels) {
     world::Level land;
     land.land = world::Land{
         .center = {start.x, 0, start.z},
-        .map = &map,
+        .map = std::move(map),
         .reach = compute_first_reach(reach, block),
         .block_size = block,
         .levels = std::clamp(levels, 2, kMaxLandLevels),

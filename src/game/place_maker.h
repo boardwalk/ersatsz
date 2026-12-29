@@ -16,7 +16,6 @@ namespace game {
 // uses it. Every thread can use it.
 class SharedPlaces {
 public:
-    // The land's map must outlive it.
     SharedPlaces(script::Version version, const script::SharedScripts& scripts, world::Land land);
 
     // Does nothing if it has the scripts of that version already.

@@ -39,24 +39,24 @@ void request_stop(int /*signal*/) {
 
 std::unique_ptr<session::Server> create_level_host(const game::Recipe& recipe, bool bot) {
     const script::SharedScripts scripts = script::read_scripts();
-    std::optional<game::Level> made = game::make_level(recipe, {}, scripts);
+    std::optional<world::Level> made = game::make_level(recipe, {}, scripts);
     if (!made) {
         return nullptr;
     }
     return std::make_unique<session::Server>(
-        game::create_host(std::move(made->level), std::nullopt, nullptr, scripts, bot, recipe));
+        game::create_host(std::move(*made), std::nullopt, scripts, bot, recipe));
 }
 
 std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool* already_open) {
     const game::Recipe recipe = game::make_world_recipe(
         setup.flat, setup.start.value_or(game::kWorldStart), land::kLandBlock, setup.levels);
     const script::SharedScripts scripts = script::read_scripts();
-    std::optional<game::Level> made = game::make_level(recipe, setup.map, scripts);
+    std::optional<world::Level> made = game::make_level(recipe, setup.map, scripts);
     if (!made) {
         logging::log_error(kLog, "could not make a world from the map at {}", setup.map);
         return nullptr;
     }
-    std::optional<game::OpenedWorld> opened = game::open_world(*made->map,
+    std::optional<game::OpenedWorld> opened = game::open_world(made->land->map,
                                                                {
                                                                    .start = setup.start,
                                                                    .save_folder = setup.save_folder,
@@ -71,8 +71,7 @@ std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool
                       opened->state.tick_rate.get_per_second());
     // Use the level as the recipe makes it, as clients do.
     return std::make_unique<session::Server>(
-        game::create_host(std::move(made->level), std::move(opened->state), std::move(made->map),
-                          scripts, false, recipe));
+        game::create_host(std::move(*made), std::move(opened->state), scripts, false, recipe));
 }
 
 net::KeyPair load_or_create_keys(const std::optional<std::filesystem::path>& file) {

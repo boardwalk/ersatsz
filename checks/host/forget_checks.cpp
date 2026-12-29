@@ -286,13 +286,13 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
                  Goes goes = Goes::Out, const script::SharedScripts& reloaded = nullptr,
                  const std::vector<Step>& steps = {}) {
     std::optional<game::OpenedWorld> opened =
-        game::open_world(*map, {.start = {}, .save_folder = keep, .block = 4, .levels = 11});
+        game::open_world(map, {.start = {}, .save_folder = keep, .block = 4, .levels = 11});
     if (!opened) {
         return {};
     }
     make_admin(*opened->state.store, "ann");
     const world::Land land = opened->level.land.value_or(world::Land());
-    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state), map,
+    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
                                            scripts, false, {}, [reloaded] { return reloaded; }));
     Follower follower(host);
     for (int tick = 0; tick < ticks_alone; ++tick) {

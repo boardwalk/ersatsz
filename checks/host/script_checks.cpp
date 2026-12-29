@@ -34,20 +34,21 @@ void check_scripts_sent() {
     scripts["kinds/shared/only_here"] = "return 1";
     const auto all = std::make_shared<const script::Scripts>(scripts);
     const game::Recipe recipe = game::make_first_dungeon_recipe();
-    std::optional<game::Level> made = game::make_level(recipe, {}, all);
+    std::optional<world::Level> made = game::make_level(recipe, {}, all);
     if (!made) {
         expect(false, "the first dungeon is generated, to send scripts with");
         return;
     }
-    session::Server host(
-        game::create_host(std::move(made->level), std::nullopt, nullptr, all, false, recipe));
+    session::Server host(game::create_host(std::move(*made), std::nullopt, all, false, recipe));
     const std::shared_ptr<session::Link> link = host.connect();
     const std::string bytes = session::encode_message(link->to_client.front());
-    const std::optional<session::HostMessage> back = session::MessageReader("").decode(bytes);
+    session::MessageReader reader("");
+    const std::optional<session::HostMessage> back = reader.decode(bytes);
     const auto* world = back ? std::get_if<game::WorldInfo>(&*back) : nullptr;
     scripts.erase("planner");
     expect(world != nullptr && *world->scripts == scripts,
            "a client is sent all scripts of the host, except the planner");
+    expect(!reader.decode(bytes), "a client refuses a second world");
 }
 
 namespace {
@@ -68,13 +69,13 @@ script::SharedScripts make_slower_scripts() {
 // Gets a host with the first dungeon, which finds `found` when it is told to reload.
 std::unique_ptr<session::Server> create_switching_host(script::SharedScripts found) {
     const game::Recipe recipe = game::make_first_dungeon_recipe();
-    std::optional<game::Level> made = game::make_level(recipe, {}, check::get_scripts());
+    std::optional<world::Level> made = game::make_level(recipe, {}, check::get_scripts());
     if (!made) {
         return nullptr;
     }
     return std::make_unique<session::Server>(
-        game::create_host(std::move(made->level), std::nullopt, nullptr, check::get_scripts(),
-                          false, recipe, [found = std::move(found)] { return found; }));
+        game::create_host(std::move(*made), std::nullopt, check::get_scripts(), false, recipe,
+                          [found = std::move(found)] { return found; }));
 }
 
 // This host has no accounts, so everyone may send commands.

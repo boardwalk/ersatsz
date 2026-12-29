@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -21,8 +22,8 @@ namespace world {
 struct Land {
     // If the land has a map, this is only where the level starts.
     Cell center;
-    // Not owned. Null for generated land.
-    const land::MapLand* map = nullptr;
+    // Null for generated land.
+    std::shared_ptr<const land::MapLand> map;
     // The level's own ground goes this many cells from the center, in blocks
     // of `block_size` cells.
     std::int32_t reach = 0;
