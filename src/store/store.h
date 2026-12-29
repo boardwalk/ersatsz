@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Keys and values on disk, sorted by key. A failed read or write is logged and ends the
@@ -29,8 +30,8 @@ public:
         // Empty if the key is erased.
         std::optional<std::string> value;
     };
-    [[nodiscard]] const std::vector<Change>& get_changes() const {
-        return changes_;
+    [[nodiscard]] std::vector<Change> take_changes() {
+        return std::move(changes_);
     }
 
 private:
@@ -65,7 +66,7 @@ public:
     // Waits until everything is written.
     void flush();
 
-    // This and scan() wait for writes, so they see every batch.
+    // This and scan() see every batch, also those that are not on the disk yet.
     [[nodiscard]] std::optional<std::string> get(std::string_view key) const;
 
     // Goes through the keys that start with `prefix`, in order, until `each`

@@ -3,8 +3,8 @@
 #include "files/files.h"
 #include "logging/logging.h"
 #include "net/noise.h"
+#include "record/hex.h"
 
-#include <array>
 #include <map>
 #include <sstream>
 #include <string>
@@ -18,16 +18,6 @@ const logging::Tag kLog("user.logins");
 
 std::filesystem::path get_logins_path(const std::filesystem::path& user_folder) {
     return user_folder / "logins.txt";
-}
-
-std::string format_realm(const account::Realm& realm) {
-    constexpr std::array<char, 17> kDigits{"0123456789abcdef"};
-    std::string text;
-    for (const std::uint8_t byte : realm) {
-        text.push_back(kDigits.at(byte >> 4U));
-        text.push_back(kDigits.at(byte & 0xFU));
-    }
-    return text;
 }
 
 // Keyed by formatted realm and account name.
@@ -76,7 +66,7 @@ std::vector<SavedLogin> load_logins(const std::optional<std::filesystem::path>& 
     if (!user_folder) {
         return saved;
     }
-    const std::string where = format_realm(realm);
+    const std::string where = record::write_hex(realm);
     for (const auto& [key, proof] : read_logins(*user_folder)) {
         if (key.first == where) {
             saved.push_back({.name = key.second, .proof = proof});
@@ -91,7 +81,7 @@ void save_login(const std::optional<std::filesystem::path>& user_folder,
         return;
     }
     Logins kept = read_logins(*user_folder);
-    kept[{format_realm(realm), name}] = proof;
+    kept[{record::write_hex(realm), name}] = proof;
     write_logins(*user_folder, kept);
 }
 
@@ -101,7 +91,7 @@ void remove_login(const std::optional<std::filesystem::path>& user_folder,
         return;
     }
     Logins kept = read_logins(*user_folder);
-    if (kept.erase({format_realm(realm), name}) > 0) {
+    if (kept.erase({record::write_hex(realm), name}) > 0) {
         write_logins(*user_folder, kept);
     }
 }

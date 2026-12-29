@@ -33,19 +33,21 @@ void check_sealing() {
     }
     const std::string once = seal::seal(plain);
     const std::string twice = seal::seal(plain);
-    expect(seal::unseal(once) == plain && seal::unseal(twice) == plain,
+    expect(seal::unseal(once, plain.size()) == plain && seal::unseal(twice, plain.size()) == plain,
            "sealed data opens to the original");
     expect(once != twice && once.size() < plain.size() / 4,
            "sealing twice gives different data, and both are compressed");
-    expect(seal::unseal(seal::seal("")) == std::string(), "empty data can be sealed and opened");
+    expect(seal::unseal(seal::seal(""), 0) == std::string(), "empty data can be sealed and opened");
 
     std::string changed = once;
     changed[changed.size() / 2] = static_cast<char>(changed[changed.size() / 2] + 1);
-    expect(!seal::unseal(changed), "changed data does not open");
-    expect(!seal::unseal(once.substr(0, once.size() - 1)) && !seal::unseal("short"),
+    expect(!seal::unseal(changed, plain.size()), "changed data does not open");
+    expect(!seal::unseal(once.substr(0, once.size() - 1), plain.size()) &&
+               !seal::unseal("short", 5),
            "shortened data does not open");
-    expect(!seal::unseal(std::string(once.size(), 'x')),
-           "data that was not sealed with the key does not open");
+    expect(!seal::unseal(std::string(once.size(), 'x'), plain.size()) &&
+               !seal::unseal(once, plain.size() - 1),
+           "data that was not sealed with the key, or has another size, does not open");
 }
 
 void check_manifest() {
@@ -113,13 +115,16 @@ void check_fetching(const check::Folder& folder) {
     const std::string changed_hash = seal::compute_hash(other);
     const std::string missing_hash = seal::compute_hash("never published");
     const std::string lying_hash = seal::compute_hash("what the manifest says");
+    const std::string endless_hash = seal::compute_hash("much less than there is");
     expect(files::write(server / changed_hash, changed) &&
-               files::write(server / lying_hash, seal::seal(other)),
+               files::write(server / lying_hash, seal::seal(other)) &&
+               files::write(server / endless_hash, std::string(1'000'000, 'x')),
            "the wrong files are put on the server");
     for (const auto& [hash, what] : {
              std::pair{changed_hash, "a file changed on the server"},
              std::pair{missing_hash, "a file missing from the server"},
              std::pair{lying_hash, "a file that does not match the manifest"},
+             std::pair{endless_hash, "a file much larger than in the manifest"},
          }) {
         assets::Manifest wrong = manifest;
         wrong.files.push_back({.name = "wrong", .size = other.size(), .hash = hash});

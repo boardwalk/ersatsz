@@ -141,7 +141,12 @@ private:
             return;
         }
         JoinSetup setup = join_;
-        setup.server = user::parse_server_address(address_, session::kPort);
+        const auto server = user::parse_server_address(address_, session::kPort);
+        if (!server) {
+            message_ = "That's not a valid address.";
+            return;
+        }
+        setup.server = *server;
         auto started = start_connecting(setup);
         message_ = started ? std::string() : format_sentence(started.error());
         attempt_ = std::move(started).value_or(nullptr);

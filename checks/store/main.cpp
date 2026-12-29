@@ -8,6 +8,7 @@
 #include "logging/logging.h"
 #include "record/cbor.h"
 #include "record/fields.h"
+#include "record/hex.h"
 #include "record/text.h"
 #include "record/value.h"
 #include "store/dump.h"
@@ -47,12 +48,8 @@ namespace {
 using check::expect;
 
 // The RFC gives its examples in hexadecimal.
-std::string read_hex(std::string_view hex) {
-    std::string bytes;
-    for (std::size_t at = 0; at + 1 < hex.size(); at += 2) {
-        bytes.push_back(static_cast<char>(std::stoi(std::string(hex.substr(at, 2)), nullptr, 16)));
-    }
-    return bytes;
+std::string read_hex(std::string_view text) {
+    return record::read_hex(text).value_or("");
 }
 
 // Throws if the text is not a value.
@@ -408,6 +405,26 @@ void check_store(const std::filesystem::path& folder) {
         expect(scan_all(*store, "room/") ==
                    Pairs{{"room/1", "one"}, {"room/2", "deux"}, {"room/3", "three"}},
                "batches that remove and add keys are written in order");
+        // Changes that are not on the disk yet are seen together with the rest.
+        bool same = true;
+        for (int round = 0; round < 20; ++round) {
+            store::Batch mixed;
+            mixed.put(std::format("mix/{}", round), std::to_string(round));
+            mixed.put("mix/5", std::format("five {}", round));
+            mixed.erase(std::format("mix/{}", round - 2));
+            store->write(std::move(mixed));
+            const Pairs before = scan_all(*store, "mix/");
+            const std::optional<std::string> five = store->get("mix/5");
+            store->flush();
+            same = same && before == scan_all(*store, "mix/") && five == store->get("mix/5");
+        }
+        store::Batch clean;
+        for (const auto& [key, value] : scan_all(*store, "mix/")) {
+            clean.erase(key);
+        }
+        store->write(std::move(clean));
+        expect(same && scan_all(*store, "mix/").empty(),
+               "reading gives the same before and after a batch is on the disk");
     }
     const std::unique_ptr<store::Store> again =
         store::Store::open_to_write(folder).value_or(nullptr);

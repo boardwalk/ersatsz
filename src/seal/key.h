@@ -5,7 +5,8 @@
 
 // The key for the files the game downloads. Every copy of the game has it, so
 // it only keeps others from using the files. If this repository becomes
-// public, make a new key and run build.py publish.
+// public, make a new key, delete the published files, which are not sealed again
+// otherwise, and run build.py publish. Older builds then cannot download any more.
 namespace seal {
 
 inline constexpr std::array<std::uint8_t, 32> kKey = {

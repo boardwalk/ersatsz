@@ -81,7 +81,9 @@ std::optional<std::filesystem::path> find_bundled(std::string_view name) {
         if (std::filesystem::exists(there, error)) {
             return there;
         }
-        if (folder == folder.parent_path()) {
+        // The top of a package and of the repository. Files further up are not ours.
+        if (folder == folder.parent_path() ||
+            std::filesystem::exists(folder / "assets" / "fetched.txt", error)) {
             return std::nullopt;
         }
     }
@@ -91,10 +93,11 @@ std::filesystem::path find(std::string_view name) {
     if (std::optional<std::filesystem::path> there = find_bundled(name)) {
         return *there;
     }
-    if (const std::optional<Manifest> fetched = load_manifest()) {
+    const std::optional<std::filesystem::path> cache = get_cache_folder();
+    if (const std::optional<Manifest> fetched = cache ? load_manifest() : std::nullopt) {
         for (const FetchedFile& file : fetched->files) {
             if (file.name == name) {
-                return get_cache_folder() / file.hash;
+                return *cache / file.hash;
             }
         }
     }
@@ -146,7 +149,7 @@ std::optional<Manifest> load_manifest() {
     return text ? parse_manifest(*text) : std::nullopt;
 }
 
-std::filesystem::path get_cache_folder() {
+std::optional<std::filesystem::path> get_cache_folder() {
     std::filesystem::path base;
 #ifdef __APPLE__
     if (const char* home = std::getenv("HOME"); home != nullptr) {
@@ -163,6 +166,9 @@ std::filesystem::path get_cache_folder() {
         base = std::filesystem::path(home) / ".cache";
     }
 #endif
+    if (!base.is_absolute()) {
+        return std::nullopt;
+    }
     return base / "ersatsz" / "assets";
 }
 

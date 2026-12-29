@@ -1,9 +1,8 @@
 #include "game/column_store.h"
 
 #include "logging/logging.h"
-#include "record/cbor.h"
 #include "record/fields.h"
-#include "record/value.h"
+#include "record/struct_cbor.h"
 #include "sim/encoding.h"
 
 #include <algorithm>
@@ -112,9 +111,8 @@ ColumnStore::ColumnStore(store::Store* store, double now,
     if (!bytes) {
         return;
     }
-    const std::optional<record::Value> value = record::read_cbor(*bytes);
     std::vector<ForgetTime> times;
-    if (!value || !record::read_value(*value, times)) {
+    if (!record::decode_cbor(*bytes, times)) {
         logging::log_error(kLog, "could not read when to forget the saved columns");
         return;
     }
@@ -136,9 +134,8 @@ sim::ColumnContents ColumnStore::load_column(world::Sector column) {
         return loaded;
     }
     stored_.insert(column);
-    const std::optional<record::Value> value = record::read_cbor(*bytes);
     SavedColumn saved;
-    if (!value || !record::read_value(*value, saved)) {
+    if (!record::decode_cbor(*bytes, saved)) {
         logging::log_error(kLog, "could not read the saved column {} east, {} south", column.x,
                            column.z);
         bare_.insert(column);
@@ -253,7 +250,7 @@ void ColumnStore::save(store::Batch& batch, const std::vector<sim::ColumnContent
                 .contents = column_data,
                 .is_bare = bare_.contains(column_data.column),
             };
-            batch.put(make_key(column_data.column), record::write_cbor(record::make_value(saved)));
+            batch.put(make_key(column_data.column), record::encode_cbor(saved));
             stored_.insert(column_data.column);
         } else if (stored_.erase(column_data.column) > 0) {
             batch.erase(make_key(column_data.column));
@@ -303,7 +300,7 @@ void ColumnStore::save(store::Batch& batch, const std::vector<sim::ColumnContent
     for (const auto& [column, seconds] : forget_at) {
         times.push_back({.column = column, .seconds = seconds});
     }
-    batch.put(std::string(kForgetTimesKey), record::write_cbor(record::make_value(times)));
+    batch.put(std::string(kForgetTimesKey), record::encode_cbor(times));
 }
 
 } // namespace game

@@ -35,7 +35,7 @@ int run(int argc, char** argv) {
     }
     const std::string sealed = seal::seal(*plain);
     // Makes sure that it opens again.
-    if (sealed.empty() || seal::unseal(sealed) != plain) {
+    if (sealed.empty() || seal::unseal(sealed, plain->size()) != plain) {
         std::println(stderr, "ersatsz-seal: {} does not open again after sealing", file.string());
         return 1;
     }

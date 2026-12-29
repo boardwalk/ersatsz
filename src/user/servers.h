@@ -17,14 +17,13 @@ struct ServerAddress {
     std::string host;
     std::uint16_t port = 0;
 
-    // As in hosts.txt.
-    [[nodiscard]] std::string format() const {
-        return host + ":" + std::to_string(port);
-    }
+    // As in hosts.txt, without capitals.
+    [[nodiscard]] std::string format() const;
 };
 
-// Reads HOST or HOST:PORT. An invalid port becomes `default_port`.
-[[nodiscard]] ServerAddress parse_server_address(std::string_view text, std::uint16_t default_port);
+// Reads HOST or HOST:PORT. Returns nothing if the port is not from 1 to 65535.
+[[nodiscard]] std::optional<ServerAddress> parse_server_address(std::string_view text,
+                                                                std::uint16_t default_port);
 
 [[nodiscard]] std::optional<net::Key>
 find_known_key(const std::optional<std::filesystem::path>& user_folder, const std::string& where);

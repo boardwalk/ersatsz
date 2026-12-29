@@ -113,6 +113,7 @@ bool parse_option_with_value(std::string_view name, const char* value, Options& 
         return options.open.has_value();
     } else if (name == "--join") {
         options.join = value;
+        return user::parse_server_address(value, session::kPort).has_value();
     } else if (name == "--login") {
         options.login = value;
     } else if (name == "--keep") {
@@ -310,7 +311,8 @@ JoinSetup make_join_setup(const Options& options) {
         .record = should_record(options),
         .user_folder = get_save_folder(options),
     };
-    setup.server = user::parse_server_address(options.join.value_or(std::string()), session::kPort);
+    setup.server = user::parse_server_address(options.join.value_or(std::string()), session::kPort)
+                       .value_or(user::ServerAddress());
     return setup;
 }
 

@@ -8,6 +8,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+// After windows.h, which it needs.
+#include <sddl.h>
 #else
 #include <cerrno>
 #include <fcntl.h>
@@ -32,12 +34,43 @@ bool create_private_file(const std::filesystem::path& path) {
     std::error_code error;
     std::filesystem::remove(path, error);
 #ifdef _WIN32
-    // Windows gives the file the permissions of the user's folder.
-    return !error;
+    // For the owner and the system only, whatever the folder's own permissions are.
+    SECURITY_ATTRIBUTES attributes{};
+    attributes.nLength = sizeof(attributes);
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:P(A;;FA;;;OW)(A;;FA;;;SY)", SDDL_REVISION_1, &attributes.lpSecurityDescriptor,
+            nullptr) == 0) {
+        return false;
+    }
+    HANDLE const file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, &attributes, CREATE_NEW,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    LocalFree(attributes.lpSecurityDescriptor);
+    return file != INVALID_HANDLE_VALUE && CloseHandle(file) != 0;
 #else
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): the system's own.
     const int file = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     return file >= 0 && close(file) == 0;
+#endif
+}
+
+// Waits until the contents are on the disk.
+bool flush_to_disk(const std::filesystem::path& path) {
+#ifdef _WIN32
+    HANDLE const file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    const bool is_flushed = FlushFileBuffers(file) != 0;
+    return CloseHandle(file) != 0 && is_flushed;
+#else
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): the system's own.
+    const int file = open(path.c_str(), O_WRONLY | O_CLOEXEC);
+    if (file < 0) {
+        return false;
+    }
+    const bool is_flushed = fsync(file) == 0;
+    return close(file) == 0 && is_flushed;
 #endif
 }
 
@@ -85,6 +118,11 @@ bool write(const std::filesystem::path& path, std::span<const std::string_view> 
         out.flush();
         written = static_cast<bool>(out);
     }
+    // Or a power cut could leave an empty file under the new name. The others can be made
+    // again, and are written during play.
+    if (written && readers == Readers::Owner) {
+        written = flush_to_disk(temporary);
+    }
     if (written) {
         std::filesystem::rename(temporary, path, error);
         written = !error;
@@ -97,14 +135,6 @@ bool write(const std::filesystem::path& path, std::span<const std::string_view> 
 
 bool write(const std::filesystem::path& path, std::string_view bytes, Readers readers) {
     return write(path, std::span<const std::string_view>(&bytes, 1), readers);
-}
-
-bool append(const std::filesystem::path& path, std::string_view bytes) {
-    make_parent_folder(path);
-    std::ofstream out(path, std::ios::binary | std::ios::app);
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    out.flush();
-    return static_cast<bool>(out);
 }
 
 #ifdef _WIN32

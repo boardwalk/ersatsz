@@ -1,5 +1,7 @@
 #include "net/noise.h"
 
+#include "record/hex.h"
+
 #include <monocypher.h>
 
 #include <algorithm>
@@ -94,39 +96,18 @@ Key generate_random_key() {
 }
 
 std::string format_key(const Key& key) {
-    constexpr std::string_view kDigits = "0123456789abcdef";
-    std::string text;
-    for (const std::uint8_t byte : key) {
-        text.push_back(kDigits[byte >> 4U]);
-        text.push_back(kDigits[byte & 0xFU]);
-    }
-    return text;
+    return record::write_hex(key);
 }
 
 std::optional<Key> parse_key(std::string_view text) {
     // The end of a line, which an editor may have changed.
-    text = text.substr(0, text.find_last_not_of(" \t\r\n") + 1);
+    const std::optional<std::string> bytes =
+        record::read_hex(text.substr(0, text.find_last_not_of(" \t\r\n") + 1));
     Key key{};
-    if (text.size() != key.size() * 2) {
+    if (!bytes || bytes->size() != key.size()) {
         return std::nullopt;
     }
-    const auto parse_digit = [](char character) -> int {
-        if (character >= '0' && character <= '9') {
-            return character - '0';
-        }
-        if (character >= 'a' && character <= 'f') {
-            return character - 'a' + 10;
-        }
-        return -1;
-    };
-    for (std::size_t index = 0; index < key.size(); ++index) {
-        const int high = parse_digit(text[index * 2]);
-        const int low = parse_digit(text[(index * 2) + 1]);
-        if (high < 0 || low < 0) {
-            return std::nullopt;
-        }
-        key.at(index) = static_cast<std::uint8_t>((high * 16) + low);
-    }
+    std::memcpy(key.data(), bytes->data(), key.size());
     return key;
 }
 

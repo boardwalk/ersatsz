@@ -6,6 +6,7 @@
 #include "net/noise.h"
 #include "record/cbor.h"
 #include "record/fields.h"
+#include "record/struct_cbor.h"
 #include "record/text.h"
 #include "record/value.h"
 #include "store/dump.h"
@@ -139,7 +140,7 @@ int put(const std::filesystem::path& folder, std::string_view key, std::string_v
         return 1;
     }
     const std::unique_ptr<store::Store> store =
-        is_valid_key(key) ? open_store_to_write(folder) : nullptr;
+        is_valid_key(key) && has_store(folder) ? open_store_to_write(folder) : nullptr;
     if (!store) {
         return 1;
     }
@@ -165,8 +166,7 @@ int erase(const std::filesystem::path& folder, std::string_view key) {
 
 template <typename T> bool read_stored(const store::Store& store, std::string_view key, T& thing) {
     const std::optional<std::string> bytes = store.get(key);
-    const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
-    return value && record::read_value(*value, thing);
+    return bytes && record::decode_cbor(*bytes, thing);
 }
 
 // The character's name and number.
@@ -199,8 +199,7 @@ void print_accounts(const store::Store& store) {
     std::vector<account::Account> all;
     store.scan(account::kAccountPrefix, [&](std::string_view, std::string_view bytes) {
         account::Account each;
-        const std::optional<record::Value> value = record::read_cbor(bytes);
-        if (value && record::read_value(*value, each)) {
+        if (record::decode_cbor(bytes, each)) {
             all.push_back(std::move(each));
         }
         return true;
@@ -298,7 +297,7 @@ int update_account(const std::filesystem::path& folder, std::span<const std::str
         return print_usage();
     }
     store::Batch batch;
-    batch.put(account::make_key(account.name), record::write_cbor(record::make_value(account)));
+    batch.put(account::make_key(account.name), record::encode_cbor(account));
     store->write(std::move(batch));
     store->flush();
     print_account(*store, account);

@@ -8,8 +8,12 @@
 
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <expected>
+#include <functional>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <system_error>
@@ -84,6 +88,12 @@ void Batch::erase(std::string key) {
 
 class Store::State {
 public:
+    // A change that is not on the disk yet. The value is null if the key is erased.
+    struct Waiting {
+        std::shared_ptr<const std::string> value;
+        std::uint64_t number = 0; // of its batch
+    };
+
     // `lock` is empty for a store that is only read.
     State(std::optional<files::FileLock> lock, MDB_env* env, MDB_dbi dbi)
         : lock_(std::move(lock)), env_(env), dbi_(dbi), writer_([this] { run_writer(); }) {}
@@ -108,9 +118,42 @@ public:
         }
         {
             const std::scoped_lock lock(mutex_);
-            queue_.push_back(std::move(batch));
+            std::vector<Batch::Change> given = batch.take_changes();
+            std::vector<Written> changes;
+            changes.reserve(given.size());
+            last_number_ += 1;
+            for (Batch::Change& change : given) {
+                std::shared_ptr<const std::string> value =
+                    change.value ? std::make_shared<const std::string>(std::move(*change.value))
+                                 : nullptr;
+                waiting_.insert_or_assign(change.key,
+                                          Waiting{.value = value, .number = last_number_});
+                changes.push_back({.key = std::move(change.key), .value = std::move(value)});
+            }
+            queue_.push_back(std::move(changes));
         }
         wake_.notify_all();
+    }
+
+    // Copies the latest change to a key, if it is not on the disk yet.
+    [[nodiscard]] std::optional<Waiting> find_waiting(std::string_view key) {
+        const std::scoped_lock lock(mutex_);
+        const auto found = waiting_.find(key);
+        return found == waiting_.end() ? std::nullopt : std::optional(found->second);
+    }
+
+    // The changes to keys with this prefix that are not in what `transaction` reads, which
+    // it begins.
+    [[nodiscard]] std::map<std::string, Waiting, std::less<>>
+    begin_scan(std::string_view prefix, std::optional<ReadTransaction>& transaction) {
+        const std::scoped_lock lock(mutex_);
+        transaction.emplace(env_);
+        std::map<std::string, Waiting, std::less<>> changes;
+        for (auto each = waiting_.lower_bound(prefix);
+             each != waiting_.end() && each->first.starts_with(prefix); ++each) {
+            changes.insert(*each);
+        }
+        return changes;
     }
 
     void flush() {
@@ -126,6 +169,11 @@ public:
     }
 
 private:
+    struct Written {
+        std::string key;
+        std::shared_ptr<const std::string> value;
+    };
+
     void run_writer() {
         std::unique_lock lock(mutex_);
         while (true) {
@@ -133,21 +181,30 @@ private:
             if (queue_.empty()) {
                 return;
             }
-            const std::vector<Batch> batches = std::exchange(queue_, {});
+            const std::vector<std::vector<Written>> batches = std::exchange(queue_, {});
+            const std::uint64_t newest = last_number_;
             writing_ = true;
             lock.unlock();
             commit(batches);
             lock.lock();
             writing_ = false;
+            for (const std::vector<Written>& batch : batches) {
+                for (const Written& change : batch) {
+                    const auto found = waiting_.find(change.key);
+                    if (found != waiting_.end() && found->second.number <= newest) {
+                        waiting_.erase(found);
+                    }
+                }
+            }
             idle_.notify_all();
         }
     }
 
-    void commit(const std::vector<Batch>& batches) const {
+    void commit(const std::vector<std::vector<Written>>& batches) const {
         MDB_txn* txn = nullptr;
         int result = mdb_txn_begin(env_, nullptr, 0, &txn);
-        for (const Batch& batch : batches) {
-            for (const Batch::Change& change : batch.get_changes()) {
+        for (const std::vector<Written>& batch : batches) {
+            for (const Written& change : batch) {
                 if (result != MDB_SUCCESS) {
                     break;
                 }
@@ -178,7 +235,10 @@ private:
     std::mutex mutex_;
     std::condition_variable wake_;
     std::condition_variable idle_;
-    std::vector<Batch> queue_;
+    std::vector<std::vector<Written>> queue_;
+    // Everything in the queue or being written, so that reads need not wait.
+    std::map<std::string, Waiting, std::less<>> waiting_;
+    std::uint64_t last_number_ = 0;
     bool writing_ = false;
     bool stopping_ = false;
     // Must be last, because it uses the other members.
@@ -274,7 +334,9 @@ void Store::flush() {
 }
 
 std::optional<std::string> Store::get(std::string_view key) const {
-    state_->flush();
+    if (const std::optional<State::Waiting> waiting = state_->find_waiting(key)) {
+        return waiting->value ? std::optional(*waiting->value) : std::nullopt;
+    }
     const ReadTransaction transaction(state_->get_env());
     MDB_val key_val = make_val(key);
     MDB_val value;
@@ -286,20 +348,42 @@ std::optional<std::string> Store::get(std::string_view key) const {
 void Store::scan(
     std::string_view prefix,
     const std::function<bool(std::string_view key, std::string_view value)>& each) const {
-    state_->flush();
-    const ReadTransaction transaction(state_->get_env());
+    std::optional<ReadTransaction> transaction;
+    const std::map<std::string, State::Waiting, std::less<>> changes =
+        state_->begin_scan(prefix, transaction);
+    if (!transaction) {
+        return;
+    }
+    auto change = changes.begin();
+    bool wants_more = true;
+    // Gives the changes before `key`, and the one to it. Returns true if there was one.
+    const auto give_changes = [&](std::optional<std::string_view> key) {
+        for (; wants_more && change != changes.end() && (!key || change->first <= *key); ++change) {
+            if (change->second.value) {
+                wants_more = each(change->first, *change->second.value);
+            }
+            if (key && change->first == *key) {
+                ++change;
+                return true;
+            }
+        }
+        return false;
+    };
     MDB_cursor* cursor = nullptr;
     stop_if_unreadable(state_->get_env(),
-                       mdb_cursor_open(transaction.get_txn(), state_->get_dbi(), &cursor));
+                       mdb_cursor_open(transaction->get_txn(), state_->get_dbi(), &cursor));
     MDB_val key = make_val(prefix);
     MDB_val value;
     int result = mdb_cursor_get(cursor, &key, &value, prefix.empty() ? MDB_FIRST : MDB_SET_RANGE);
-    while (result == MDB_SUCCESS && get_bytes(key).starts_with(prefix) &&
-           each(get_bytes(key), get_bytes(value))) {
+    while (wants_more && result == MDB_SUCCESS && get_bytes(key).starts_with(prefix)) {
+        if (!give_changes(get_bytes(key)) && wants_more) {
+            wants_more = each(get_bytes(key), get_bytes(value));
+        }
         result = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
     }
     stop_if_unreadable(state_->get_env(), result);
     mdb_cursor_close(cursor);
+    give_changes(std::nullopt);
 }
 
 } // namespace store

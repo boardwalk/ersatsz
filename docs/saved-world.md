@@ -24,7 +24,7 @@ Old worlds are not converted. Any change to what is saved raises `kFormat`, and 
 
 ## Writing
 
-The host works in memory, and a thread of the store writes to the disk, so ticks never wait for it. Changes are given in batches. A batch is written completely or not at all, and batches are written in order. If the program or the machine stops, the newest batches may be lost, but nothing is left half written.
+The host works in memory, and a thread of the store writes to the disk, so ticks never wait for it. Changes are given in batches. A read finds what waits to be written in memory, so it does not wait either. A batch is written completely or not at all, and batches are written in order. If the program or the machine stops, the newest batches may be lost, but nothing is left half written.
 
 If the store cannot be written to or read, for example because the disk is full, the program logs the reason and ends at once, as it does when a script fails. So nothing is saved on top of a gap, and nobody plays on in a world that is no longer saved. The world is then as it was at the last save.
 

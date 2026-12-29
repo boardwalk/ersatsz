@@ -19,7 +19,7 @@ namespace assets {
 void use_game(std::filesystem::path folder);
 
 // `name` is under assets/. Looks beside the program and then in the folders
-// above it, so a build finds both its own assets and the repository's.
+// above it, up to the first that has a manifest, so a build finds the repository's.
 [[nodiscard]] std::optional<std::filesystem::path> find_bundled(std::string_view name);
 
 // Bundled or downloaded. If it is neither, returns the path it should have,
@@ -44,6 +44,13 @@ struct Manifest {
 
 [[nodiscard]] std::optional<Manifest> load_manifest();
 
-[[nodiscard]] std::filesystem::path get_cache_folder();
+// Returns nothing if the environment does not tell where the user's files are, as for a
+// service without HOME.
+[[nodiscard]] std::optional<std::filesystem::path> get_cache_folder();
+#ifdef _WIN32
+constexpr std::string_view kCacheVariable = "LOCALAPPDATA";
+#else
+constexpr std::string_view kCacheVariable = "HOME";
+#endif
 
 } // namespace assets

@@ -24,6 +24,7 @@
 #include "quiet_checks.h"
 #include "record/cbor.h"
 #include "record/fields.h"
+#include "record/struct_cbor.h"
 #include "script_checks.h"
 #include "session/lag.h"
 #include "session/link.h"
@@ -933,8 +934,7 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
     }
     account::Account kept;
     const std::optional<std::string> bytes = again->state.store->get(account::make_key("ann"));
-    const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
-    expect(value && record::read_value(*value, kept) && kept.characters == std::vector{anns} &&
+    expect(bytes && record::decode_cbor(*bytes, kept) && kept.characters == std::vector{anns} &&
                again->state.realm == realm,
            "the world keeps the account, its characters and the realm");
     hostcheck::make_admin(*again->state.store, "ann");
@@ -997,8 +997,7 @@ std::vector<std::string> describe_saved_objects(const store::Store& store) {
     std::vector<std::string> objects;
     store.scan("column/", [&](std::string_view, std::string_view bytes) {
         sim::ColumnContents column;
-        const std::optional<record::Value> value = record::read_cbor(bytes);
-        if (value && record::read_value(*value, column)) {
+        if (record::decode_cbor(bytes, column)) {
             for (const sim::Object& object : column.objects) {
                 objects.push_back(std::format("{} {} ", object.id, object.kind));
             }

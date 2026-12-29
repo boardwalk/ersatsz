@@ -1,5 +1,6 @@
 #include "seal/seal.h"
 
+#include "record/hex.h"
 #include "seal/key.h"
 
 #include "monocypher.h"
@@ -18,7 +19,6 @@ constexpr std::size_t kNonceSize = 24;
 constexpr std::size_t kMacSize = 16;
 // High, because files are sealed rarely, and it does not slow unsealing.
 constexpr int kCompressionLevel = 19;
-constexpr unsigned long long kMaxUnsealedSize = 4ULL << 30U;
 
 const std::uint8_t* get_bytes(std::string_view text) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): bytes are read as bytes.
@@ -35,13 +35,7 @@ std::uint8_t* get_bytes(std::string& text) {
 std::string compute_hash(std::string_view plain) {
     std::array<std::uint8_t, kHashSize> hash{};
     crypto_blake2b(hash.data(), hash.size(), get_bytes(plain), plain.size());
-    std::string text;
-    text.reserve(2 * kHashSize);
-    for (const std::uint8_t byte : hash) {
-        text.push_back("0123456789abcdef"[byte >> 4U]);
-        text.push_back("0123456789abcdef"[byte & 0xFU]);
-    }
-    return text;
+    return record::write_hex(hash);
 }
 
 std::string seal(std::string_view plain) {
@@ -65,7 +59,11 @@ std::string seal(std::string_view plain) {
     return sealed_text;
 }
 
-std::optional<std::string> unseal(std::string_view sealed) {
+std::uint64_t get_largest_sealed_size(std::uint64_t size) {
+    return ZSTD_compressBound(static_cast<std::size_t>(size)) + kNonceSize + kMacSize;
+}
+
+std::optional<std::string> unseal(std::string_view sealed, std::uint64_t expected_size) {
     if (sealed.size() < kNonceSize + kMacSize) {
         return std::nullopt;
     }
@@ -78,8 +76,7 @@ std::optional<std::string> unseal(std::string_view sealed) {
         return std::nullopt;
     }
     const unsigned long long size = ZSTD_getFrameContentSize(compressed.data(), compressed.size());
-    if (size == ZSTD_CONTENTSIZE_UNKNOWN || size == ZSTD_CONTENTSIZE_ERROR ||
-        size > kMaxUnsealedSize) {
+    if (size != expected_size) {
         return std::nullopt;
     }
     std::string plain(static_cast<std::size_t>(size), '\0');

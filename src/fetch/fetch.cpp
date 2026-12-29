@@ -8,11 +8,13 @@
 #include <curl/curl.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <optional>
 #include <set>
 #include <string>
 #include <system_error>
+#include <thread>
 
 namespace fetch {
 namespace {
@@ -36,12 +38,17 @@ bool initialize_curl() {
 struct Download {
     std::string bytes;
     std::string_view name;
+    std::uint64_t most = 0; // in bytes
     std::uint64_t logged_steps = 0;
 };
 
 // A CURLOPT_WRITEFUNCTION callback.
 std::size_t append_to_download(char* data, std::size_t size, std::size_t count, void* user) {
     auto& download = *static_cast<Download*>(user);
+    // Stops the download.
+    if (download.bytes.size() + (size * count) > download.most) {
+        return 0;
+    }
     download.bytes.append(data, size * count);
     constexpr std::uint64_t kLogEveryBytes = 10ULL << 20U;
     if (download.bytes.size() / kLogEveryBytes > download.logged_steps) {
@@ -60,6 +67,7 @@ std::optional<std::string> download_file(const std::string& url, const assets::F
     }
     Download download;
     download.name = file.name;
+    download.most = seal::get_largest_sealed_size(file.size);
     curl_easy_setopt(easy, CURLOPT_URL, url.c_str());
     curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, "http,file");
     curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS_STR, "http");
@@ -118,8 +126,8 @@ bool download_to_cache(const std::string& url, const std::filesystem::path& cach
     if (!sealed) {
         return false;
     }
-    const std::optional<std::string> opened = seal::unseal(*sealed);
-    if (!opened || opened->size() != file.size || seal::compute_hash(*opened) != file.hash) {
+    const std::optional<std::string> opened = seal::unseal(*sealed, file.size);
+    if (!opened || seal::compute_hash(*opened) != file.hash) {
         logging::log_error(get_log_tag(), "the downloaded {} does not match the manifest",
                            file.name);
         return false;
@@ -131,6 +139,24 @@ bool download_to_cache(const std::string& url, const std::filesystem::path& cach
     logging::log_info(get_log_tag(), "downloaded {} in {:.1f} s", file.name,
                       timing::convert_to_seconds(stopwatch.get_elapsed()));
     return true;
+}
+
+// Waits while another copy of the game is updating it. The file is beside the folder, where
+// nothing is cleaned up.
+std::optional<files::FileLock> open_cache_lock(const std::filesystem::path& cache) {
+    std::filesystem::path file = cache;
+    file += ".lock";
+    for (bool has_logged = false;; has_logged = true) {
+        bool is_locked = false;
+        std::optional<files::FileLock> lock = files::FileLock::acquire(file, is_locked);
+        if (lock || !is_locked) {
+            return lock;
+        }
+        if (!has_logged) {
+            logging::log_info(get_log_tag(), "waiting for another copy of the game to download");
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
 }
 
 } // namespace
@@ -147,6 +173,11 @@ bool update_cache(const assets::Manifest& manifest, const std::filesystem::path&
     if (all_shipped) {
         return true;
     }
+    const std::optional<files::FileLock> lock = open_cache_lock(cache);
+    if (!lock) {
+        logging::log_error(get_log_tag(), "could not write to the cache in {}", cache.string());
+        return false;
+    }
     remove_unlisted_files(cache, listed);
     return std::ranges::all_of(manifest.files, [&](const assets::FetchedFile& file) {
         if (is_shipped(file.name) || is_cached(cache, file)) {
@@ -161,9 +192,24 @@ bool update_cache() {
     if (!manifest) {
         return true;
     }
-    return update_cache(*manifest, assets::get_cache_folder(), [](std::string_view name) {
+    const IsShipped is_shipped = [](std::string_view name) {
         return assets::find_bundled(name).has_value();
-    });
+    };
+    const std::optional<std::filesystem::path> cache = assets::get_cache_folder();
+    if (!cache) {
+        const bool all_shipped =
+            std::ranges::all_of(manifest->files, [&](const assets::FetchedFile& file) {
+                return is_shipped(file.name);
+            });
+        if (!all_shipped) {
+            logging::log_error(get_log_tag(),
+                               "could not find a folder to download to: set {} to an "
+                               "absolute path",
+                               assets::kCacheVariable);
+        }
+        return all_shipped;
+    }
+    return update_cache(*manifest, *cache, is_shipped);
 }
 
 } // namespace fetch

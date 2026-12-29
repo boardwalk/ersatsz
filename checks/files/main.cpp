@@ -64,11 +64,6 @@ int run() {
            "a program with the leftover file open cannot read what is written");
 #endif
 
-    const std::filesystem::path log = folder / "more" / "log.txt";
-    expect(files::append(log, "first\n") && files::append(log, "second\n") &&
-               files::read(log) == "first\nsecond\n",
-           "appending adds to the end, and creates the file and its folder if needed");
-
     const std::filesystem::path claimed = folder / "claims" / "one.lock";
     bool taken = true;
     std::optional<files::FileLock> claim = files::FileLock::acquire(claimed, taken);

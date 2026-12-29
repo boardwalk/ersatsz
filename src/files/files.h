@@ -26,10 +26,6 @@ enum class Readers : std::uint8_t {
 [[nodiscard]] bool write(const std::filesystem::path& path, std::string_view bytes,
                          Readers readers = Readers::Any);
 
-// Creates the file and its folder if needed. A crash can leave part of the
-// data.
-[[nodiscard]] bool append(const std::filesystem::path& path, std::string_view bytes);
-
 // Lets one program at a time use a file. The system releases it when the
 // program ends, even after a crash.
 class FileLock {

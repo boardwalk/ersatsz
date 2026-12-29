@@ -8,6 +8,7 @@
 #include "net/noise.h"
 #include "net/peer.h"
 #include "net/udp.h"
+#include "record/hex.h"
 
 #include <algorithm>
 #include <array>
@@ -813,13 +814,8 @@ constexpr std::array<std::string_view, 5> kSent = {
     "bb31c9da10d5639a4cdb88a12f5c61de41bbc7df09bf75d94f8184fe4157f5c68f",
 };
 
-std::string read_hex(std::string_view letters) {
-    std::string bytes;
-    for (std::size_t at = 0; at + 1 < letters.size(); at += 2) {
-        bytes.push_back(
-            static_cast<char>(std::stoi(std::string(letters.substr(at, 2)), nullptr, 16)));
-    }
-    return bytes;
+std::string read_hex(std::string_view text) {
+    return record::read_hex(text).value_or("");
 }
 
 net::Key read_key(std::string_view letters) {

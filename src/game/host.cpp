@@ -5,8 +5,8 @@
 #include "game/world_time.h"
 #include "logging/logging.h"
 #include "places/encoding.h"
-#include "record/cbor.h"
 #include "record/fields.h"
+#include "record/struct_cbor.h"
 #include "record/value.h"
 #include "sim/encoding.h"
 #include "sim/scripts.h"
@@ -80,15 +80,6 @@ template <typename Fields> void describe(Fields& fields, SavedPlayer& saved) {
     describe(fields, saved.character);
 }
 
-template <typename T> std::string encode_record(const T& thing) {
-    return record::write_cbor(record::make_value(thing));
-}
-
-template <typename T> bool read_record(std::string_view bytes, T& thing) {
-    const std::optional<record::Value> value = record::read_cbor(bytes);
-    return value && record::read_value(*value, thing);
-}
-
 // Returns false on failure, and sets `already_open` if another process has the
 // world. A world in another format is moved aside.
 bool open_store(const std::filesystem::path& save_folder, WorldState& state, bool& already_open) {
@@ -103,7 +94,7 @@ bool open_store(const std::filesystem::path& save_folder, WorldState& state, boo
             return false;
         });
         const std::optional<std::string> saved_format = (*store)->get(kFormatKey);
-        if (!empty && !(saved_format && read_record(*saved_format, format))) {
+        if (!empty && !(saved_format && record::decode_cbor(*saved_format, format))) {
             format = 0;
         }
     }
@@ -164,7 +155,7 @@ public:
     [[nodiscard]] std::optional<places::Placement> load(sim::ObjectId id) override {
         const std::optional<std::string> bytes = store_.get(make_key(kPlacePrefix, id));
         places::Placement placement;
-        if (!bytes || !read_record(*bytes, placement)) {
+        if (!bytes || !record::decode_cbor(*bytes, placement)) {
             return std::nullopt;
         }
         return placement;
@@ -180,26 +171,27 @@ bool read_world(WorldState& state) {
     state.stored_places = std::make_unique<StoredPlaces>(*state.store);
     state.places->set_storage(*state.stored_places);
     if (const std::optional<std::string> bytes = state.store->get(kObjectsKey)) {
-        good = good && read_record(*bytes, state.objects.emplace());
+        good = good && record::decode_cbor(*bytes, state.objects.emplace());
     }
     if (const std::optional<std::string> bytes = state.store->get(kTimeKey)) {
         SavedTime time;
-        good = good && read_record(*bytes, time);
+        good = good && record::decode_cbor(*bytes, time);
         state.time = get_time_now(time);
     }
     if (const std::optional<std::string> bytes = state.store->get(kTickRateKey)) {
         std::uint32_t per_second = 0;
-        good = good && read_record(*bytes, per_second);
+        good = good && record::decode_cbor(*bytes, per_second);
         state.tick_rate = timing::TickRate(per_second);
     }
     if (const std::optional<std::string> bytes = state.store->get(kSendRateKey)) {
-        good = good && read_record(*bytes, state.send_rate);
+        good = good && record::decode_cbor(*bytes, state.send_rate);
     }
     // A new world has no number yet.
     const std::optional<std::string> realm = state.store->get(account::kRealmKey);
     record::Bytes kept_realm;
-    const std::optional<account::Realm> read =
-        realm && read_record(*realm, kept_realm) ? account::read_realm(kept_realm) : std::nullopt;
+    const std::optional<account::Realm> read = realm && record::decode_cbor(*realm, kept_realm)
+                                                   ? account::read_realm(kept_realm)
+                                                   : std::nullopt;
     if (read) {
         state.realm = *read;
     } else {
@@ -207,9 +199,9 @@ bool read_world(WorldState& state) {
         store::Batch batch;
         // Written with the format, so that the store is valid even if nothing else is
         // saved.
-        batch.put(std::string(kFormatKey), encode_record(kFormat));
+        batch.put(std::string(kFormatKey), record::encode_cbor(kFormat));
         batch.put(std::string(account::kRealmKey),
-                  encode_record(account::convert_to_bytes(state.realm)));
+                  record::encode_cbor(account::convert_to_bytes(state.realm)));
         state.store->write(std::move(batch));
     }
     if (!good) {
@@ -227,7 +219,7 @@ bool read_player(const WorldState& state, sim::CharacterId number,
         return true;
     }
     SavedPlayer saved;
-    if (!read_record(*bytes, saved) || !places::is_valid(saved.player) ||
+    if (!record::decode_cbor(*bytes, saved) || !places::is_valid(saved.player) ||
         saved.player.number != number || saved.character.character.id != number ||
         !is_in_world(saved.character.character.position)) {
         logging::log_error(kLog, "could not read the saved player {}", number);
@@ -248,7 +240,7 @@ std::map<sim::CharacterId, places::Player> load_players(const store::Store& stor
         std::from_chars(digits.data(), digits.data() + digits.size(), number);
         highest_number = std::max(highest_number, number);
         SavedPlayer saved;
-        if (read_record(bytes, saved) && places::is_valid(saved.player)) {
+        if (record::decode_cbor(bytes, saved) && places::is_valid(saved.player)) {
             players.insert_or_assign(saved.player.number, std::move(saved.player));
         }
         return true;
@@ -614,7 +606,8 @@ std::optional<account::Account> Host::load_account(std::string_view name) const 
     }
     account::Account account;
     const std::optional<std::string> bytes = world_->store->get(account::make_key(name));
-    return bytes && read_record(*bytes, account) ? std::optional(std::move(account)) : std::nullopt;
+    return bytes && record::decode_cbor(*bytes, account) ? std::optional(std::move(account))
+                                                         : std::nullopt;
 }
 
 // Read again each time, since two seats may use the same account.
@@ -702,7 +695,7 @@ void Host::save_account(const account::Account& account) {
         return;
     }
     store::Batch batch;
-    batch.put(account::make_key(account.name), encode_record(account));
+    batch.put(account::make_key(account.name), record::encode_cbor(account));
     world_->store->write(std::move(batch));
 }
 
@@ -1086,7 +1079,7 @@ std::optional<std::uint64_t> Host::find_made_hash(sim::ObjectId id) {
     std::uint64_t made = 0;
     const std::optional<std::string> saved =
         world.store ? world.store->get(make_key(kPlaceMadePrefix, id)) : std::nullopt;
-    if (!saved || !read_record(*saved, made)) {
+    if (!saved || !record::decode_cbor(*saved, made)) {
         return std::nullopt;
     }
     world.made.emplace(id, made);
@@ -1108,24 +1101,25 @@ void Host::save() {
     // Everything is written in one batch, so that a save is complete or not
     // there at all.
     store::Batch batch;
-    batch.put(std::string(kFormatKey), encode_record(kFormat));
+    batch.put(std::string(kFormatKey), record::encode_cbor(kFormat));
     for (const sim::ObjectId id : std::exchange(world_->unsaved_places, {})) {
         if (const places::KnownPlace* place = world_->places->find(id)) {
-            batch.put(make_key(kPlacePrefix, id), encode_record(place->placement));
+            batch.put(make_key(kPlacePrefix, id), record::encode_cbor(place->placement));
             for (const world::Sector column : places::get_columns(place->placement.area)) {
                 batch.put(make_place_column_key(column, id), std::string());
             }
         }
     }
     for (const sim::ObjectId id : std::exchange(world_->unsaved_made, {})) {
-        batch.put(make_key(kPlaceMadePrefix, id), encode_record(world_->made.at(id)));
+        batch.put(make_key(kPlaceMadePrefix, id), record::encode_cbor(world_->made.at(id)));
     }
-    batch.put(std::string(kTimeKey), encode_record(make_saved_time(simulation_->get_world_time())));
+    batch.put(std::string(kTimeKey),
+              record::encode_cbor(make_saved_time(simulation_->get_world_time())));
     batch.put(std::string(kTickRateKey),
-              encode_record(simulation_->get_tick_rate().get_per_second()));
-    batch.put(std::string(kSendRateKey), encode_record(send_rate_));
+              record::encode_cbor(simulation_->get_tick_rate().get_per_second()));
+    batch.put(std::string(kSendRateKey), record::encode_cbor(send_rate_));
     batch.put(std::string(kObjectsKey),
-              encode_record(sim::unload_columns(simulation_->save().objects)));
+              record::encode_cbor(sim::unload_columns(simulation_->save().objects)));
     columns_->save(batch, simulation_->get_column_contents());
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
         // Players outside the world keep the position they left from.
@@ -1134,7 +1128,7 @@ void Host::save() {
             .character = active->out_of_world ? active->kept
                                               : simulation_->copy_character(active->character),
         };
-        batch.put(make_key(kPlayerPrefix, saved.player.number), encode_record(saved));
+        batch.put(make_key(kPlayerPrefix, saved.player.number), record::encode_cbor(saved));
     }
     world_->store->write(std::move(batch));
 }

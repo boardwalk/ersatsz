@@ -179,8 +179,11 @@ int run(std::string_view place, const std::string& name, std::string_view text) 
     if (!command) {
         return print_error("the command is not a valid value, such as [\"list_commands\", {}]");
     }
-    const user::ServerAddress address = user::parse_server_address(place, session::kPort);
-    const std::optional<net::Address> server = net::find_address(address.host, address.port);
+    const auto address = user::parse_server_address(place, session::kPort);
+    if (!address) {
+        return print_error("the port must be a number from 1 to 65535");
+    }
+    const std::optional<net::Address> server = net::find_address(address->host, address->port);
     if (!server) {
         return print_error("could not find the server");
     }
@@ -189,7 +192,7 @@ int run(std::string_view place, const std::string& name, std::string_view text) 
         return print_error("could not open a socket: " + socket.error());
     }
     const UserFolder folder = user::get_user_folder();
-    Session session(std::move(*socket), *server, user::find_known_key(folder, address.format()));
+    Session session(std::move(*socket), *server, user::find_known_key(folder, address->format()));
     const auto answer = run_command(session, folder, name, *std::move(command));
     if (!answer) {
         return print_error(answer.error());
