@@ -18,11 +18,8 @@ constexpr std::int32_t kCellsPerMetre = 2;
 constexpr float kCellSize = 0.5F; // metres
 constexpr std::int32_t kSectorCells = kSectorSize * kCellsPerMetre;
 
-// Bits for each axis of a SectorId. Sector numbers go from -kSectorReach up
-// to, but not including, kSectorReach.
-constexpr unsigned kSectorIdBits = 21;
+// Sector numbers go from -kSectorReach up to, but not including, kSectorReach.
 constexpr std::int32_t kSectorReach = 1'048'576;
-static_assert(std::uint64_t{kSectorReach} * 2 == std::uint64_t{1} << kSectorIdBits);
 
 // The distance around the world, in sectors. Must be a power of two.
 constexpr std::int32_t kWorldSectors = 131'072;
@@ -201,36 +198,11 @@ constexpr Cell get_first_cell(Sector sector) {
     return {sector.x * kSectorCells, sector.y * kSectorCells, sector.z * kSectorCells};
 }
 
-// A sector as one number, with x in the lowest bits. Adding kSectorReach keeps
-// the parts from being negative.
-struct SectorId {
-    std::uint64_t value = 0;
-
-    friend constexpr auto operator<=>(const SectorId&, const SectorId&) = default;
-};
-
-constexpr bool has_id(Sector sector) {
+constexpr bool is_valid(Sector sector) {
     const auto fits = [](std::int32_t coordinate) {
         return coordinate >= -kSectorReach && coordinate < kSectorReach;
     };
     return fits(sector.x) && fits(sector.y) && fits(sector.z);
-}
-
-// Only for sectors that has_id() accepts.
-constexpr SectorId make_sector_id(Sector sector) {
-    const auto part = [](std::int32_t coordinate) {
-        return static_cast<std::uint64_t>(std::int64_t{coordinate} + kSectorReach);
-    };
-    const std::uint64_t value = part(sector.x) | (part(sector.y) << kSectorIdBits) |
-                                (part(sector.z) << (2 * kSectorIdBits));
-    return {value};
-}
-
-constexpr Sector get_sector(SectorId id) {
-    const auto part = [id](unsigned shift) {
-        return static_cast<std::int32_t>((id.value >> shift) & 0x1fffffU) - kSectorReach;
-    };
-    return {part(0), part(kSectorIdBits), part(2 * kSectorIdBits)};
 }
 
 // Normalized if each part of the offset is at least 0 and less than

@@ -56,22 +56,15 @@ std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool
         logging::log_error(kLog, "could not make a world from the map at {}", setup.map);
         return nullptr;
     }
-    std::optional<game::OpenedWorld> opened = game::open_world(made->land->map,
-                                                               {
-                                                                   .start = setup.start,
-                                                                   .save_folder = setup.save_folder,
-                                                                   .block = land::kLandBlock,
-                                                                   .levels = setup.levels,
-                                                               },
-                                                               already_open);
+    std::optional<game::WorldState> opened =
+        game::open_world(setup.save_folder, setup.start, already_open);
     if (!opened) {
         return nullptr;
     }
     logging::log_info(kLog, "the world runs at {} ticks a second",
-                      opened->state.tick_rate.get_per_second());
-    // Use the level as the recipe makes it, as clients do.
+                      opened->tick_rate.get_per_second());
     return std::make_unique<session::Server>(
-        game::create_host(std::move(*made), std::move(opened->state), scripts, false, recipe));
+        game::create_host(std::move(*made), std::move(*opened), scripts, false, recipe));
 }
 
 std::optional<net::KeyPair>

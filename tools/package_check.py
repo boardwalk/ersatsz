@@ -14,9 +14,6 @@ from tools.publish_steam import unpack_package
 def check_package(archive: Path) -> None:
     """Unpack a package as players get it, and run its game for a moment. In the repository,
     the game would find files that a package may lack."""
-    if os.environ.get("ERSATSZ_SKIP_RENDER_CHECK"):
-        print("the package was not started: ERSATSZ_SKIP_RENDER_CHECK is set")
-        return
     environment = dict(os.environ)
     if CACHE is not None:
         # The game downloads its large files, which should happen once and not in every run.

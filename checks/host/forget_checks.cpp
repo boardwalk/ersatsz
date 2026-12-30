@@ -292,16 +292,14 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
                  Goes goes = Goes::Out, const script::SharedScripts& reloaded = nullptr,
                  const std::vector<Step>& steps = {},
                  const script::SharedScripts& repaired = nullptr) {
-    std::optional<game::OpenedWorld> opened =
-        game::open_world(map, {.start = {}, .save_folder = keep, .block = 4, .levels = 11});
+    std::optional<game::WorldState> opened = game::open_world(keep);
     if (!opened) {
         return {};
     }
-    make_admin(*opened->state.store, "ann");
-    const world::Land land = opened->level.land.value_or(world::Land());
-    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
-                                           scripts, false, {},
-                                           [next = std::deque{reloaded, repaired}] mutable {
+    make_admin(*opened->store, "ann");
+    const world::Land land = make_land(map);
+    session::Server host(game::create_host(make_land_level(map), std::move(*opened), scripts, false,
+                                           {}, [next = std::deque{reloaded, repaired}] mutable {
                                                const script::SharedScripts found = next.front();
                                                next.pop_front();
                                                return found;

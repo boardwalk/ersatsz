@@ -408,8 +408,7 @@ def format_ninja_path(path: Path) -> str:
 
 
 def join_for_shell(args: list[str]) -> str:
-    joined = subprocess.list2cmdline(args) if os.name == "nt" else shlex.join(args)
-    return joined.replace("$", "$$")
+    return shlex.join(args).replace("$", "$$")
 
 
 @dataclass(frozen=True)
@@ -781,15 +780,12 @@ def get_recording_path(output: Path) -> Path:
 
 def start_rendering(
     plan: Plan, start, output: Path
-) -> dict[str, tuple[Path, concurrent.futures.Future]] | None:
+) -> dict[str, tuple[Path, concurrent.futures.Future]]:
     """Start drawing a frame of each scene without a window, with Vulkan's validation
     layers.
 
-    Returns the frame's path and the running program for each scene, or None if
-    rendering is not checked (see check_rendering).
+    Returns the frame's path and the running program for each scene.
     """
-    if os.environ.get("ERSATSZ_SKIP_RENDER_CHECK"):
-        return None
     environment = make_drawing_environment()
     frames = {}
     for name, arguments in RENDER_CHECKS.items():
@@ -826,26 +822,22 @@ def make_drawing_environment() -> dict[str, str]:
 
 def check_rendering(
     plan: Plan,
-    frames: dict[str, tuple[Path, concurrent.futures.Future]] | None,
+    frames: dict[str, tuple[Path, concurrent.futures.Future]],
     config: str,
     output: Path,
 ) -> None:
     """Compare the frames from start_rendering with their reference pictures.
 
     Drawing needs the validation layers and a Vulkan 1.3 device, which can be a software
-    one such as Mesa's lavapipe. A machine without them can set
-    ERSATSZ_SKIP_RENDER_CHECK. The check is never skipped automatically.
+    one such as Mesa's lavapipe.
     """
-    if frames is None:
-        print("rendering not checked: ERSATSZ_SKIP_RENDER_CHECK is set")
-        return
     for name, (frame, future) in frames.items():
         result = future.result()
         print(result.stdout + result.stderr, end="")
         if result.returncode != 0:
             fail(
-                f"the client failed to draw (exit code {result.returncode}). If this machine has "
-                f"no Vulkan device or validation layers, set ERSATSZ_SKIP_RENDER_CHECK=1."
+                f"the client failed to draw (exit code {result.returncode}). It needs a Vulkan device "
+                f"and validation layers (mesa-vulkan-drivers and vulkan-validationlayers on Debian)."
             )
         reference = RENDER_CHECK_REFERENCES / f"{name}.png"
         compare_images(frame, reference)

@@ -526,9 +526,7 @@ private:
                 seat->show_places(fade && !seat->is_arriving());
                 views.push_back(&seat->get_meshes());
             }
-            for (const world::Area& hole : holes) {
-                view::rebuild_land(state_.renderer, state_.level, views, hole);
-            }
+            view::rebuild_land(state_.renderer, state_.level, views, holes);
         }
     }
 

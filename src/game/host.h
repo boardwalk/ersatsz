@@ -75,24 +75,11 @@ struct WorldState {
     account::HostKey host_secret{};
 };
 
-// `start` is for new characters when nobody is playing. `block` and `levels`
-// are as in land::make_map_level.
-struct WorldSetup {
-    std::optional<world::Cell> start;
-    std::optional<std::filesystem::path> save_folder;
-    int block = 4;
-    int levels = 11;
-};
-
-struct OpenedWorld {
-    WorldState state;
-    world::Level level;
-};
-
-// Opens the saved world, or makes a new one. Returns nothing if it cannot be
-// read, or is open already, which also sets `already_open`.
-std::optional<OpenedWorld> open_world(std::shared_ptr<const land::MapLand> map,
-                                      const WorldSetup& setup, bool* already_open = nullptr);
+// `start` is for new characters when nobody is playing. Returns nothing if the world cannot
+// be read, or is open already, which also sets `already_open`.
+std::optional<WorldState> open_world(const std::optional<std::filesystem::path>& save_folder,
+                                     std::optional<world::Cell> start = std::nullopt,
+                                     bool* already_open = nullptr);
 
 class Host final : public session::Game {
 public:
@@ -142,10 +129,6 @@ private:
         session::ClientId client;
         Seat seat;
         sim::CharacterId character;
-        // The character is not in the simulation, and `kept` has it and what
-        // it holds.
-        bool out_of_world = false;
-        sim::CharacterObjects kept;
         std::optional<bot::Walker> walker;
         std::uint64_t ticks = 0;
         // The times it had travelled when its position was last checked, if it was.
@@ -239,14 +222,11 @@ private:
     void set_modes(sim::CharacterId id, std::uint8_t modes);
     void send_to_partition(PartitionMessage message);
     void send_all_to_partitions(std::vector<PartitionMessage> messages);
-    void choose_start(ActivePlayer& active);
-    [[nodiscard]] world::Position find_position_beside(const ActivePlayer& active) const;
+    void choose_start(places::Player& player);
+    [[nodiscard]] world::Position find_position_beside_players() const;
     void remove_player(session::ClientId client, Seat seat);
-    void take_out_of_world(ActivePlayer& active);
-    // Works for characters outside the simulation too.
     [[nodiscard]] world::Position get_feet(const ActivePlayer& active) const;
-    [[nodiscard]] bool is_clear_of_others(const ActivePlayer& active,
-                                          const world::Position& at) const;
+    [[nodiscard]] bool is_clear_of_players(const world::Position& at) const;
     // Moves the character as if it were new, with what it holds.
     void move_player(ActivePlayer& active, const world::Position& feet);
     // The paths of players are long, so most saves leave them out.
@@ -362,6 +342,8 @@ private:
     std::unique_ptr<sim::Simulation> simulation_;
     // In the order they joined.
     std::vector<std::unique_ptr<ActivePlayer>> players_;
+    // Whom the planner makes a start for, before they are in the world.
+    std::optional<Planner::Player> arriving_player_;
     // Those who are saved or were here before, and are not playing.
     std::map<sim::CharacterId, places::Player> absent_players_;
     std::uint64_t highest_saved_number_ = 0;

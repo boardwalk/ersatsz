@@ -13,17 +13,20 @@ namespace {
 
 const logging::Tag kLog("game.scripts");
 
-} // namespace
-
-sim::PlacedSource make_place_lookup(const places::Places& places) {
-    return [&places](world::Cell low, world::Cell high) {
+sim::PlacedSource make_place_lookup(const places::Places* places) {
+    if (places == nullptr) {
+        return {};
+    }
+    return [places](world::Cell low, world::Cell high) {
         sim::PlacedPieces placed;
-        for (const places::Place::Group* group : places.find_groups_in_area(low, high)) {
+        for (const places::Place::Group* group : places->find_groups_in_area(low, high)) {
             placed.groups.push_back({.id = group->id, .pieces = group->pieces});
         }
         return placed;
     };
 }
+
+} // namespace
 
 sim::GroundSource make_land_ground(const world::Land& land) {
     return [&land](world::Cell chunk) {
@@ -36,14 +39,30 @@ sim::GroundSource make_land_ground(const world::Land& land) {
     };
 }
 
+std::unique_ptr<Simulation> make_simulation(const world::Level& level, const places::Places* places,
+                                            sim::Kinds kinds) {
+    return std::make_unique<Simulation>(
+        level.pieces,
+        level.land && level.land->levels >= 2 ? make_land_ground(*level.land) : sim::GroundSource(),
+        make_place_lookup(places), std::move(kinds));
+}
+
+void cut_land(world::Level& level, const std::map<sim::ObjectId, places::KnownPlace>& places) {
+    if (!level.land) {
+        return;
+    }
+    level.land->holes.clear();
+    for (const auto& [id, place] : places) {
+        if (place.made) {
+            level.land->holes.append_range(place.made->outside.holes);
+        }
+    }
+}
+
 FollowerWorld::FollowerWorld(const WorldInfo& world)
     : level_(world.level), place_maker_(world.places) {
-    const sim::GroundSource ground = level_.land && level_.land->levels >= 2
-                                         ? make_land_ground(*level_.land)
-                                         : sim::GroundSource();
     simulation_ =
-        std::make_unique<Simulation>(level_.pieces, ground, make_place_lookup(places_),
-                                     sim::load_kinds(world.scripts, world.scripts_version));
+        make_simulation(level_, &places_, sim::load_kinds(world.scripts, world.scripts_version));
     // The host sends what a column contains as it wakes, and the ids it may
     // use.
     simulation_->set_storage(sim::get_empty_storage());
@@ -51,12 +70,7 @@ FollowerWorld::FollowerWorld(const WorldInfo& world)
 }
 
 void FollowerWorld::update_places(const std::vector<world::Area>& changed) {
-    if (level_.land) {
-        level_.land->holes.clear();
-        for (const auto& [id, placed] : places_.get_places()) {
-            level_.land->holes.append_range(placed.made->outside.holes);
-        }
-    }
+    cut_land(level_, places_.get_places());
     simulation_->reload_ground(changed);
 }
 

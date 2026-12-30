@@ -35,7 +35,7 @@ class Toolchain:
     triple: str = ""
 
     def find_tool(self, name: str) -> Path:
-        return self.root / "bin" / (name + (".exe" if os.name == "nt" else ""))
+        return self.root / "bin" / (name)
 
     def find_compiler(self, name: str) -> Path:
         return self.find_tool(f"{self.triple}-{name}" if self.triple else name)
@@ -64,9 +64,7 @@ def find_toolchain() -> Toolchain:
         candidates.append(Path(override))
     candidates += [
         Path(f"/opt/homebrew/opt/llvm@{LLVM_MAJOR}"),
-        Path(f"/usr/local/opt/llvm@{LLVM_MAJOR}"),
         Path(f"/usr/lib/llvm-{LLVM_MAJOR}"),
-        Path("C:/Program Files/LLVM"),
     ]
     for name in (f"clang++-{LLVM_MAJOR}", "clang++"):
         if found := shutil.which(name):
@@ -82,8 +80,7 @@ def find_toolchain() -> Toolchain:
             seen.append(f"  {root} has Clang {major}")
     fail(
         f"LLVM {LLVM_MAJOR} not found. Install it (macOS: brew install llvm@{LLVM_MAJOR}; "
-        f"Linux: apt.llvm.org; Windows: the LLVM {LLVM_MAJOR} installer), or set ERSATSZ_LLVM "
-        f"to its install directory.\n" + "\n".join(seen)
+        f"Linux: apt.llvm.org), or set ERSATSZ_LLVM to its install directory.\n" + "\n".join(seen)
     )
 
 

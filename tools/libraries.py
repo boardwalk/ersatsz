@@ -52,10 +52,6 @@ SLANG_BUILDS = {
         "macos-aarch64",
         "e32ec16326f23a1fe707d8006c185497f74e85075645ecf87c628d7d7b1f362f",
     ),
-    "windows-x86_64": (
-        "windows-x86_64",
-        "b02d0ed88d9268734266d41f42b9b813aa55df7aef0d7356bce8f27eaf14bf60",
-    ),
 }
 
 

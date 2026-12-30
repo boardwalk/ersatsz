@@ -149,12 +149,11 @@ struct OutputData {
 
 enum class Encoding : std::uint8_t { Srgb = 0, Hdr10 = 1 };
 
-// The images that a view is drawn into. `depth_view` is for FSR 3.
+// The images that a view is drawn into.
 struct Targets {
     Target color;
     Target motion;
     Target depth;
-    VkImageView depth_view = VK_NULL_HANDLE;
 };
 
 // `rect` is in pixels, and `world` is the size the scene is drawn at.
@@ -1845,10 +1844,6 @@ private:
 
     void destroy_world_targets(PaneState& pane) {
         for (Targets* targets : {&pane.screen, &pane.doorway}) {
-            if (targets->depth_view != VK_NULL_HANDLE) {
-                vkDestroyImageView(device_.device, targets->depth_view, nullptr);
-            }
-            targets->depth_view = VK_NULL_HANDLE;
             destroy_target(targets->depth);
             destroy_target(targets->motion);
             destroy_target(targets->color);
@@ -1857,29 +1852,16 @@ private:
 
     // All of them are also read by shaders.
     bool create_targets(Targets& targets, Extent size) {
-        if (!create_image(targets.color, world_format_, size,
-                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                          VK_IMAGE_ASPECT_COLOR_BIT) ||
-            !create_image(targets.motion, kMotionFormat, size,
-                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                          VK_IMAGE_ASPECT_COLOR_BIT) ||
-            !create_image(targets.depth, kDepthFormat, size,
-                          VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                          VK_IMAGE_ASPECT_DEPTH_BIT)) {
-            return false;
-        }
-        VkImageViewCreateInfo view_info{};
-        view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        view_info.image = targets.depth.image;
-        view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        view_info.format = kDepthFormat;
-        view_info.subresourceRange = make_whole_range(VK_IMAGE_ASPECT_DEPTH_BIT);
-        if (const VkResult result =
-                vkCreateImageView(device_.device, &view_info, nullptr, &targets.depth_view);
-            result != VK_SUCCESS) {
-            return fail("vkCreateImageView", result);
-        }
-        return true;
+        return create_image(targets.color, world_format_, size,
+                            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                            VK_IMAGE_ASPECT_COLOR_BIT) &&
+               create_image(targets.motion, kMotionFormat, size,
+                            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                            VK_IMAGE_ASPECT_COLOR_BIT) &&
+               create_image(targets.depth, kDepthFormat, size,
+                            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                VK_IMAGE_USAGE_SAMPLED_BIT,
+                            VK_IMAGE_ASPECT_DEPTH_BIT);
     }
 
     // The images can be read before a doorway was drawn, so they need a valid
@@ -2087,7 +2069,7 @@ private:
             return false;
         }
         bind_doorway_view(pane_index);
-        pane.fsr3.set_inputs(pane.screen.color.view, pane.screen.depth_view,
+        pane.fsr3.set_inputs(pane.screen.color.view, pane.screen.depth.view,
                              pane.screen.motion.view);
         bind_present(pane);
         return true;

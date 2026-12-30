@@ -62,14 +62,8 @@ static_assert(world::get_first_cell(Sector(-1, 0, 1)) == Cell(-512, 0, 512));
 static_assert(world::get_chunk(Cell(-1, 31, 32)) == Cell(-32, 0, 32));
 static_assert(world::kSectorCells % world::kChunkCells == 0);
 static_assert(world::kChunkCells % world::kCellsPerMetre == 0);
-// The home sector is in the middle: the top bit of each axis is set.
-static_assert(world::make_sector_id(Sector(0, 0, 0)).value ==
-              ((1ULL << 20U) | (1ULL << 41U) | (1ULL << 62U)));
-static_assert(world::make_sector_id(Sector(-world::kSectorReach, -world::kSectorReach,
-                                           -world::kSectorReach))
-                  .value == 0);
-static_assert(world::has_id(Sector(world::kSectorReach - 1, 0, -world::kSectorReach)));
-static_assert(!world::has_id(Sector(world::kSectorReach, 0, 0)));
+static_assert(world::is_valid(Sector(world::kSectorReach - 1, 0, -world::kSectorReach)));
+static_assert(!world::is_valid(Sector(world::kSectorReach, 0, 0)));
 static_assert(world::wrap(0) == 0 && world::wrap(5) == 5 && world::wrap(-5) == -5);
 static_assert(world::wrap(world::kWorldSectors / 2) == -world::kWorldSectors / 2);
 static_assert(world::wrap((world::kWorldSectors / 2) - 1) == (world::kWorldSectors / 2) - 1);

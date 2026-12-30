@@ -133,10 +133,8 @@ constexpr std::array kFatal = {
 
 std::uintptr_t get_crash_address(const void* context) {
     const auto* stopped = static_cast<const ucontext_t*>(context);
-#if defined(__APPLE__) && defined(__aarch64__)
+#ifdef __APPLE__
     return stopped->uc_mcontext->__ss.__pc;
-#elifdef __APPLE__
-    return stopped->uc_mcontext->__ss.__rip;
 #elifdef __aarch64__
     return stopped->uc_mcontext.pc;
 #else

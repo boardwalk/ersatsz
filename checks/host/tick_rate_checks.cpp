@@ -1,4 +1,5 @@
 #include "tick_rate_checks.h"
+#include "admin.h"
 
 #include "common/check.h"
 #include "common/scripts.h"
@@ -24,17 +25,13 @@ using check::expect;
 // The rate changes while a distant client's character runs.
 void check_tick_rate_changed(const std::shared_ptr<const land::MapLand>& map,
                              const std::filesystem::path& folder) {
-    const auto open = [&] {
-        return game::open_world(map,
-                                {.start = {}, .save_folder = folder, .block = 4, .levels = 11});
-    };
-    std::optional<game::OpenedWorld> opened = open();
+    std::optional<game::WorldState> opened = game::open_world(folder);
     if (!opened) {
         expect(false, "a world is made to change its tick rate");
         return;
     }
     {
-        auto game = std::make_unique<game::Host>(std::move(opened->level), std::move(opened->state),
+        auto game = std::make_unique<game::Host>(make_land_level(map), std::move(*opened),
                                                  check::get_scripts(), false, game::Recipe(),
                                                  script::read_scripts);
         game::Host& changing = *game;
@@ -69,8 +66,8 @@ void check_tick_rate_changed(const std::shared_ptr<const land::MapLand>& map,
                    "a client changes to the host's new tick rate at the same tick");
         }
     }
-    const std::optional<game::OpenedWorld> again = open();
-    expect(again && again->state.tick_rate == timing::TickRate(90), "a world keeps its tick rate");
+    const std::optional<game::WorldState> again = game::open_world(folder);
+    expect(again && again->tick_rate == timing::TickRate(90), "a world keeps its tick rate");
 }
 
 } // namespace hostcheck

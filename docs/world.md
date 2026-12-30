@@ -8,7 +8,6 @@
 - A float cannot cover the whole world precisely, so a `Position` has two parts: a sector, as integers, and an offset into that sector, as floats. A sector is a cube of 256 m a side. Within one, a float is precise to 0.015 mm, wherever the sector is.
 - The home sector is (0, 0, 0), at the middle of the world. The world grows from there in every direction.
 - The world wraps around east to west and south to north, after 131,072 sectors (33,554 km). It does not wrap up and down. Positions always use the sector number closest to home, and `get_offset` always goes the short way round.
-- A `SectorId` packs a sector into 64 bits, 21 for each axis.
 - The arithmetic gives the same results on every machine. It uses integers, and floats that are only added, subtracted, floored and scaled by powers of two.
 
 ## The grid

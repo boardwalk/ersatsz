@@ -34,13 +34,11 @@
 #include <utility>
 #include <vector>
 
-#ifndef _WIN32
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/prctl.h>
-#endif
 #endif
 
 namespace {
@@ -496,7 +494,6 @@ int write_until_stopped(const std::filesystem::path& folder) {
     }
 }
 
-#ifndef _WIN32
 // Kills a forked copy that is writing, a little later each round. No store may
 // be open here, as fork copies only one thread.
 void check_stopping(const std::filesystem::path& folder) {
@@ -593,7 +590,6 @@ void check_failures(const std::filesystem::path& folder) {
     expect(store && scan_all(*store, "").size() == 1 && store->get("first") == "one",
            "nothing is written after a write that failed, and what was there before stays");
 }
-#endif
 
 } // namespace
 
@@ -603,10 +599,8 @@ int main() {
         check_records();
         check_store(folder / "store");
         check_lock(folder / "lock");
-#ifndef _WIN32
         check_stopping(folder / "stopped");
         check_failures(folder / "failing");
-#endif
         return check::print_summary("ersatsz-storecheck");
     });
 }

@@ -16,7 +16,10 @@ namespace game {
 sim::GroundSource make_land_ground(const world::Land& land);
 
 // `places` must outlive the result.
-sim::PlacedSource make_place_lookup(const places::Places& places);
+std::unique_ptr<Simulation> make_simulation(const world::Level& level, const places::Places* places,
+                                            sim::Kinds kinds);
+// Cuts the land open where places are made.
+void cut_land(world::Level& level, const std::map<sim::ObjectId, places::KnownPlace>& places);
 
 // A client's copy of the world, kept in step by the host's changes and inputs.
 // A physics::Runtime must outlive it.

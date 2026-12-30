@@ -213,9 +213,6 @@ void Host::load_places_near(const world::Position& at) {
 // changed: nothing else brings a place within reach.
 void Host::load_places_near_players() {
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
-        if (active->out_of_world) {
-            continue;
-        }
         const PartId column = get_character_column(active->character);
         const Square soon = get_square(column, kMakeColumns + 2);
         if (active->places_column == column &&
@@ -241,14 +238,7 @@ void Host::update_ground(const std::vector<world::Area>& changed) {
     for (const world::Area& area : changed) {
         raise_places_version(area);
     }
-    if (level_.land) {
-        level_.land->holes.clear();
-        for (const auto& [id, place] : get_places()) {
-            if (place.made) {
-                level_.land->holes.append_range(place.made->outside.holes);
-            }
-        }
-    }
+    cut_land(level_, get_places());
     if (simulation_) {
         simulation_->reload_ground(changed);
     }
@@ -316,9 +306,6 @@ void Host::move_lost_players() {
     const places::Places& places = *world_->places;
     const world::Land& land = *level_.land;
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
-        if (active->out_of_world) {
-            continue;
-        }
         const sim::CharacterView character = simulation_->get_character(active->character);
         // Flying characters go through everything, so landing counts as arriving.
         if ((character.modes & sim::kFlying) != 0) {

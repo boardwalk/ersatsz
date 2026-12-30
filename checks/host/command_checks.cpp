@@ -129,17 +129,16 @@ void check_passwords(session::Server& host, session::Link& admin, session::Link&
 
 void check_commands(const std::shared_ptr<const land::MapLand>& map,
                     const std::filesystem::path& folder) {
-    std::optional<game::OpenedWorld> opened =
-        game::open_world(map, {.start = {}, .save_folder = folder, .block = 4, .levels = 11});
+    std::optional<game::WorldState> opened = game::open_world(folder);
     if (!opened) {
         expect(false, "a world is made to send commands to");
         return;
     }
-    make_admin(*opened->state.store, "ann");
-    const account::HostKey key = net::make_key_pair(opened->state.host_secret).public_key;
-    const account::Realm realm = account::make_client_realm(opened->state.realm, key);
-    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
-                                           check::get_scripts(), false));
+    make_admin(*opened->store, "ann");
+    const account::HostKey key = net::make_key_pair(opened->host_secret).public_key;
+    const account::Realm realm = account::make_client_realm(opened->realm, key);
+    session::Server host(
+        game::create_host(make_land_level(map), std::move(*opened), check::get_scripts(), false));
     const std::shared_ptr<session::Link> stranger = host.connect();
     const std::shared_ptr<session::Link> ann = host.connect();
     const std::shared_ptr<session::Link> bob = host.connect();

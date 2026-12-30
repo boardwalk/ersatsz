@@ -29,24 +29,19 @@ namespace {
 
 using check::expect;
 
-std::optional<game::OpenedWorld> open(const std::shared_ptr<const land::MapLand>& map,
-                                      const std::filesystem::path& folder) {
-    return game::open_world(map, {.start = {}, .save_folder = folder, .block = 4, .levels = 11});
-}
-
-void check_old_worlds(const std::shared_ptr<const land::MapLand>& map,
-                      const std::filesystem::path& folder) {
+void check_old_worlds(const std::filesystem::path& folder) {
     for (int time = 0; time < 2; ++time) {
-        std::optional<game::OpenedWorld> opened = open(map, folder);
+        std::optional<game::WorldState> opened = game::open_world(folder);
         if (!opened) {
             expect(false, "a world is made to be moved aside");
             return;
         }
         store::Batch batch;
         batch.put("world/format", record::encode_cbor(std::uint64_t{1}));
-        opened->state.store->write(std::move(batch));
+        opened->store->write(std::move(batch));
     }
-    expect(open(map, folder).has_value() && std::filesystem::exists(folder / "world-format-1") &&
+    expect(game::open_world(folder).has_value() &&
+               std::filesystem::exists(folder / "world-format-1") &&
                std::filesystem::exists(folder / "world-format-1-2"),
            "a second old world is moved aside without deleting the first");
 }
@@ -135,15 +130,15 @@ void check_crowd(session::Server& host) {
 
 void check_joining(const std::shared_ptr<const land::MapLand>& map,
                    const std::filesystem::path& folder) {
-    check_old_worlds(map, folder / "old");
-    std::optional<game::OpenedWorld> opened = open(map, folder / "crowd");
+    check_old_worlds(folder / "old");
+    std::optional<game::WorldState> opened = game::open_world(folder / "crowd");
     if (!opened) {
         expect(false, "a world is made to join");
         return;
     }
-    make_admin(*opened->state.store, "ann");
-    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
-                                           check::get_scripts(), false));
+    make_admin(*opened->store, "ann");
+    session::Server host(
+        game::create_host(make_land_level(map), std::move(*opened), check::get_scripts(), false));
     host.get_link()->to_host.emplace_back(
         game::Login{.seat = {1}, .name = "ann", .proof = {1, 2, 3}});
     host.get_link()->to_host.emplace_back(game::Join{.seat = {1}, .character = {}, .name = "Ann"});

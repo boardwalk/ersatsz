@@ -86,13 +86,8 @@ private:
 } // namespace
 
 void check_planner(const std::shared_ptr<const land::MapLand>& map) {
-    const std::optional<game::OpenedWorld> opened = game::open_world(
-        map, {.start = std::nullopt, .save_folder = std::nullopt, .block = 4, .levels = 11});
-    if (!opened || !opened->level.land) {
-        expect(false, "the check has land for a planner to use");
-        return;
-    }
-    const world::Land& land = *opened->level.land;
+    const world::Level level = make_land_level(map);
+    const world::Land land = make_land(map);
     const auto script = [](std::string_view step) {
         script::Scripts scripts = *check::get_scripts();
         scripts["planner"] =
@@ -100,7 +95,7 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map) {
         return std::make_shared<const script::Scripts>(std::move(scripts));
     };
     // Tries every spot twice. Most overlap a place that has just been placed.
-    Stood greedy(land, opened->level.start);
+    Stood greedy(land, level.start);
     game::Planner all(greedy, script(R"(
         local before = #world:find_near(player.at, 800)
         for _, spot in world:find("tower", { "hall" }, player.at, 400, 550) do
@@ -122,7 +117,7 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map) {
            "a planner places nothing where something was placed after it searched");
 
     // The player leaves during the search.
-    Stood leaving(land, opened->level.start);
+    Stood leaving(land, level.start);
     game::Planner left(leaving, script(R"(
         world:place(world:find("tower", { "hall" }, player.at, 400, 550)[1])
     )"),
@@ -136,10 +131,10 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map) {
 namespace {
 
 // Every place is saved, and listed under the columns that it covers.
-void check_saved_places(game::OpenedWorld again, const Placements& placements) {
-    places::Places& places = *again.state.places;
+void check_saved_places(game::WorldState again, const Placements& placements) {
+    places::Places& places = *again.places;
     std::set<std::string> listed;
-    again.state.store->scan("column_place/", [&](std::string_view key, std::string_view) {
+    again.store->scan("column_place/", [&](std::string_view key, std::string_view) {
         listed.insert(std::string(key.substr(key.rfind('/') + 1)));
         return true;
     });
@@ -154,16 +149,16 @@ void check_saved_places(game::OpenedWorld again, const Placements& placements) {
 // Progress comes from the object that stands for a place, which sees a player go
 // in and come out. Returns the places.
 Placements check_player_progress(const std::shared_ptr<const land::MapLand>& map,
-                                 const game::WorldSetup& setup) {
-    std::optional<game::OpenedWorld> opened = game::open_world(map, setup);
+                                 const std::filesystem::path& keep) {
+    std::optional<game::WorldState> opened = game::open_world(keep);
     if (!opened) {
         expect(false, "a world is created, for a player to finish places in");
         return {};
     }
-    make_admin(*opened->state.store, "ann");
-    const world::Land land = opened->level.land.value_or(world::Land());
-    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
-                                           check::get_scripts(), false));
+    make_admin(*opened->store, "ann");
+    const world::Land land = make_land(map);
+    session::Server host(
+        game::create_host(make_land_level(map), std::move(*opened), check::get_scripts(), false));
     Follower follower(host);
     Placements places;
     const auto told = [&](const Heard& now) { places.insert_range(now.told_places); };
@@ -225,14 +220,8 @@ Placements check_player_progress(const std::shared_ptr<const land::MapLand>& map
 
 void check_places(const std::shared_ptr<const land::MapLand>& map,
                   const std::filesystem::path& keep) {
-    const game::WorldSetup setup = {
-        .start = std::nullopt,
-        .save_folder = keep,
-        .block = 4,
-        .levels = 11,
-    };
-    const Placements places = check_player_progress(map, setup);
-    if (std::optional<game::OpenedWorld> again = game::open_world(map, setup)) {
+    const Placements places = check_player_progress(map, keep);
+    if (std::optional<game::WorldState> again = game::open_world(keep)) {
         check_saved_places(std::move(*again), places);
     } else {
         expect(false, "the world is opened again after a player finished a place");
@@ -242,21 +231,16 @@ void check_places(const std::shared_ptr<const land::MapLand>& map,
 // A client is shown a place whole when a player is near enough to go in, its
 // outside from further off, and nothing beyond that.
 void check_place_range(const std::shared_ptr<const land::MapLand>& map) {
-    const game::WorldSetup setup = {
-        .start = std::nullopt,
-        .save_folder = std::nullopt,
-        .block = 4,
-        .levels = 11,
-    };
-    std::optional<game::OpenedWorld> opened = game::open_world(map, setup);
+    std::optional<game::WorldState> opened = game::open_world({});
     if (!opened) {
         expect(false, "a world is created, for a player to go near places and away from them");
         return;
     }
-    const world::Position start = opened->level.start;
-    const world::Land land = opened->level.land.value_or(world::Land());
-    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
-                                           check::get_scripts(), false));
+    world::Level level = make_land_level(map);
+    const world::Position start = level.start;
+    const world::Land land = make_land(map);
+    session::Server host(
+        game::create_host(std::move(level), std::move(*opened), check::get_scripts(), false));
     Follower follower(host);
     Placements shown;
     std::map<sim::ObjectId, bool> whole;

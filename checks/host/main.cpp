@@ -775,55 +775,39 @@ Answered ask(session::Server& host, session::Link& link, std::vector<session::Cl
 }
 
 // Opens a world twice, with nothing saved in between.
-void check_unsaved_world(const std::shared_ptr<const land::MapLand>& map,
-                         const std::filesystem::path& keep) {
-    const game::WorldSetup setup = {
-        .start = std::nullopt,
-        .save_folder = keep,
-        .block = 4,
-        .levels = 11,
-    };
+void check_unsaved_world(const std::filesystem::path& keep) {
     account::Realm realm{};
-    if (const std::optional<game::OpenedWorld> begun = game::open_world(map, setup)) {
-        realm = begun->state.realm;
+    if (const std::optional<game::WorldState> begun = game::open_world(keep)) {
+        realm = begun->realm;
     }
-    std::optional<game::OpenedWorld> again = game::open_world(map, setup);
-    expect(again && again->state.realm == realm, "a new world opens as the same world again");
+    std::optional<game::WorldState> again = game::open_world(keep);
+    expect(again && again->realm == realm, "a new world opens as the same world again");
     if (!again) {
         return;
     }
     store::Batch damage;
     damage.put(std::string(account::kRealmKey), "damaged");
-    again->state.store->write(std::move(damage));
-    again->state.store->flush();
+    again->store->write(std::move(damage));
+    again->store->flush();
 }
 
 // With another realm, every password would be wrong.
-void check_damaged_realm(const std::shared_ptr<const land::MapLand>& map,
-                         const std::filesystem::path& keep) {
-    expect(!game::open_world(
-               map, {.start = std::nullopt, .save_folder = keep, .block = 4, .levels = 11}),
-           "a world with a damaged realm does not open");
+void check_damaged_realm(const std::filesystem::path& keep) {
+    expect(!game::open_world(keep), "a world with a damaged realm does not open");
 }
 
 void check_accounts(const std::shared_ptr<const land::MapLand>& map,
                     const std::filesystem::path& keep) {
-    const game::WorldSetup setup = {
-        .start = std::nullopt,
-        .save_folder = keep,
-        .block = 4,
-        .levels = 11,
-    };
     account::Realm realm{};
     account::Proof ann{};
     sim::CharacterId anns;
     {
-        std::optional<game::OpenedWorld> opened = game::open_world(map, setup);
+        std::optional<game::WorldState> opened = game::open_world(keep);
         if (!opened) {
             expect(false, "a world is created, for accounts");
             return;
         }
-        session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
+        session::Server host(game::create_host(hostcheck::make_land_level(map), std::move(*opened),
                                                check::get_scripts(), false));
         const std::shared_ptr<session::Link> one = host.connect();
         const std::shared_ptr<session::Link> two = host.connect();
@@ -950,21 +934,21 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
                "a player on the host itself logs in too, and cannot fly without permission");
         host.run_tick();
     }
-    std::optional<game::OpenedWorld> again = game::open_world(map, setup);
+    std::optional<game::WorldState> again = game::open_world(keep);
     if (!again) {
         expect(false, "the world with accounts is opened again");
         return;
     }
     account::Account kept;
-    const std::optional<std::string> bytes = again->state.store->get(account::make_key("ann"));
+    const std::optional<std::string> bytes = again->store->get(account::make_key("ann"));
     expect(bytes && record::decode_cbor(*bytes, kept) && kept.characters == std::vector{anns} &&
-               again->state.realm == realm,
+               again->realm == realm,
            "the world keeps the account, its characters and the realm");
-    hostcheck::make_admin(*again->state.store, "ann");
+    hostcheck::make_admin(*again->store, "ann");
     store::Batch damage;
     damage.put(account::make_key("dora"), "damaged");
-    again->state.store->write(std::move(damage));
-    session::Server host(game::create_host(std::move(again->level), std::move(again->state),
+    again->store->write(std::move(damage));
+    session::Server host(game::create_host(hostcheck::make_land_level(map), std::move(*again),
                                            check::get_scripts(), false));
     const std::shared_ptr<session::Link> link = host.connect();
     const account::Proof wrong = account::make_proof(realm, "ann", "not the password");
@@ -1075,13 +1059,13 @@ bool has_kept_falls(const sim::Simulation& simulation, sim::CharacterId who) {
 // The world's objects are saved by column. A character and what it holds are
 // saved with its player.
 void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
-                          const game::WorldSetup& setup, game::OpenedWorld again,
+                          const std::filesystem::path& keep, game::WorldState again,
                           const std::vector<std::string>& left_objects,
                           const world::Position& left_at) {
     constexpr sim::CharacterId kHolder{2};
-    keep_held(*again.state.store, kHolder);
+    keep_held(*again.store, kHolder);
     {
-        session::Server host(game::create_host(std::move(again.level), std::move(again.state),
+        session::Server host(game::create_host(hostcheck::make_land_level(map), std::move(again),
                                                check::get_scripts(), false));
         Follower follower(host);
         expect(host.get_simulation().get_objects().collect_infos().empty(),
@@ -1116,13 +1100,13 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
         expect(host.get_simulation().get_objects().collect_infos().empty(),
                "when the character leaves, its objects go with it and the ones near it go to rest");
     }
-    std::optional<game::OpenedWorld> once_more = game::open_world(map, setup);
+    std::optional<game::WorldState> once_more = game::open_world(keep);
     if (!once_more) {
         expect(false, "the world is opened a third time");
         return;
     }
-    const bool same = describe_saved_objects(*once_more->state.store) == left_objects;
-    session::Server host(game::create_host(std::move(once_more->level), std::move(once_more->state),
+    const bool same = describe_saved_objects(*once_more->store) == left_objects;
+    session::Server host(game::create_host(hostcheck::make_land_level(map), std::move(*once_more),
                                            check::get_scripts(), false));
     const bool in = log_in(host, {1}, "ann") &&
                     send_request(host, game::Join{.seat = {1}, .character = kHolder, .name = {}})
@@ -1179,23 +1163,18 @@ void check_place_validation(const world::Land& land, const places::Placement& pl
 
 void check_world(const std::shared_ptr<const land::MapLand>& map, const std::filesystem::path& keep,
                  const char* map_path) {
-    const game::WorldSetup setup = {
-        .start = std::nullopt,
-        .save_folder = keep,
-        .block = 4,
-        .levels = 11,
-    };
     world::Position left_at;
     std::vector<sim::ObjectId> placed;
     {
-        std::optional<game::OpenedWorld> opened = game::open_world(map, setup);
+        std::optional<game::WorldState> opened = game::open_world(keep);
         expect(opened.has_value(), "a world is created where there is none");
         if (!opened) {
             return;
         }
         session::Server host(game::create_host(
-            std::move(opened->level), std::move(opened->state), check::get_scripts(), false,
-            game::make_world_recipe(true, game::kWorldStart, setup.block, setup.levels)));
+            hostcheck::make_land_level(map), std::move(*opened), check::get_scripts(), false,
+            game::make_world_recipe(true, game::kWorldStart, land::kLandBlock,
+                                    hostcheck::kWorldLevels)));
         Follower early(host);
         Far far(host, {.delay = 2, .jitter = 1, .loss = 0.1F, .seed = 3},
                 std::make_unique<session::MessageReader>(map_path));
@@ -1286,12 +1265,12 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
                    late.ticks == 60,
                "a simulation that follows a world matches the host");
     }
-    std::optional<game::OpenedWorld> again = game::open_world(map, setup);
+    std::optional<game::WorldState> again = game::open_world(keep);
     if (!again) {
         expect(false, "the world is opened again");
         return;
     }
-    places::Places& kept_places = *again->state.places;
+    places::Places& kept_places = *again->places;
     const bool none_read = kept_places.get_places().empty();
     const places::KnownPlace* kept_first =
         placed.size() == 2 ? kept_places.find_or_load(placed.front()) : nullptr;
@@ -1302,43 +1281,38 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
     if (kept_first == nullptr) {
         return;
     }
-    check_place_validation(again->level.land.value_or(world::Land()), kept_first->placement);
+    check_place_validation(hostcheck::make_land(map), kept_first->placement);
     bool taken = false;
-    expect(!game::open_world(map, setup, &taken) && taken,
+    expect(!game::open_world(keep, {}, &taken) && taken,
            "a world that is open cannot be opened by another host");
-    const std::vector<std::string> left_objects = describe_saved_objects(*again->state.store);
+    const std::vector<std::string> left_objects = describe_saved_objects(*again->store);
     expect(std::ranges::all_of(placed,
                                [&](sim::ObjectId id) {
                                    return std::ranges::count(left_objects,
                                                              std::format("{} tower ", id)) == 1;
                                }),
            "a world saves the objects that bring its places, each once");
-    check_reopened_world(map, setup, std::move(*again), left_objects, left_at);
+    check_reopened_world(map, keep, std::move(*again), left_objects, left_at);
 }
 
 void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
-    const game::WorldSetup setup = {
-        .start = std::nullopt,
-        .save_folder = std::nullopt,
-        .block = 4,
-        .levels = 11,
-    };
-    std::optional<game::OpenedWorld> opened = game::open_world(map, setup);
+    std::optional<game::WorldState> opened = game::open_world({});
     if (!opened) {
         expect(false, "a world that is not saved is created");
         return;
     }
-    const world::Position start = opened->level.start;
+    world::Level level = hostcheck::make_land_level(map);
+    const world::Position start = level.start;
     // A portal near the start leads here.
     const world::Position far_east = world::add_offset(start, {3000.0F, 0.0F, 0.0F});
-    opened->level.objects.push_back(world::make_portal_object({
+    level.objects.push_back(world::make_portal_object({
         .position = world::add_offset(start, {8.0F, 0.0F, 0.0F}),
         .facing = {1.0F, 0.0F, 0.0F},
         .to = far_east,
         .turn = 0.0F,
     }));
-    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
-                                           check::get_scripts(), false));
+    session::Server host(
+        game::create_host(std::move(level), std::move(*opened), check::get_scripts(), false));
     // Two clients with one player each, and a third with a slow link whose
     // player stays at the start.
     Follower mine(host);
@@ -1463,8 +1437,8 @@ int run(const char* map_path) {
     check_held_parts(map);
     check_world(map, keep.get_path(), map_path);
     keep.clear();
-    check_unsaved_world(map, keep.get_path());
-    check_damaged_realm(map, keep.get_path());
+    check_unsaved_world(keep.get_path());
+    check_damaged_realm(keep.get_path());
     keep.clear();
     hostcheck::check_planner(map);
     keep.clear();

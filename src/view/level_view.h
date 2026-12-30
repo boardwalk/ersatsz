@@ -63,7 +63,6 @@ struct LevelMeshes {
     struct GroundLevel {
         land::LandLevel area;
         std::vector<Tile> tiles;
-        std::vector<render::MeshId> free_meshes;
     };
     std::vector<GroundLevel> ground_levels;
     world::Cell center;
@@ -82,7 +81,7 @@ struct LevelMeshes {
     };
     std::optional<PendingTiles> pending;
 
-    // Only set if the land is shared with other views.
+    // Not set for pieces alone.
     std::shared_ptr<LandPool> pool;
     std::uint32_t views = 0;
 };
@@ -120,15 +119,11 @@ private:
 [[nodiscard]] std::vector<render::Instance> make_piece_instances(const LevelMeshes& meshes);
 [[nodiscard]] std::vector<render::Instance> make_place_instances(const LevelMeshes& meshes);
 
-// `views` are the bits of the views that draw the land.
-LevelMeshes add_level_meshes(render::Renderer& renderer, const world::Level& level,
-                             std::uint32_t views);
-
 // Leaves out the land.
 LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& level);
 
 // For one of several views of a level. Uses the meshes of `pieces`, and shares
-// land tiles through `pool`.
+// land tiles through `pool`. `views` are the bits of the views that draw the land.
 LevelMeshes add_view_meshes(render::Renderer& renderer, const world::Level& level,
                             const LevelMeshes& pieces, std::shared_ptr<LandPool> pool,
                             world::Cell center, std::uint32_t views);
@@ -143,10 +138,10 @@ struct PlaceMeshes {
 };
 [[nodiscard]] PlaceMeshes make_place_meshes(const world::Level& place);
 
-// Rebuilds the tiles that `area` touches, after a hole in the land was added
-// or removed.
+// Rebuilds the tiles that `areas` touch, after holes in the land were added or
+// removed.
 void rebuild_land(render::Renderer& renderer, const world::Level& level,
-                  std::span<LevelMeshes* const> views, const world::Area& area);
+                  std::span<LevelMeshes* const> views, std::span<const world::Area> areas);
 
 // Moves the land with the camera. New tiles are made on other threads and all
 // appear at once, unless `immediately` is set.

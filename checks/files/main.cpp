@@ -50,7 +50,6 @@ int run() {
     const std::filesystem::path kept = folder / "kept.txt";
     expect(files::write(kept, "secret\n", files::Readers::Owner) && files::read(kept) == "secret\n",
            "a private file is written and read back");
-#ifndef _WIN32
     const std::filesystem::perms others =
         std::filesystem::perms::group_all | std::filesystem::perms::others_all;
     expect((std::filesystem::status(kept).permissions() & others) == std::filesystem::perms::none,
@@ -62,7 +61,6 @@ int run() {
     expect(reader.is_open() && files::write(kept, "secret\n", files::Readers::Owner) &&
                reader.peek() == std::ifstream::traits_type::eof(),
            "a program with the leftover file open cannot read what is written");
-#endif
 
     const std::filesystem::path claimed = folder / "claims" / "one.lock";
     bool taken = true;

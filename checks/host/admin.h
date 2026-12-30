@@ -1,9 +1,14 @@
 #pragma once
 
 #include "account/account.h"
+#include "game/host.h"
+#include "game/level.h"
+#include "land/land.h"
 #include "record/struct_cbor.h"
 #include "store/store.h"
+#include "world/level.h"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -27,6 +32,18 @@ inline void make_admin(store::Store& store, std::string_view name) {
     store::Batch batch;
     batch.put(key, record::encode_cbor(account));
     store.write(std::move(batch));
+}
+
+constexpr int kWorldLevels = 11;
+
+// The land of a new world, which the map must be able to make.
+inline world::Level make_land_level(const std::shared_ptr<const land::MapLand>& map) {
+    return land::make_map_level(map, game::kWorldStart, game::kLandReach, land::kLandBlock,
+                                kWorldLevels);
+}
+
+inline world::Land make_land(const std::shared_ptr<const land::MapLand>& map) {
+    return make_land_level(map).land.value_or(world::Land());
 }
 
 } // namespace hostcheck

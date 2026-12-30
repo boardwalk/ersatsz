@@ -417,20 +417,15 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
         return false;
     }
     const auto map = std::make_shared<const land::MapLand>(std::move(*read));
-    std::optional<game::OpenedWorld> opened = game::open_world(map, {
-                                                                        .start = start,
-                                                                        .save_folder = std::nullopt,
-                                                                        .block = block,
-                                                                        .levels = levels,
-                                                                    });
-    if (!opened || !opened->level.land) {
+    std::optional<game::WorldState> opened = game::open_world(std::nullopt, start);
+    world::Level level = land::make_map_level(map, start.value_or(game::kWorldStart),
+                                              game::kLandReach, block, levels);
+    if (!opened || !level.land) {
         return false;
     }
-    world::Level level = opened->level;
     // A first player joins, so that the places near them are placed and their
     // holes are in the land.
-    session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
-                                           check::get_scripts(), false));
+    session::Server host(game::create_host(level, std::move(*opened), check::get_scripts(), false));
     host.get_link()->to_host.emplace_back(game::Join{.seat = {1}, .character = {}, .name = {}});
     host.receive_messages();
     for (const session::HostMessage& told : host.get_link()->to_client) {

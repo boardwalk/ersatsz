@@ -61,9 +61,12 @@ class Target:
 
 
 def get_host_target() -> Target:
-    systems = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}
-    machines = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x86_64", "AMD64": "x86_64"}
+    systems = {"Darwin": "macos", "Linux": "linux"}
+    machines = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x86_64"}
     try:
         return Target(systems[platform.system()], machines[platform.machine()])
     except KeyError:
-        fail(f"unsupported host: {platform.system()} {platform.machine()}")
+        fail(
+            f"cannot build on {platform.system()} {platform.machine()}; programs for Windows are "
+            "built on Linux, with --target windows-x86_64"
+        )

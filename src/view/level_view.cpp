@@ -111,9 +111,9 @@ std::vector<LevelMeshes::FinishedTile> make_tiles_here(const world::Land& land,
     return finished;
 }
 
-std::vector<work::Task<std::vector<LevelMeshes::FinishedTile>>>
 // Leaves the first `kept` tiles to the caller. At least four tiles go in each
 // task.
+std::vector<work::Task<std::vector<LevelMeshes::FinishedTile>>>
 start_making_tiles(const std::shared_ptr<const world::Land>& land,
                    const std::shared_ptr<const std::vector<TileKey>>& wanted, std::size_t kept) {
     const std::size_t count = wanted->size() - kept;
@@ -157,7 +157,7 @@ std::vector<LevelMeshes::FinishedTile> make_tiles(const world::Land& land,
 // Leaves out tiles that the pool has.
 std::vector<TileKey> find_missing_tiles(const world::Land& land, world::Cell center,
                                         const std::vector<LevelMeshes::GroundLevel>& drawn,
-                                        const LandPool* pool = nullptr) {
+                                        const LandPool& pool) {
     const std::vector<std::vector<world::Cell>> tiles = choose_land_tiles(land, center);
     std::vector<TileKey> wanted;
     for (std::size_t level = 0; level < tiles.size(); ++level) {
@@ -168,8 +168,7 @@ std::vector<TileKey> find_missing_tiles(const world::Land& land, world::Cell cen
             }
         }
         for (const world::Cell corner : tiles[level]) {
-            if (!existing.contains(corner) &&
-                (pool == nullptr || !pool->tiles.contains({level, corner}))) {
+            if (!existing.contains(corner) && !pool.tiles.contains({level, corner})) {
                 wanted.push_back({.level = level, .corner = corner});
             }
         }
@@ -194,13 +193,8 @@ render::Instance make_tile_instance(std::size_t level, world::Cell corner, rende
 }
 
 // A shared tile stays as long as another view uses it.
-void release_tile(render::Renderer& renderer, LevelMeshes& meshes, std::size_t level,
+void release_tile(render::Renderer& renderer, const LevelMeshes& meshes, std::size_t level,
                   const LevelMeshes::Tile& tile) {
-    if (!meshes.pool) {
-        renderer.remove_instance(tile.instance);
-        meshes.ground_levels.at(level).free_meshes.push_back(tile.mesh);
-        return;
-    }
     const auto shared = meshes.pool->tiles.find({level, tile.corner});
     if (shared == meshes.pool->tiles.end()) {
         return;
@@ -221,21 +215,18 @@ void release_tile(render::Renderer& renderer, LevelMeshes& meshes, std::size_t l
 void add_tile(render::Renderer& renderer, LevelMeshes& meshes, std::size_t level,
               world::Cell corner, render::PackedMesh finished) {
     LevelMeshes::GroundLevel& ground = meshes.ground_levels.at(level);
-    LandPool* pool = meshes.pool.get();
-    if (pool != nullptr) {
-        const auto shared = pool->tiles.find({level, corner});
-        if (shared != pool->tiles.end()) {
-            LandPool::Tile& pooled = shared->second;
-            pooled.view_count += 1;
-            pooled.view_mask |= meshes.views;
-            renderer.update_instance(
-                pooled.instance, make_tile_instance(level, corner, pooled.mesh, pooled.view_mask));
-            ground.tiles.push_back(
-                {.corner = corner, .mesh = pooled.mesh, .instance = pooled.instance});
-            return;
-        }
+    LandPool& pool = *meshes.pool;
+    if (const auto shared = pool.tiles.find({level, corner}); shared != pool.tiles.end()) {
+        LandPool::Tile& pooled = shared->second;
+        pooled.view_count += 1;
+        pooled.view_mask |= meshes.views;
+        renderer.update_instance(pooled.instance,
+                                 make_tile_instance(level, corner, pooled.mesh, pooled.view_mask));
+        ground.tiles.push_back(
+            {.corner = corner, .mesh = pooled.mesh, .instance = pooled.instance});
+        return;
     }
-    std::vector<render::MeshId>& spare = pool != nullptr ? pool->free_meshes : ground.free_meshes;
+    std::vector<render::MeshId>& spare = pool.free_meshes;
     render::MeshId mesh;
     if (spare.empty()) {
         mesh = renderer.add_mesh(std::move(finished));
@@ -246,14 +237,12 @@ void add_tile(render::Renderer& renderer, LevelMeshes& meshes, std::size_t level
     }
     const render::InstanceId instance =
         renderer.add_instance(make_tile_instance(level, corner, mesh, meshes.views));
-    if (pool != nullptr) {
-        pool->tiles[{level, corner}] = {
-            .mesh = mesh,
-            .instance = instance,
-            .view_count = 1,
-            .view_mask = meshes.views,
-        };
-    }
+    pool.tiles[{level, corner}] = {
+        .mesh = mesh,
+        .instance = instance,
+        .view_count = 1,
+        .view_mask = meshes.views,
+    };
     ground.tiles.push_back({.corner = corner, .mesh = mesh, .instance = instance});
 }
 
@@ -282,7 +271,7 @@ void release_old_tiles(render::Renderer& renderer, const world::Land& land, Leve
 void add_shared_tiles(render::Renderer& renderer, const world::Land& land, LevelMeshes& meshes,
                       world::Cell center) {
     const std::vector<std::vector<world::Cell>> tiles = choose_land_tiles(land, center);
-    for (std::size_t level = 0; meshes.pool && level < tiles.size(); ++level) {
+    for (std::size_t level = 0; level < tiles.size(); ++level) {
         std::set<world::Cell> existing;
         for (const LevelMeshes::Tile& tile : meshes.ground_levels[level].tiles) {
             existing.insert(tile.corner);
@@ -314,7 +303,7 @@ void replace_tiles(render::Renderer& renderer, const world::Land& land, LevelMes
 void move_land(render::Renderer& renderer, const world::Land& land, LevelMeshes& meshes,
                world::Cell center) {
     const std::vector<TileKey> all =
-        find_missing_tiles(land, center, meshes.ground_levels, meshes.pool.get());
+        find_missing_tiles(land, center, meshes.ground_levels, *meshes.pool);
     constexpr std::size_t kBatchSize = 512;
     release_old_tiles(renderer, land, meshes, center);
     for (std::size_t first = 0; first < all.size(); first += kBatchSize) {
@@ -349,34 +338,7 @@ world::Cell get_origin(const std::vector<world::Piece>& pieces) {
                           : world::get_chunk(world::get_cell(pieces.front().position));
 }
 
-void rebuild_tiles(render::Renderer& renderer, const world::Land& land, LevelMeshes& meshes,
-                   const world::Area& area) {
-    for (std::size_t level = 0; level < meshes.ground_levels.size(); ++level) {
-        const LevelMeshes::GroundLevel& ground = meshes.ground_levels[level];
-        const std::int32_t width = land.levels == 1
-                                       ? ground.area.block_count * ground.area.block_size
-                                       : land::kLandTile * ground.area.block_size;
-        for (const LevelMeshes::Tile& tile : ground.tiles) {
-            if (tile.corner.x < area.low.x + area.size.x && area.low.x < tile.corner.x + width &&
-                tile.corner.z < area.low.z + area.size.z && area.low.z < tile.corner.z + width) {
-                const TileKey wanted{.level = level, .corner = tile.corner};
-                renderer.replace_mesh(tile.mesh, make_tile(land, wanted));
-            }
-        }
-    }
-}
-
 } // namespace
-
-LevelMeshes add_level_meshes(render::Renderer& renderer, const world::Level& level,
-                             std::uint32_t views) {
-    LevelMeshes meshes = add_piece_meshes(renderer, level);
-    meshes.views = views;
-    if (level.land) {
-        move_land(renderer, *level.land, meshes, level.land->center);
-    }
-    return meshes;
-}
 
 LevelMeshes add_view_meshes(render::Renderer& renderer, const world::Level& level,
                             const LevelMeshes& pieces, std::shared_ptr<LandPool> pool,
@@ -452,7 +414,7 @@ PlaceMeshes make_place_meshes(const world::Level& place) {
 }
 
 void rebuild_land(render::Renderer& renderer, const world::Level& level,
-                  std::span<LevelMeshes* const> views, const world::Area& area) {
+                  std::span<LevelMeshes* const> views, std::span<const world::Area> areas) {
     if (!level.land) {
         return;
     }
@@ -466,10 +428,15 @@ void rebuild_land(render::Renderer& renderer, const world::Level& level,
                                            ? ground.area.block_count * ground.area.block_size
                                            : land::kLandTile * ground.area.block_size;
             for (const LevelMeshes::Tile& tile : ground.tiles) {
-                if (tile.corner.x < area.low.x + area.size.x &&
-                    area.low.x < tile.corner.x + width &&
-                    tile.corner.z < area.low.z + area.size.z &&
-                    area.low.z < tile.corner.z + width && remade.insert(tile.mesh.value).second) {
+                const world::Area covered{
+                    .low = {tile.corner.x, tile.corner.z},
+                    .size = {width, width},
+                };
+                if (std::ranges::any_of(areas,
+                                        [&](const world::Area& area) {
+                                            return world::is_overlapping(covered, area);
+                                        }) &&
+                    remade.insert(tile.mesh.value).second) {
                     renderer.replace_mesh(
                         tile.mesh,
                         make_tile(land, TileKey{.level = level_index, .corner = tile.corner}));
@@ -484,7 +451,7 @@ void update_land(render::Renderer& renderer, const world::Level& level, LevelMes
     if (!level.land || level.land->levels < 2) {
         return;
     }
-    const world::Land land = *level.land;
+    const world::Land& land = *level.land;
     if (meshes.pending) {
         if (!immediately && (!std::ranges::all_of(meshes.pending->parts, [](const auto& part) {
                 return part.is_ready();
@@ -495,24 +462,22 @@ void update_land(render::Renderer& renderer, const world::Level& level, LevelMes
         replace_tiles(renderer, land, meshes, meshes.pending->center,
                       wait_for_tiles(meshes.pending->parts));
         // Holes may have changed while the tiles were made.
-        const std::vector<world::Area>& old_holes = meshes.pending->holes;
-        for (const world::Area& hole : land.holes) {
-            if (std::ranges::find(old_holes, hole) == old_holes.end()) {
-                rebuild_tiles(renderer, land, meshes, hole);
-            }
-        }
-        for (const world::Area& hole : old_holes) {
-            if (std::ranges::find(land.holes, hole) == land.holes.end()) {
-                rebuild_tiles(renderer, land, meshes, hole);
-            }
-        }
+        std::vector<world::Area> changed;
+        const auto add_missing = [&changed](const auto& holes, const auto& others) {
+            std::ranges::copy_if(holes, std::back_inserter(changed), [&others](const auto& hole) {
+                return !std::ranges::contains(others, hole);
+            });
+        };
+        add_missing(land.holes, meshes.pending->holes);
+        add_missing(meshes.pending->holes, land.holes);
+        rebuild_land(renderer, level, std::array{&meshes}, changed);
         meshes.pending.reset();
     }
     if (land::get_level_area(land, 0, focus) == land::get_level_area(land, 0, meshes.center)) {
         return;
     }
     std::vector<TileKey> wanted =
-        find_missing_tiles(land, focus, meshes.ground_levels, meshes.pool.get());
+        find_missing_tiles(land, focus, meshes.ground_levels, *meshes.pool);
     if (immediately) {
         replace_tiles(renderer, land, meshes, focus, make_tiles(land, wanted));
         return;
