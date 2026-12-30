@@ -3,6 +3,8 @@
 #include "lua.h"
 #include "lualib.h"
 
+#include <cstdint>
+#include <string>
 #include <variant>
 
 namespace interface {
@@ -27,14 +29,14 @@ struct ValuePusher {
     void operator()(const render::Vec3& vector) const {
         lua_pushvector(L, vector.x, vector.y, vector.z);
     }
-    void operator()(ObjectId object) const {
+    void operator()(sim::ObjectId object) const {
         push_object(L, object);
     }
 };
 
 // object.NAME
 int read_object_field(lua_State* L) {
-    const ObjectId object = get_object(L, 1);
+    const sim::ObjectId object = get_object(L, 1);
     const char* name = luaL_checkstring(L, 2);
     std::visit(ValuePusher{L}, get_object_source(L).read_object(object, name));
     return 1;
@@ -76,12 +78,12 @@ const ObjectSource& get_object_source(lua_State* L) {
     return *source;
 }
 
-void push_object(lua_State* L, ObjectId object) {
+void push_object(lua_State* L, sim::ObjectId object) {
     // NOLINTNEXTLINE(performance-no-int-to-ptr): the id is carried, not pointed at.
     lua_pushlightuserdata(L, reinterpret_cast<void*>(static_cast<std::uintptr_t>(object.value)));
 }
 
-ObjectId get_object(lua_State* L, int index) {
+sim::ObjectId get_object(lua_State* L, int index) {
     luaL_checktype(L, index, LUA_TLIGHTUSERDATA);
     return {reinterpret_cast<std::uintptr_t>(lua_tolightuserdata(L, index))};
 }

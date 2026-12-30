@@ -181,15 +181,15 @@ public:
         return state_.connection->get_simulation().get_kinds()->version;
     }
 
-    [[nodiscard]] interface::ObjectValue read_object(interface::ObjectId object,
+    [[nodiscard]] interface::ObjectValue read_object(sim::ObjectId object,
                                                      std::string_view name) const override {
-        return client::read_object(state_.connection->get_simulation(), {object.value}, name);
+        return client::read_object(state_.connection->get_simulation(), object, name);
     }
 
     [[nodiscard]] std::vector<interface::ObjectInView>
-    find_objects_in_view(interface::ObjectId character, float reach, float aspect) const override {
+    find_objects_in_view(sim::ObjectId character, float reach, float aspect) const override {
         for (const auto& [pane, seat] : std::views::zip(create_panes(seats_.size()), seats_)) {
-            if (seat->get_character_id().value == character.value) {
+            if (seat->get_character_id() == character) {
                 return client::find_objects_in_view(state_, *seat, pane, reach, aspect);
             }
         }

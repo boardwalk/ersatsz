@@ -25,9 +25,6 @@ struct ValueConverter {
     interface::ObjectValue operator()(const world::Vec3& vector) const {
         return render::Vec3(vector.x, vector.y, vector.z);
     }
-    interface::ObjectValue operator()(sim::ObjectId object) const {
-        return interface::ObjectId{object.value};
-    }
     // Scripts could do nothing with a position.
     interface::ObjectValue operator()(const world::Position& /*position*/) const {
         return {};
@@ -155,7 +152,7 @@ std::vector<interface::ObjectInView> find_objects_in_view(const StageState& stat
             .depth = measure_length(world::get_offset(sight->camera.eye, at)),
             .seen =
                 {
-                    .object = {object.value},
+                    .object = object,
                     .x = pane.left + (on_screen->x * pane.width),
                     .y = pane.top + (on_screen->y * pane.height),
                     .distance = distance,

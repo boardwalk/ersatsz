@@ -8,6 +8,7 @@
 #include "files/files.h"
 #include "interface/host.h"
 #include "settings/settings.h"
+#include "sim/ids.h"
 #include "text/fonts.h"
 #include "text/layout.h"
 #include "text/noto_sans.h"
@@ -791,18 +792,18 @@ void check_inventory(text::Fonts& fonts, text::FaceId face) {
 // Two balls: the first holds the second, which is in view.
 class Balls : public interface::ObjectSource {
 public:
-    [[nodiscard]] interface::ObjectValue read_object(interface::ObjectId object,
+    [[nodiscard]] interface::ObjectValue read_object(sim::ObjectId object,
                                                      std::string_view name) const override {
         if (name == "size") {
             return static_cast<double>(object.value) * 2.0;
         }
-        return name == "owner" && object.value == 8 ? interface::ObjectValue(interface::ObjectId{7})
-                                                    : interface::ObjectValue();
+        return name == "owner" && object == sim::ObjectId{8}
+                   ? interface::ObjectValue(sim::ObjectId{7})
+                   : interface::ObjectValue();
     }
     [[nodiscard]] std::vector<interface::ObjectInView>
-    find_objects_in_view(interface::ObjectId character, float reach,
-                         float /*aspect*/) const override {
-        return {{.object = {character.value + 1}, .x = 0.5F, .y = 0.25F, .distance = reach}};
+    find_objects_in_view(sim::ObjectId character, float reach, float /*aspect*/) const override {
+        return {{.object = character + 1, .x = 0.5F, .y = 0.25F, .distance = reach}};
     }
 };
 
