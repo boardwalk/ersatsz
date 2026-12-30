@@ -1,7 +1,9 @@
 #pragma once
 
 #include "render/math.h"
+#include "render/pipelines.h"
 #include "render/renderer.h"
+#include "render/resources.h"
 #include "render/vk.h"
 
 #include <array>
@@ -38,8 +40,7 @@ public:
     Fsr3& operator=(const Fsr3&) = delete;
 
     // This and make_images return the reason on failure.
-    [[nodiscard]] std::expected<void, std::string> start(VkDevice device, VkPhysicalDevice physical,
-                                                         VmaAllocator allocator);
+    [[nodiscard]] std::expected<void, std::string> start(const Gpu& gpu, VkPhysicalDevice physical);
     // The device must be idle, as for the next two functions.
     void stop();
 
@@ -72,11 +73,6 @@ private:
         std::array<VkImageView, kSpdLevels> level_views{};
     };
 
-    struct Buffer {
-        VkBuffer buffer = VK_NULL_HANDLE;
-        VmaAllocation allocation = nullptr;
-    };
-
     // The state of the last frame.
     struct History {
         bool is_new = true; // no frame since the images were made
@@ -94,12 +90,9 @@ private:
     void write_sets();
     void clear_image(VkCommandBuffer commands, std::size_t kind) const;
 
-    VkDevice device_ = VK_NULL_HANDLE;
-    VkPhysicalDevice physical_ = VK_NULL_HANDLE;
-    VmaAllocator allocator_ = nullptr;
+    Gpu gpu_;
     VkSampler sampler_ = VK_NULL_HANDLE;
-    VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
-    VkPipelineLayout layout_ = VK_NULL_HANDLE;
+    PipelineLayout layout_;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     // Frames use them in turn, because some images are pairs: one is read
     // while the other is written.

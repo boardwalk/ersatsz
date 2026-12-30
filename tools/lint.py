@@ -162,7 +162,7 @@ def check_game_names(sources: list[str]) -> None:
 # was added. Split a file that reaches its limit, or decide to raise its ceiling.
 MAX_LINES = 1000
 LINE_CEILINGS = {
-    "src/render/renderer.cpp": 2950,
+    "src/render/renderer.cpp": 2600,
     "checks/world/main.cpp": 2050,
     "checks/host/main.cpp": 1500,
     "build.py": 1150,

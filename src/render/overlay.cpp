@@ -60,8 +60,7 @@ void Overlay::stop() {
     }
     vkDestroyDescriptorPool(gpu_.device, pool_, nullptr);
     vkDestroyPipeline(gpu_.device, pipeline_, nullptr);
-    vkDestroyPipelineLayout(gpu_.device, layout_, nullptr);
-    vkDestroyDescriptorSetLayout(gpu_.device, set_layout_, nullptr);
+    destroy_layout(gpu_.device, layout_);
     vkDestroySampler(gpu_.device, sampler_, nullptr);
 }
 
@@ -230,13 +229,14 @@ void Overlay::draw(VkCommandBuffer commands, std::size_t frame_index, const Targ
     vkCmdSetViewport(commands, 0, 1, &viewport);
     vkCmdSetScissor(commands, 0, 1, &rendering.renderArea);
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
-    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &frame.set, 0,
-                            nullptr);
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_.pipeline, 0, 1,
+                            &frame.set, 0, nullptr);
     const PictureData picture{
         .size = {static_cast<float>(size.width), static_cast<float>(size.height)},
         .unused = {},
     };
-    vkCmdPushConstants(commands, layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(picture), &picture);
+    vkCmdPushConstants(commands, layout_.pipeline, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(picture),
+                       &picture);
     vkCmdDraw(commands, 6, static_cast<std::uint32_t>(count), 0, 0);
     vkCmdEndRendering(commands);
 }
@@ -255,165 +255,58 @@ std::expected<void, std::string> Overlay::create_pipeline(VkFormat format) {
         return std::unexpected(describe_failure("vkCreateSampler", result));
     }
     const std::array bindings = {
-        VkDescriptorSetLayoutBinding{
-            .binding = 0,
-            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-            .descriptorCount = 1,
-            .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-            .pImmutableSamplers = nullptr,
-        },
-        VkDescriptorSetLayoutBinding{
-            .binding = 1,
-            .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER,
-            .descriptorCount = 1,
-            .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-            .pImmutableSamplers = &sampler_,
-        },
-        VkDescriptorSetLayoutBinding{
-            .binding = 2,
-            .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-            .descriptorCount = kFieldPages,
-            .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-            .pImmutableSamplers = nullptr,
-        },
+        make_binding(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT),
+        make_binding(1, VK_DESCRIPTOR_TYPE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT, 1, &sampler_),
+        make_binding(2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_SHADER_STAGE_FRAGMENT_BIT,
+                     kFieldPages),
     };
     // Pages that do not exist yet are not bound.
-    const std::array<VkDescriptorBindingFlags, 3> binding_flags = {
+    constexpr std::array<VkDescriptorBindingFlags, 3> kFlags = {
         0,
         0,
         VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT,
     };
-    VkDescriptorSetLayoutBindingFlagsCreateInfo flags_info{};
-    flags_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
-    flags_info.bindingCount = static_cast<std::uint32_t>(binding_flags.size());
-    flags_info.pBindingFlags = binding_flags.data();
-    VkDescriptorSetLayoutCreateInfo set_info{};
-    set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    set_info.pNext = &flags_info;
-    set_info.bindingCount = static_cast<std::uint32_t>(bindings.size());
-    set_info.pBindings = bindings.data();
-    if (const VkResult result =
-            vkCreateDescriptorSetLayout(gpu_.device, &set_info, nullptr, &set_layout_);
-        result != VK_SUCCESS) {
-        return std::unexpected(describe_failure("vkCreateDescriptorSetLayout", result));
-    }
     const VkPushConstantRange push{
         .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
         .offset = 0,
         .size = sizeof(PictureData),
     };
-    VkPipelineLayoutCreateInfo layout_info{};
-    layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layout_info.setLayoutCount = 1;
-    layout_info.pSetLayouts = &set_layout_;
-    layout_info.pushConstantRangeCount = 1;
-    layout_info.pPushConstantRanges = &push;
-    if (const VkResult result =
-            vkCreatePipelineLayout(gpu_.device, &layout_info, nullptr, &layout_);
-        result != VK_SUCCESS) {
-        return std::unexpected(describe_failure("vkCreatePipelineLayout", result));
+    const auto layout = create_layout(gpu_.device, bindings, push, kFlags);
+    if (!layout) {
+        return std::unexpected(layout.error());
     }
-
-    VkShaderModuleCreateInfo module_info{};
-    module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    module_info.codeSize = shaders::kOverlay.size() * sizeof(std::uint32_t);
-    module_info.pCode = shaders::kOverlay.data();
-    VkShaderModule shader = VK_NULL_HANDLE;
-    if (const VkResult result = vkCreateShaderModule(gpu_.device, &module_info, nullptr, &shader);
-        result != VK_SUCCESS) {
-        return std::unexpected(describe_failure("vkCreateShaderModule", result));
+    layout_ = *layout;
+    const auto shader = create_shader(gpu_.device, shaders::kOverlay);
+    if (!shader) {
+        return std::unexpected(shader.error());
     }
-    const std::array stages = {
-        VkPipelineShaderStageCreateInfo{
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = 0,
-            .stage = VK_SHADER_STAGE_VERTEX_BIT,
-            .module = shader,
-            .pName = "vertex_overlay",
-            .pSpecializationInfo = nullptr,
-        },
-        VkPipelineShaderStageCreateInfo{
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = 0,
-            .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-            .module = shader,
-            .pName = "fragment_overlay",
-            .pSpecializationInfo = nullptr,
-        },
-    };
-    VkPipelineVertexInputStateCreateInfo vertex_input{};
-    vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-    VkPipelineInputAssemblyStateCreateInfo assembly{};
-    assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    VkPipelineViewportStateCreateInfo viewport{};
-    viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-    viewport.viewportCount = 1;
-    viewport.scissorCount = 1;
-    const std::array dynamic = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-    VkPipelineDynamicStateCreateInfo dynamic_state{};
-    dynamic_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-    dynamic_state.dynamicStateCount = static_cast<std::uint32_t>(dynamic.size());
-    dynamic_state.pDynamicStates = dynamic.data();
-    VkPipelineRasterizationStateCreateInfo raster{};
-    raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-    raster.polygonMode = VK_POLYGON_MODE_FILL;
-    raster.cullMode = VK_CULL_MODE_NONE;
-    raster.lineWidth = 1.0F;
-    const VkPipelineMultisampleStateCreateInfo multisample{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-        .pNext = nullptr,
-        .flags = 0,
-        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
-        .sampleShadingEnable = VK_FALSE,
-        .minSampleShading = 0.0F,
-        .pSampleMask = nullptr,
-        .alphaToCoverageEnable = VK_FALSE,
-        .alphaToOneEnable = VK_FALSE,
-    };
-    VkPipelineDepthStencilStateCreateInfo depth{};
-    depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
     // The result has premultiplied alpha.
-    VkPipelineColorBlendAttachmentState blend_attachment{};
-    blend_attachment.blendEnable = VK_TRUE;
-    blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-    blend_attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    blend_attachment.colorBlendOp = VK_BLEND_OP_ADD;
-    blend_attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    blend_attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    blend_attachment.alphaBlendOp = VK_BLEND_OP_ADD;
-    blend_attachment.colorWriteMask = 0xFU;
-    VkPipelineColorBlendStateCreateInfo blend{};
-    blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    blend.attachmentCount = 1;
-    blend.pAttachments = &blend_attachment;
-    VkPipelineRenderingCreateInfo rendering{};
-    rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-    rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachmentFormats = &format;
-
-    VkGraphicsPipelineCreateInfo pipeline_info{};
-    pipeline_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-    pipeline_info.pNext = &rendering;
-    pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
-    pipeline_info.pStages = stages.data();
-    pipeline_info.pVertexInputState = &vertex_input;
-    pipeline_info.pInputAssemblyState = &assembly;
-    pipeline_info.pViewportState = &viewport;
-    pipeline_info.pRasterizationState = &raster;
-    pipeline_info.pMultisampleState = &multisample;
-    pipeline_info.pDepthStencilState = &depth;
-    pipeline_info.pColorBlendState = &blend;
-    pipeline_info.pDynamicState = &dynamic_state;
-    pipeline_info.layout = layout_;
-    const VkResult result = vkCreateGraphicsPipelines(gpu_.device, VK_NULL_HANDLE, 1,
-                                                      &pipeline_info, nullptr, &pipeline_);
-    vkDestroyShaderModule(gpu_.device, shader, nullptr);
-    if (result != VK_SUCCESS) {
-        return std::unexpected(describe_failure("vkCreateGraphicsPipelines", result));
+    const VkPipelineColorBlendAttachmentState blend{
+        .blendEnable = VK_TRUE,
+        .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
+        .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+        .colorBlendOp = VK_BLEND_OP_ADD,
+        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+        .alphaBlendOp = VK_BLEND_OP_ADD,
+        .colorWriteMask = 0xFU,
+    };
+    const auto pipeline =
+        create_graphics_pipeline(gpu_.device, {
+                                                  .shader = *shader,
+                                                  .vertex = "vertex_overlay",
+                                                  .fragment = "fragment_overlay",
+                                                  .layout = layout_.pipeline,
+                                                  .formats = std::span(&format, 1),
+                                                  .blends = std::span(&blend, 1),
+                                                  .attributes = {},
+                                              });
+    vkDestroyShaderModule(gpu_.device, *shader, nullptr);
+    if (!pipeline) {
+        return std::unexpected(pipeline.error());
     }
+    pipeline_ = *pipeline;
     return {};
 }
 
@@ -457,7 +350,7 @@ std::expected<void, std::string> Overlay::create_frame(Frame& frame) {
     set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     set_info.descriptorPool = pool_;
     set_info.descriptorSetCount = 1;
-    set_info.pSetLayouts = &set_layout_;
+    set_info.pSetLayouts = &layout_.set;
     if (const VkResult result = vkAllocateDescriptorSets(gpu_.device, &set_info, &frame.set);
         result != VK_SUCCESS) {
         return std::unexpected(describe_failure("vkAllocateDescriptorSets", result));

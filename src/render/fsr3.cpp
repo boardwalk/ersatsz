@@ -269,14 +269,11 @@ std::span<const Slot> get_slots() {
 
 } // namespace
 
-std::expected<void, std::string> Fsr3::start(VkDevice device, VkPhysicalDevice physical,
-                                             VmaAllocator allocator) {
-    device_ = device;
-    physical_ = physical;
-    allocator_ = allocator;
+std::expected<void, std::string> Fsr3::start(const Gpu& gpu, VkPhysicalDevice physical) {
+    gpu_ = gpu;
     for (std::size_t kind = 0; kind < kSpecs.size(); ++kind) {
         VkFormatProperties properties{};
-        vkGetPhysicalDeviceFormatProperties(physical_, kSpecs.at(kind).format, &properties);
+        vkGetPhysicalDeviceFormatProperties(physical, kSpecs.at(kind).format, &properties);
         VkFormatFeatureFlags needed = VkFormatFeatureFlags{VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT} |
                                       VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
                                       VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
@@ -302,20 +299,15 @@ std::expected<void, std::string> Fsr3::start(VkDevice device, VkPhysicalDevice p
     sampler_info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sampler_info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sampler_info.maxLod = VK_LOD_CLAMP_NONE;
-    if (const VkResult result = vkCreateSampler(device_, &sampler_info, nullptr, &sampler_);
+    if (const VkResult result = vkCreateSampler(gpu_.device, &sampler_info, nullptr, &sampler_);
         result != VK_SUCCESS) {
         return std::unexpected("vkCreateSampler failed for FSR 3");
     }
 
     std::vector<VkDescriptorSetLayoutBinding> bindings;
-    const auto add = [&bindings](VkDescriptorType type) {
-        bindings.push_back({
-            .binding = static_cast<std::uint32_t>(bindings.size()),
-            .descriptorType = type,
-            .descriptorCount = 1,
-            .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
-            .pImmutableSamplers = nullptr,
-        });
+    const auto add = [&bindings](VkDescriptorType type, const VkSampler* sampler = nullptr) {
+        bindings.push_back(make_binding(static_cast<std::uint32_t>(bindings.size()), type,
+                                        VK_SHADER_STAGE_COMPUTE_BIT, 1, sampler));
     };
     for (const Slot& slot : get_slots()) {
         switch (slot.use) {
@@ -323,8 +315,7 @@ std::expected<void, std::string> Fsr3::start(VkDevice device, VkPhysicalDevice p
             add(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
             break;
         case Use::Sampler:
-            add(VK_DESCRIPTOR_TYPE_SAMPLER);
-            bindings.back().pImmutableSamplers = &sampler_;
+            add(VK_DESCRIPTOR_TYPE_SAMPLER, &sampler_);
             break;
         case Use::Color:
         case Use::Depth:
@@ -340,20 +331,11 @@ std::expected<void, std::string> Fsr3::start(VkDevice device, VkPhysicalDevice p
             break;
         }
     }
-    VkDescriptorSetLayoutCreateInfo set_info{};
-    set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    set_info.bindingCount = static_cast<std::uint32_t>(bindings.size());
-    set_info.pBindings = bindings.data();
-    if (vkCreateDescriptorSetLayout(device_, &set_info, nullptr, &set_layout_) != VK_SUCCESS) {
-        return std::unexpected("vkCreateDescriptorSetLayout failed for FSR 3");
+    const auto layout = create_layout(gpu_.device, bindings);
+    if (!layout) {
+        return std::unexpected(layout.error());
     }
-    VkPipelineLayoutCreateInfo layout_info{};
-    layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layout_info.setLayoutCount = 1;
-    layout_info.pSetLayouts = &set_layout_;
-    if (vkCreatePipelineLayout(device_, &layout_info, nullptr, &layout_) != VK_SUCCESS) {
-        return std::unexpected("vkCreatePipelineLayout failed for FSR 3");
-    }
+    layout_ = *layout;
 
     std::vector<VkDescriptorPoolSize> pool_sizes;
     for (const VkDescriptorSetLayoutBinding& binding : bindings) {
@@ -370,96 +352,64 @@ std::expected<void, std::string> Fsr3::start(VkDevice device, VkPhysicalDevice p
     pool_info.maxSets = static_cast<std::uint32_t>(sets_.size());
     pool_info.poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size());
     pool_info.pPoolSizes = pool_sizes.data();
-    if (vkCreateDescriptorPool(device_, &pool_info, nullptr, &pool_) != VK_SUCCESS) {
+    if (vkCreateDescriptorPool(gpu_.device, &pool_info, nullptr, &pool_) != VK_SUCCESS) {
         return std::unexpected("vkCreateDescriptorPool failed for FSR 3");
     }
-    const std::array layouts = {set_layout_, set_layout_};
+    const std::array layouts = {layout_.set, layout_.set};
     VkDescriptorSetAllocateInfo allocate{};
     allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     allocate.descriptorPool = pool_;
     allocate.descriptorSetCount = static_cast<std::uint32_t>(sets_.size());
     allocate.pSetLayouts = layouts.data();
-    if (vkAllocateDescriptorSets(device_, &allocate, sets_.data()) != VK_SUCCESS) {
+    if (vkAllocateDescriptorSets(gpu_.device, &allocate, sets_.data()) != VK_SUCCESS) {
         return std::unexpected("vkAllocateDescriptorSets failed for FSR 3");
     }
 
-    VkShaderModuleCreateInfo module_info{};
-    module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    module_info.codeSize = shaders::kFsr3.size() * sizeof(std::uint32_t);
-    module_info.pCode = shaders::kFsr3.data();
-    VkShaderModule shader = VK_NULL_HANDLE;
-    if (vkCreateShaderModule(device_, &module_info, nullptr, &shader) != VK_SUCCESS) {
-        return std::unexpected("vkCreateShaderModule failed for FSR 3");
+    const auto shader = create_shader(gpu_.device, shaders::kFsr3);
+    if (!shader) {
+        return std::unexpected(shader.error());
     }
-    bool made = true;
-    for (std::size_t pass = 0; pass < kPasses.size() && made; ++pass) {
-        const VkComputePipelineCreateInfo pipeline_info{
-            .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = 0,
-            .stage =
-                {
-                    .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                    .pNext = nullptr,
-                    .flags = 0,
-                    .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-                    .module = shader,
-                    .pName = kPasses.at(pass),
-                    .pSpecializationInfo = nullptr,
-                },
-            .layout = layout_,
-            .basePipelineHandle = VK_NULL_HANDLE,
-            .basePipelineIndex = 0,
-        };
-        made = vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &pipeline_info, nullptr,
-                                        &pipelines_.at(pass)) == VK_SUCCESS;
+    std::expected<VkPipeline, std::string> pipeline;
+    for (std::size_t pass = 0; pass < kPasses.size() && pipeline; ++pass) {
+        pipeline =
+            create_compute_pipeline(gpu_.device, *shader, kPasses.at(pass), layout_.pipeline);
+        pipelines_.at(pass) = pipeline.value_or(VK_NULL_HANDLE);
     }
-    vkDestroyShaderModule(device_, shader, nullptr);
-    if (!made) {
-        return std::unexpected("vkCreateComputePipelines failed for FSR 3");
+    vkDestroyShaderModule(gpu_.device, *shader, nullptr);
+    if (!pipeline) {
+        return std::unexpected(pipeline.error());
     }
 
-    const auto buffer = [this](Buffer& made_buffer, VkDeviceSize size, VkBufferUsageFlags usage) {
-        VkBufferCreateInfo buffer_info{};
-        buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        buffer_info.size = size;
-        buffer_info.usage = usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-        VmaAllocationCreateInfo allocation_info{};
-        allocation_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-        return vmaCreateBuffer(allocator_, &buffer_info, &allocation_info, &made_buffer.buffer,
-                               &made_buffer.allocation, nullptr) == VK_SUCCESS;
-    };
-    if (!buffer(constants_, sizeof(Constants), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) ||
-        !buffer(state_, 32, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
-        return std::unexpected("vmaCreateBuffer failed for FSR 3");
+    const auto constants =
+        create_buffer(gpu_, sizeof(Constants),
+                      VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0);
+    const auto state = create_buffer(
+        gpu_, 32, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0);
+    constants_ = constants.value_or(Buffer());
+    state_ = state.value_or(Buffer());
+    if (!constants || !state) {
+        return std::unexpected(constants ? state.error() : constants.error());
     }
     return {};
 }
 
 void Fsr3::stop() {
-    if (device_ == VK_NULL_HANDLE) {
+    if (gpu_.device == VK_NULL_HANDLE) {
         return;
     }
     destroy_images();
-    for (Buffer* buffer : {&constants_, &state_}) {
-        if (buffer->buffer != VK_NULL_HANDLE) {
-            vmaDestroyBuffer(allocator_, buffer->buffer, buffer->allocation);
-        }
-        *buffer = {};
-    }
+    destroy_buffer(gpu_, constants_);
+    destroy_buffer(gpu_, state_);
     for (VkPipeline& pipeline : pipelines_) {
-        vkDestroyPipeline(device_, pipeline, nullptr);
+        vkDestroyPipeline(gpu_.device, pipeline, nullptr);
         pipeline = VK_NULL_HANDLE;
     }
-    vkDestroyDescriptorPool(device_, pool_, nullptr);
-    vkDestroyPipelineLayout(device_, layout_, nullptr);
-    vkDestroyDescriptorSetLayout(device_, set_layout_, nullptr);
-    vkDestroySampler(device_, sampler_, nullptr);
+    vkDestroyDescriptorPool(gpu_.device, pool_, nullptr);
+    destroy_layout(gpu_.device, layout_);
+    vkDestroySampler(gpu_.device, sampler_, nullptr);
     pool_ = VK_NULL_HANDLE;
-    layout_ = VK_NULL_HANDLE;
-    set_layout_ = VK_NULL_HANDLE;
     sampler_ = VK_NULL_HANDLE;
-    device_ = VK_NULL_HANDLE;
+    gpu_ = {};
 }
 
 std::expected<void, std::string> Fsr3::make_images(Extent size) {
@@ -508,8 +458,8 @@ std::expected<void, std::string> Fsr3::make_image(std::size_t kind, Extent size)
     };
     VmaAllocationCreateInfo allocation_info{};
     allocation_info.usage = VMA_MEMORY_USAGE_AUTO;
-    if (vmaCreateImage(allocator_, &image_info, &allocation_info, &image.image, &image.allocation,
-                       nullptr) != VK_SUCCESS) {
+    if (vmaCreateImage(gpu_.allocator, &image_info, &allocation_info, &image.image,
+                       &image.allocation, nullptr) != VK_SUCCESS) {
         return std::unexpected("vmaCreateImage failed for FSR 3");
     }
     const auto view = [&](std::uint32_t level, std::uint32_t count, VkImageView& made) {
@@ -525,7 +475,7 @@ std::expected<void, std::string> Fsr3::make_image(std::size_t kind, Extent size)
             .baseArrayLayer = 0,
             .layerCount = 1,
         };
-        return vkCreateImageView(device_, &view_info, nullptr, &made) == VK_SUCCESS;
+        return vkCreateImageView(gpu_.device, &view_info, nullptr, &made) == VK_SUCCESS;
     };
     if (!view(0, image.levels, image.view)) {
         return std::unexpected("vkCreateImageView failed for FSR 3");
@@ -544,11 +494,11 @@ std::expected<void, std::string> Fsr3::make_image(std::size_t kind, Extent size)
 void Fsr3::destroy_images() {
     for (Image& image : images_) {
         for (VkImageView level : image.level_views) {
-            vkDestroyImageView(device_, level, nullptr);
+            vkDestroyImageView(gpu_.device, level, nullptr);
         }
-        vkDestroyImageView(device_, image.view, nullptr);
+        vkDestroyImageView(gpu_.device, image.view, nullptr);
         if (image.image != VK_NULL_HANDLE) {
-            vmaDestroyImage(allocator_, image.image, image.allocation);
+            vmaDestroyImage(gpu_.allocator, image.image, image.allocation);
         }
         image = Image{};
     }
@@ -630,8 +580,8 @@ void Fsr3::write_sets() {
             }
             writes.push_back(write);
         }
-        vkUpdateDescriptorSets(device_, static_cast<std::uint32_t>(writes.size()), writes.data(), 0,
-                               nullptr);
+        vkUpdateDescriptorSets(gpu_.device, static_cast<std::uint32_t>(writes.size()),
+                               writes.data(), 0, nullptr);
     }
 }
 
@@ -807,7 +757,7 @@ void Fsr3::upscale(VkCommandBuffer commands, const Camera& camera, bool jumped) 
     vkCmdFillBuffer(commands, state_.buffer, 0, 16, 0);
     add_pass_barrier(commands);
 
-    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1,
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, layout_.pipeline, 0, 1,
                             &sets_.at(is_odd ? 1 : 0), 0, nullptr);
     const auto dispatch = [&](Pass pass, std::uint32_t x, std::uint32_t y) {
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines_.at(pass));

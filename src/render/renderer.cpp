@@ -4,6 +4,7 @@
 #include "render/buffer_ranges.h"
 #include "render/fsr3.h"
 #include "render/overlay.h"
+#include "render/pipelines.h"
 #include "render/resources.h"
 #include "render/shaders.h"
 #include "render/views.h"
@@ -314,20 +315,17 @@ public:
             vkDestroyPipeline(device_.device, wire_pipeline_, nullptr);
             vkDestroyPipeline(device_.device, line_pipeline_, nullptr);
             vkDestroyPipeline(device_.device, doorway_pipeline_, nullptr);
-            vkDestroyPipelineLayout(device_.device, pipeline_layout_, nullptr);
-            vkDestroyDescriptorSetLayout(device_.device, set_layout_, nullptr);
+            destroy_layout(device_.device, layout_);
             for (VkPipeline pass : cull_pipelines_) {
                 vkDestroyPipeline(device_.device, pass, nullptr);
             }
-            vkDestroyPipelineLayout(device_.device, cull_layout_, nullptr);
-            vkDestroyDescriptorSetLayout(device_.device, cull_set_layout_, nullptr);
+            destroy_layout(device_.device, cull_layout_);
             overlay_.stop();
             for (const auto& [format, pipeline] : present_pipelines_) {
                 vkDestroyPipeline(device_.device, pipeline, nullptr);
             }
             vkDestroyShaderModule(device_.device, present_shader_, nullptr);
-            vkDestroyPipelineLayout(device_.device, present_layout_, nullptr);
-            vkDestroyDescriptorSetLayout(device_.device, present_set_layout_, nullptr);
+            destroy_layout(device_.device, present_layout_);
             if (allocator_ != nullptr) {
                 vmaDestroyAllocator(allocator_);
             }
@@ -737,6 +735,15 @@ private:
         return false;
     }
 
+    // Stores the result of a function that returns the reason on failure.
+    template <typename T> bool keep(std::expected<T, std::string> created, T& kept) {
+        if (!created) {
+            return fail(created.error());
+        }
+        kept = *std::move(created);
+        return true;
+    }
+
     bool fail(const char* call, VkResult result) {
         return fail(describe_failure(call, result));
     }
@@ -917,96 +924,22 @@ private:
 
     bool create_pipeline() {
         const std::array bindings = {
-            VkDescriptorSetLayoutBinding{
-                .binding = 0,
-                .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = nullptr,
-            },
-            VkDescriptorSetLayoutBinding{
-                .binding = 1,
-                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
-                .pImmutableSamplers = nullptr,
-            },
-            VkDescriptorSetLayoutBinding{
-                .binding = 2,
-                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = nullptr,
-            },
-            VkDescriptorSetLayoutBinding{
-                .binding = 3,
-                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = nullptr,
-            },
-            VkDescriptorSetLayoutBinding{
-                .binding = 4,
-                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
-                .pImmutableSamplers = nullptr,
-            },
+            make_binding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kDrawStages),
+            make_binding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_VERTEX_BIT),
+            make_binding(2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_SHADER_STAGE_FRAGMENT_BIT),
+            make_binding(3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_SHADER_STAGE_FRAGMENT_BIT),
+            make_binding(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_SHADER_STAGE_VERTEX_BIT),
         };
-        VkDescriptorSetLayoutCreateInfo set_info{};
-        set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        set_info.bindingCount = static_cast<std::uint32_t>(bindings.size());
-        set_info.pBindings = bindings.data();
-        if (const VkResult result =
-                vkCreateDescriptorSetLayout(device_.device, &set_info, nullptr, &set_layout_);
-            result != VK_SUCCESS) {
-            return fail("vkCreateDescriptorSetLayout", result);
-        }
-
         const VkPushConstantRange push{
             .stageFlags = kDrawStages,
             .offset = 0,
             .size = sizeof(DrawData),
         };
-        VkPipelineLayoutCreateInfo layout_info{};
-        layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        layout_info.setLayoutCount = 1;
-        layout_info.pSetLayouts = &set_layout_;
-        layout_info.pushConstantRangeCount = 1;
-        layout_info.pPushConstantRanges = &push;
-        if (const VkResult result =
-                vkCreatePipelineLayout(device_.device, &layout_info, nullptr, &pipeline_layout_);
-            result != VK_SUCCESS) {
-            return fail("vkCreatePipelineLayout", result);
-        }
-
-        VkShaderModuleCreateInfo module_info{};
-        module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        module_info.codeSize = shaders::kMesh.size() * sizeof(std::uint32_t);
-        module_info.pCode = shaders::kMesh.data();
         VkShaderModule shader = VK_NULL_HANDLE;
-        if (const VkResult result =
-                vkCreateShaderModule(device_.device, &module_info, nullptr, &shader);
-            result != VK_SUCCESS) {
-            return fail("vkCreateShaderModule", result);
+        if (!keep(create_layout(device_.device, bindings, push), layout_) ||
+            !keep(create_shader(device_.device, shaders::kMesh), shader)) {
+            return false;
         }
-
-        const auto stage = [shader](VkShaderStageFlagBits which, const char* entry) {
-            return VkPipelineShaderStageCreateInfo{
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .stage = which,
-                .module = shader,
-                .pName = entry,
-                .pSpecializationInfo = nullptr,
-            };
-        };
-        const VkVertexInputBindingDescription vertex_binding{
-            .binding = 0,
-            .stride = sizeof(PackedVertex),
-            .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
-        };
         const std::array attributes = {
             VkVertexInputAttributeDescription{
                 .location = 0,
@@ -1045,138 +978,40 @@ private:
                 .offset = offsetof(PackedVertex, far_color),
             },
         };
-        VkPipelineVertexInputStateCreateInfo vertex_input{};
-        vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-        vertex_input.vertexBindingDescriptionCount = 1;
-        vertex_input.pVertexBindingDescriptions = &vertex_binding;
-        vertex_input.vertexAttributeDescriptionCount =
-            static_cast<std::uint32_t>(attributes.size());
-        vertex_input.pVertexAttributeDescriptions = attributes.data();
-
-        VkPipelineInputAssemblyStateCreateInfo assembly{};
-        assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-
-        VkPipelineViewportStateCreateInfo viewport{};
-        viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-        viewport.viewportCount = 1;
-        viewport.scissorCount = 1;
-        // These change while drawing.
-        const std::array dynamic = {
-            VK_DYNAMIC_STATE_VIEWPORT,
-            VK_DYNAMIC_STATE_SCISSOR,
-            VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
-            VK_DYNAMIC_STATE_DEPTH_COMPARE_OP,
-        };
-        VkPipelineDynamicStateCreateInfo dynamic_state{};
-        dynamic_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-        dynamic_state.dynamicStateCount = static_cast<std::uint32_t>(dynamic.size());
-        dynamic_state.pDynamicStates = dynamic.data();
-
-        VkPipelineRasterizationStateCreateInfo raster{};
-        raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-        raster.polygonMode = VK_POLYGON_MODE_FILL;
-        raster.cullMode = VK_CULL_MODE_BACK_BIT;
-        raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-        raster.lineWidth = 1.0F;
-
-        const VkPipelineMultisampleStateCreateInfo multisample{
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = 0,
-            .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
-            .sampleShadingEnable = VK_FALSE,
-            .minSampleShading = 0.0F,
-            .pSampleMask = nullptr,
-            .alphaToCoverageEnable = VK_FALSE,
-            .alphaToOneEnable = VK_FALSE,
-        };
-
-        VkPipelineDepthStencilStateCreateInfo depth{};
-        depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-        depth.depthTestEnable = VK_TRUE;
-        depth.depthWriteEnable = VK_TRUE;
-        depth.depthCompareOp = VK_COMPARE_OP_GREATER;
-
-        std::array<VkPipelineColorBlendAttachmentState, 2> blend_attachments{};
-        VkPipelineColorBlendStateCreateInfo blend{};
-        blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-        blend.attachmentCount = static_cast<std::uint32_t>(blend_attachments.size());
-        blend.pAttachments = blend_attachments.data();
-
+        std::array<VkPipelineColorBlendAttachmentState, 2> blends{};
+        blends[0].colorWriteMask = 0xFU;
+        blends[1].colorWriteMask = 0x3U;
         const std::array formats = {world_format_, kMotionFormat};
-        VkPipelineRenderingCreateInfo rendering{};
-        rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-        rendering.colorAttachmentCount = static_cast<std::uint32_t>(formats.size());
-
-        VkGraphicsPipelineCreateInfo pipeline_info{};
-        pipeline_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-        pipeline_info.pNext = &rendering;
-        pipeline_info.pVertexInputState = &vertex_input;
-        pipeline_info.pInputAssemblyState = &assembly;
-        pipeline_info.pViewportState = &viewport;
-        pipeline_info.pRasterizationState = &raster;
-        pipeline_info.pMultisampleState = &multisample;
-        pipeline_info.pDepthStencilState = &depth;
-        pipeline_info.pColorBlendState = &blend;
-        pipeline_info.pDynamicState = &dynamic_state;
-        pipeline_info.layout = pipeline_layout_;
-
-        rendering.pColorAttachmentFormats = formats.data();
-        rendering.depthAttachmentFormat = kDepthFormat;
-
-        blend_attachments[0].colorWriteMask = 0xFU;
-        blend_attachments[1].colorWriteMask = 0x3U;
-        struct Kind {
-            VkPipeline* pipeline;
-            const char* fragment;
+        const GraphicsPipeline world{
+            .shader = shader,
+            .vertex = "vertex_main",
+            .fragment = "fragment_main",
+            .layout = layout_.pipeline,
+            .formats = formats,
+            .blends = blends,
+            .depth_format = kDepthFormat,
+            .attributes = attributes,
+            .vertex_size = sizeof(PackedVertex),
+            .culled = VK_CULL_MODE_BACK_BIT,
         };
-        const std::array kinds = {
-            Kind{.pipeline = &line_pipeline_, .fragment = "fragment_main"},
-            Kind{.pipeline = &world_pipeline_, .fragment = "fragment_main"},
-            Kind{.pipeline = &doorway_pipeline_, .fragment = "fragment_window"},
+        GraphicsPipeline lines = world;
+        lines.topology = VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
+        lines.has_exact_lines = has_exact_lines_;
+        GraphicsPipeline doorway = world;
+        doorway.fragment = "fragment_window";
+        auto wire_blends = blends;
+        wire_blends[1].colorWriteMask = 0;
+        GraphicsPipeline wires = world;
+        wires.blends = wire_blends;
+        wires.is_wires = true;
+        const auto create = [this](const GraphicsPipeline& described, VkPipeline& pipeline) {
+            return keep(create_graphics_pipeline(device_.device, described), pipeline);
         };
-        VkResult result = VK_SUCCESS;
-        for (const Kind& kind : kinds) {
-            const std::array stages = {
-                stage(VK_SHADER_STAGE_VERTEX_BIT, "vertex_main"),
-                stage(VK_SHADER_STAGE_FRAGMENT_BIT, kind.fragment),
-            };
-            pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
-            pipeline_info.pStages = stages.data();
-            const bool is_lines = kind.pipeline == &line_pipeline_;
-            assembly.topology =
-                is_lines ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-            raster.pNext = is_lines && has_exact_lines_ ? &kExactLines : nullptr;
-            result = vkCreateGraphicsPipelines(device_.device, VK_NULL_HANDLE, 1, &pipeline_info,
-                                               nullptr, kind.pipeline);
-            if (result != VK_SUCCESS) {
-                break;
-            }
-        }
-        if (result == VK_SUCCESS && can_draw_wires_) {
-            const std::array stages = {
-                stage(VK_SHADER_STAGE_VERTEX_BIT, "vertex_main"),
-                stage(VK_SHADER_STAGE_FRAGMENT_BIT, "fragment_main"),
-            };
-            pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
-            pipeline_info.pStages = stages.data();
-            // Slightly nearer than the triangle, so that its edges are
-            // visible.
-            raster.polygonMode = VK_POLYGON_MODE_LINE;
-            raster.depthBiasEnable = VK_TRUE;
-            raster.depthBiasConstantFactor = 2.0F;
-            raster.depthBiasSlopeFactor = 2.0F;
-            blend_attachments[0].colorWriteMask = 0xFU;
-            blend_attachments[1].colorWriteMask = 0;
-            result = vkCreateGraphicsPipelines(device_.device, VK_NULL_HANDLE, 1, &pipeline_info,
-                                               nullptr, &wire_pipeline_);
-        }
+        const bool created = create(lines, line_pipeline_) && create(world, world_pipeline_) &&
+                             create(doorway, doorway_pipeline_) &&
+                             (!can_draw_wires_ || create(wires, wire_pipeline_));
         vkDestroyShaderModule(device_.device, shader, nullptr);
-        if (result != VK_SUCCESS) {
-            return fail("vkCreateGraphicsPipelines", result);
-        }
-        return true;
+        return created;
     }
 
     bool start_overlay() {
@@ -1188,60 +1023,23 @@ private:
     // For present.slang.
     bool create_present() {
         const std::array bindings = {
-            VkDescriptorSetLayoutBinding{
-                .binding = 0,
-                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = nullptr,
-            },
-            VkDescriptorSetLayoutBinding{
-                .binding = 1,
-                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = nullptr,
-            },
+            make_binding(0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_SHADER_STAGE_FRAGMENT_BIT),
+            make_binding(1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_SHADER_STAGE_FRAGMENT_BIT),
         };
-        VkDescriptorSetLayoutCreateInfo set_info{};
-        set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        set_info.bindingCount = static_cast<std::uint32_t>(bindings.size());
-        set_info.pBindings = bindings.data();
-        if (const VkResult result = vkCreateDescriptorSetLayout(device_.device, &set_info, nullptr,
-                                                                &present_set_layout_);
-            result != VK_SUCCESS) {
-            return fail("vkCreateDescriptorSetLayout", result);
-        }
         const VkPushConstantRange push{
             .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
             .offset = 0,
             .size = sizeof(OutputData),
         };
-        VkPipelineLayoutCreateInfo layout_info{};
-        layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        layout_info.setLayoutCount = 1;
-        layout_info.pSetLayouts = &present_set_layout_;
-        layout_info.pushConstantRangeCount = 1;
-        layout_info.pPushConstantRanges = &push;
-        if (const VkResult result =
-                vkCreatePipelineLayout(device_.device, &layout_info, nullptr, &present_layout_);
-            result != VK_SUCCESS) {
-            return fail("vkCreatePipelineLayout", result);
-        }
-        VkShaderModuleCreateInfo module_info{};
-        module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        module_info.codeSize = shaders::kPresent.size() * sizeof(std::uint32_t);
-        module_info.pCode = shaders::kPresent.data();
-        if (const VkResult result =
-                vkCreateShaderModule(device_.device, &module_info, nullptr, &present_shader_);
-            result != VK_SUCCESS) {
-            return fail("vkCreateShaderModule", result);
+        if (!keep(create_layout(device_.device, bindings, push), present_layout_) ||
+            !keep(create_shader(device_.device, shaders::kPresent), present_shader_)) {
+            return false;
         }
         VkDescriptorSetAllocateInfo allocate{};
         allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
         allocate.descriptorPool = descriptor_pool_;
         allocate.descriptorSetCount = 1;
-        allocate.pSetLayouts = &present_set_layout_;
+        allocate.pSetLayouts = &present_layout_.set;
         for (PaneState& pane : panes_) {
             if (const VkResult result =
                     vkAllocateDescriptorSets(device_.device, &allocate, &pane.present_set);
@@ -1259,88 +1057,20 @@ private:
                 return pipeline;
             }
         }
-        const std::array stages = {
-            VkPipelineShaderStageCreateInfo{
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .stage = VK_SHADER_STAGE_VERTEX_BIT,
-                .module = present_shader_,
-                .pName = "vertex_present",
-                .pSpecializationInfo = nullptr,
-            },
-            VkPipelineShaderStageCreateInfo{
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .module = present_shader_,
-                .pName = "fragment_present",
-                .pSpecializationInfo = nullptr,
-            },
-        };
-        VkPipelineVertexInputStateCreateInfo vertex_input{};
-        vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-        VkPipelineInputAssemblyStateCreateInfo assembly{};
-        assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-        VkPipelineViewportStateCreateInfo viewport{};
-        viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-        viewport.viewportCount = 1;
-        viewport.scissorCount = 1;
-        const std::array dynamic = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-        VkPipelineDynamicStateCreateInfo dynamic_state{};
-        dynamic_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-        dynamic_state.dynamicStateCount = static_cast<std::uint32_t>(dynamic.size());
-        dynamic_state.pDynamicStates = dynamic.data();
-        VkPipelineRasterizationStateCreateInfo raster{};
-        raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-        raster.polygonMode = VK_POLYGON_MODE_FILL;
-        raster.cullMode = VK_CULL_MODE_NONE;
-        raster.lineWidth = 1.0F;
-        const VkPipelineMultisampleStateCreateInfo multisample{
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = 0,
-            .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
-            .sampleShadingEnable = VK_FALSE,
-            .minSampleShading = 0.0F,
-            .pSampleMask = nullptr,
-            .alphaToCoverageEnable = VK_FALSE,
-            .alphaToOneEnable = VK_FALSE,
-        };
-        VkPipelineDepthStencilStateCreateInfo depth{};
-        depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-        VkPipelineColorBlendAttachmentState blend_attachment{};
-        blend_attachment.colorWriteMask = 0xFU;
-        VkPipelineColorBlendStateCreateInfo blend{};
-        blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-        blend.attachmentCount = 1;
-        blend.pAttachments = &blend_attachment;
-        VkPipelineRenderingCreateInfo rendering{};
-        rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-        rendering.colorAttachmentCount = 1;
-        rendering.pColorAttachmentFormats = &format;
-
-        VkGraphicsPipelineCreateInfo pipeline_info{};
-        pipeline_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-        pipeline_info.pNext = &rendering;
-        pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
-        pipeline_info.pStages = stages.data();
-        pipeline_info.pVertexInputState = &vertex_input;
-        pipeline_info.pInputAssemblyState = &assembly;
-        pipeline_info.pViewportState = &viewport;
-        pipeline_info.pRasterizationState = &raster;
-        pipeline_info.pMultisampleState = &multisample;
-        pipeline_info.pDepthStencilState = &depth;
-        pipeline_info.pColorBlendState = &blend;
-        pipeline_info.pDynamicState = &dynamic_state;
-        pipeline_info.layout = present_layout_;
+        VkPipelineColorBlendAttachmentState blend{};
+        blend.colorWriteMask = 0xFU;
         VkPipeline pipeline = VK_NULL_HANDLE;
-        if (const VkResult result = vkCreateGraphicsPipelines(device_.device, VK_NULL_HANDLE, 1,
-                                                              &pipeline_info, nullptr, &pipeline);
-            result != VK_SUCCESS) {
-            fail("vkCreateGraphicsPipelines", result);
+        if (!keep(create_graphics_pipeline(device_.device,
+                                           {
+                                               .shader = present_shader_,
+                                               .vertex = "vertex_present",
+                                               .fragment = "fragment_present",
+                                               .layout = present_layout_.pipeline,
+                                               .formats = std::span(&format, 1),
+                                               .blends = std::span(&blend, 1),
+                                               .attributes = {},
+                                           }),
+                  pipeline)) {
             return VK_NULL_HANDLE;
         }
         present_pipelines_.emplace_back(format, pipeline);
@@ -1407,8 +1137,8 @@ private:
         for (std::size_t number = 0; number < pane_count_; ++number) {
             const PaneState& pane = panes_.at(number);
             vkCmdSetScissor(commands, 0, 1, &pane.rect);
-            vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, present_layout_, 0,
-                                    1, &pane.present_set, 0, nullptr);
+            vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                    present_layout_.pipeline, 0, 1, &pane.present_set, 0, nullptr);
             const OutputData output{
                 .mode = static_cast<std::uint32_t>(encoding),
                 // ST 2084 goes up to 10000 nits.
@@ -1417,7 +1147,7 @@ private:
                 .sharpness = sharpening_,
                 .corner = {pane.rect.offset.x, pane.rect.offset.y},
             };
-            vkCmdPushConstants(commands, present_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+            vkCmdPushConstants(commands, present_layout_.pipeline, VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                sizeof(output), &output);
             vkCmdDraw(commands, 3, 1, 0, 0);
         }
@@ -1454,80 +1184,28 @@ private:
 
     // For cull.slang.
     bool create_cull_pipelines() {
-        const auto binding = [](std::uint32_t number, VkDescriptorType type) {
-            return VkDescriptorSetLayoutBinding{
-                .binding = number,
-                .descriptorType = type,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
-                .pImmutableSamplers = nullptr,
-            };
-        };
+        constexpr VkShaderStageFlags kStage = VK_SHADER_STAGE_COMPUTE_BIT;
         const std::array bindings = {
-            binding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER),
-            binding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            binding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            binding(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            binding(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+            make_binding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kStage),
+            make_binding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kStage),
+            make_binding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kStage),
+            make_binding(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kStage),
+            make_binding(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kStage),
         };
-        VkDescriptorSetLayoutCreateInfo set_info{};
-        set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        set_info.bindingCount = static_cast<std::uint32_t>(bindings.size());
-        set_info.pBindings = bindings.data();
-        if (const VkResult result =
-                vkCreateDescriptorSetLayout(device_.device, &set_info, nullptr, &cull_set_layout_);
-            result != VK_SUCCESS) {
-            return fail("vkCreateDescriptorSetLayout", result);
-        }
-        VkPipelineLayoutCreateInfo layout_info{};
-        layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        layout_info.setLayoutCount = 1;
-        layout_info.pSetLayouts = &cull_set_layout_;
-        if (const VkResult result =
-                vkCreatePipelineLayout(device_.device, &layout_info, nullptr, &cull_layout_);
-            result != VK_SUCCESS) {
-            return fail("vkCreatePipelineLayout", result);
-        }
-        VkShaderModuleCreateInfo module_info{};
-        module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        module_info.codeSize = shaders::kCull.size() * sizeof(std::uint32_t);
-        module_info.pCode = shaders::kCull.data();
         VkShaderModule shader = VK_NULL_HANDLE;
-        if (const VkResult result =
-                vkCreateShaderModule(device_.device, &module_info, nullptr, &shader);
-            result != VK_SUCCESS) {
-            return fail("vkCreateShaderModule", result);
+        if (!keep(create_layout(device_.device, bindings), cull_layout_) ||
+            !keep(create_shader(device_.device, shaders::kCull), shader)) {
+            return false;
         }
         constexpr std::array kPasses = {"count", "scan", "write"};
-        for (std::size_t pass = 0; pass < kPasses.size(); ++pass) {
-            const VkComputePipelineCreateInfo pipeline_info{
-                .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .stage =
-                    {
-                        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                        .pNext = nullptr,
-                        .flags = 0,
-                        .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-                        .module = shader,
-                        .pName = kPasses.at(pass),
-                        .pSpecializationInfo = nullptr,
-                    },
-                .layout = cull_layout_,
-                .basePipelineHandle = VK_NULL_HANDLE,
-                .basePipelineIndex = 0,
-            };
-            if (const VkResult result =
-                    vkCreateComputePipelines(device_.device, VK_NULL_HANDLE, 1, &pipeline_info,
-                                             nullptr, &cull_pipelines_.at(pass));
-                result != VK_SUCCESS) {
-                vkDestroyShaderModule(device_.device, shader, nullptr);
-                return fail("vkCreateComputePipelines", result);
-            }
+        bool created = true;
+        for (std::size_t pass = 0; pass < kPasses.size() && created; ++pass) {
+            created = keep(create_compute_pipeline(device_.device, shader, kPasses.at(pass),
+                                                   cull_layout_.pipeline),
+                           cull_pipelines_.at(pass));
         }
         vkDestroyShaderModule(device_.device, shader, nullptr);
-        return true;
+        return created;
     }
 
     bool create_cull_set(Frame& frame) {
@@ -1535,7 +1213,7 @@ private:
         set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
         set_info.descriptorPool = descriptor_pool_;
         set_info.descriptorSetCount = 1;
-        set_info.pSetLayouts = &cull_set_layout_;
+        set_info.pSetLayouts = &cull_layout_.set;
         if (const VkResult result =
                 vkAllocateDescriptorSets(device_.device, &set_info, &frame.cull_set);
             result != VK_SUCCESS) {
@@ -1747,7 +1425,7 @@ private:
             set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
             set_info.descriptorPool = descriptor_pool_;
             set_info.descriptorSetCount = 1;
-            set_info.pSetLayouts = &set_layout_;
+            set_info.pSetLayouts = &layout_.set;
             if (const VkResult result =
                     vkAllocateDescriptorSets(device_.device, &set_info, &frame.sets.at(view));
                 result != VK_SUCCESS) {
@@ -1801,13 +1479,9 @@ private:
     // Has no buffer on failure.
     Buffer create_buffer(VkDeviceSize size, VkBufferUsageFlags usage,
                          VmaAllocationCreateFlags access) {
-        const std::expected<Buffer, std::string> created =
-            render::create_buffer(get_gpu(), size, usage, access);
-        if (!created) {
-            fail(created.error());
-            return {};
-        }
-        return *created;
+        Buffer created;
+        keep(render::create_buffer(get_gpu(), size, usage, access), created);
+        return created;
     }
 
     void destroy_buffer(Buffer& buffer) {
@@ -1816,13 +1490,7 @@ private:
 
     bool create_image(Target& target, VkFormat format, Extent size, VkImageUsageFlags usage,
                       VkImageAspectFlags aspect) {
-        const std::expected<Target, std::string> created =
-            render::create_image(get_gpu(), format, size, usage, aspect);
-        if (!created) {
-            return fail(created.error());
-        }
-        target = *created;
-        return true;
+        return keep(render::create_image(get_gpu(), format, size, usage, aspect), target);
     }
 
     void destroy_target(Target& target) {
@@ -2050,8 +1718,7 @@ private:
         PaneState& pane = panes_.at(pane_index);
         has_frame_ = false;
         if (!pane.is_started) {
-            if (const auto started =
-                    pane.fsr3.start(device_.device, device_.physical_device, allocator_);
+            if (const auto started = pane.fsr3.start(get_gpu(), device_.physical_device);
                 !started) {
                 return fail(started.error());
             }
@@ -2385,8 +2052,8 @@ private:
         dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
         dependency.memoryBarrierCount = 1;
         dependency.pMemoryBarriers = &pass_barrier;
-        vkCmdBindDescriptorSets(frame.commands, VK_PIPELINE_BIND_POINT_COMPUTE, cull_layout_, 0, 1,
-                                &frame.cull_set, 0, nullptr);
+        vkCmdBindDescriptorSets(frame.commands, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                cull_layout_.pipeline, 0, 1, &frame.cull_set, 0, nullptr);
         const std::array<std::uint32_t, 3> sizes = {workgroups, 1, workgroups};
         for (std::size_t pass = 0; pass < cull_pipelines_.size(); ++pass) {
             if (pass > 0) {
@@ -2530,7 +2197,7 @@ private:
         vkCmdSetViewport(commands, 0, 1, &viewport);
         vkCmdSetScissor(commands, 0, 1,
                         is_screen ? &area : &doorway_areas_.at(view_index / kViewsPerPane).pixels);
-        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
+        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_.pipeline, 0, 1,
                                 &frame.sets.at(view_index), 0, nullptr);
         // The menu's scene has no meshes.
         if (vertices_.buffer != VK_NULL_HANDLE) {
@@ -2641,7 +2308,7 @@ private:
             .flat = static_cast<float>(style.color),
             .first = list.first,
         };
-        vkCmdPushConstants(commands, pipeline_layout_, kDrawStages, 0, sizeof(data), &data);
+        vkCmdPushConstants(commands, layout_.pipeline, kDrawStages, 0, sizeof(data), &data);
         constexpr std::uint32_t kStride = kCommandWords * sizeof(std::uint32_t);
         vkCmdDrawIndexedIndirectCount(
             commands, draws.draws, VkDeviceSize{list.first} * kStride, draws.counts,
@@ -2716,8 +2383,7 @@ private:
     std::uint32_t queue_family_ = 0;
     VmaAllocator allocator_ = nullptr;
 
-    VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
-    VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;
+    PipelineLayout layout_;
     VkPipeline world_pipeline_ = VK_NULL_HANDLE;
     VkPipeline wire_pipeline_ = VK_NULL_HANDLE;
     VkPipeline line_pipeline_ = VK_NULL_HANDLE;
@@ -2725,8 +2391,7 @@ private:
     bool has_exact_lines_ = false;
     VkPipeline doorway_pipeline_ = VK_NULL_HANDLE;
     Overlay overlay_;
-    VkDescriptorSetLayout present_set_layout_ = VK_NULL_HANDLE;
-    VkPipelineLayout present_layout_ = VK_NULL_HANDLE;
+    PipelineLayout present_layout_;
     VkShaderModule present_shader_ = VK_NULL_HANDLE;
     std::vector<std::pair<VkFormat, VkPipeline>> present_pipelines_;
     VkPipeline screen_pipeline_ = VK_NULL_HANDLE;
@@ -2759,8 +2424,7 @@ private:
     std::array<std::vector<std::uint32_t>, kFramesInFlight> changed_slots_;
     // The frames in `changed_slots_` that have each slot, as bits.
     std::vector<std::uint8_t> slot_frames_;
-    VkDescriptorSetLayout cull_set_layout_ = VK_NULL_HANDLE;
-    VkPipelineLayout cull_layout_ = VK_NULL_HANDLE;
+    PipelineLayout cull_layout_;
     std::array<VkPipeline, 3> cull_pipelines_{};
     std::array<DrawList, kMaxLists> lists_{};
     struct PendingMesh {

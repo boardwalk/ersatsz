@@ -1,5 +1,6 @@
 #pragma once
 
+#include "render/pipelines.h"
 #include "render/resources.h"
 #include "render/scene.h"
 #include "render/vk.h"
@@ -68,8 +69,7 @@ private:
 
     Gpu gpu_;
     VkSampler sampler_ = VK_NULL_HANDLE;
-    VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
-    VkPipelineLayout layout_ = VK_NULL_HANDLE;
+    PipelineLayout layout_;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     std::array<Frame, kFramesInFlight> frames_;
