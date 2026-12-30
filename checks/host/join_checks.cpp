@@ -117,8 +117,8 @@ void check_crowd(session::Server& host) {
     bool is_apart = true;
     for (const sim::CharacterId one : all) {
         for (const sim::CharacterId other : all) {
-            const world::Vec3 way = world::get_offset(simulation.get_character_feet(one),
-                                                      simulation.get_character_feet(other));
+            const world::Vec3 way =
+                world::get_offset(simulation.get_body(one).feet, simulation.get_body(other).feet);
             is_apart = is_apart && (one == other || std::hypot(way.x, way.z) > 0.9F);
         }
     }

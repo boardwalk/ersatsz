@@ -1,8 +1,10 @@
 #pragma once
 
 #include "render/math.h"
+#include "render/scene.h"
 #include "sim/ids.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -24,6 +26,18 @@ struct ObjectInView {
     float y = 0.0F;
     float distance = 0.0F;
     bool hidden = false; // behind something solid
+};
+
+// Changes how an object is drawn. More kinds of change can be added here.
+struct Style {
+    std::optional<render::Rgba> tint; // mixed in, with `a` as how much
+};
+
+// For one frame, on the screen of the character's player.
+struct StyledObject {
+    sim::ObjectId character;
+    sim::ObjectId object;
+    Style style;
 };
 
 class ObjectSource {

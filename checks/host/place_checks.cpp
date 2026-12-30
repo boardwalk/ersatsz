@@ -272,7 +272,7 @@ void check_place_range(const std::shared_ptr<const land::MapLand>& map) {
     const places::Placement first = shown.begin()->second;
     // The distance to a place, seen from above, in metres.
     const auto off = [&](const world::Area& extent) {
-        const world::Cell at = world::get_cell(host.get_simulation().get_character(who).feet);
+        const world::Cell at = world::get_cell(host.get_simulation().get_body(who).feet);
         const int east = std::max({extent.low.x - at.x, at.x - (extent.low.x + extent.size.x), 0});
         const int south = std::max({extent.low.z - at.z, at.z - (extent.low.z + extent.size.z), 0});
         return std::hypot(east, south) / world::kCellsPerMetre;

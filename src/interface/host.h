@@ -52,6 +52,9 @@ public:
     void draw(const Facts& facts, const ObjectSource& objects, float width, float height,
               float scale, std::vector<render::Quad>& overlay);
 
+    // Returns what the last call of `draw` styled, in order.
+    [[nodiscard]] const std::vector<StyledObject>& get_styled_objects() const;
+
     // Returns true if the interface used the event, so the game should not see
     // it.
     bool handle_event(const Event& event);

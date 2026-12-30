@@ -16,7 +16,6 @@ assign
 begin
 bind
 blur
-brighten
 build
 calculate
 call
@@ -167,6 +166,7 @@ subtract
 swap
 take
 tell
+tint
 toggle
 travel
 try

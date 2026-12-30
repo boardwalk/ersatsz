@@ -58,7 +58,7 @@ public:
                 sim::push_control(input, sim::kJumpControl);
             }
             simulation_.step({{kRunner, input}});
-            const sim::CharacterView view = simulation_.get_character(kRunner);
+            const sim::BodyView view = simulation_.get_body(kRunner);
             const world::Vec3 from_edge = world::get_offset(edge, view.feet);
             steps.push_back(
                 {.along = from_edge.x, .height = from_edge.y, .on_ground = view.on_ground});

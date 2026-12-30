@@ -11,7 +11,9 @@ local WIDTH = 230
 local BUTTON_WIDTH = 110
 local DETAIL_SIZE = 12
 
-local current: host.Inventory = { whose = "", before = "", objects = {} }
+local current: host.Inventory = { whose = "", character = 0, objects = {} }
+-- The kind of the object that the character faces, if it can be used.
+local faced: string? = nil
 
 local window: ui.Window
 
@@ -41,7 +43,7 @@ local function make_row(object: host.HeldObject): ui.Node
         gap = 8,
         ui.column(about),
         ui.button({
-            if current.before ~= "" then `Use on {current.before}` else "Use",
+            if faced then `Use on {faced}` else "Use",
             key = get_use_key(object),
             width = BUTTON_WIDTH,
             on_click = function()
@@ -102,9 +104,12 @@ function panel.update(inventory: host.Inventory?)
         return
     end
     local opening = not window:is_open()
-    if not opening and ui.is_equal(inventory, current) then
+    local usable: host.Object? = host.get_object(inventory.character).usable
+    local kind = if usable then usable.kind else nil
+    if not opening and kind == faced and ui.is_equal(inventory, current) then
         return
     end
+    faced = kind
     local fewer = #inventory.objects < #current.objects
     current = inventory
     window.title = if current.whose ~= "" then `{current.whose}'s inventory` else "Inventory"

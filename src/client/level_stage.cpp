@@ -60,10 +60,10 @@ std::vector<render::Pane> create_panes(std::size_t seats) {
     return panes;
 }
 
-sim::CharacterView interpolate_other_character(const sim::CharacterView& previous,
-                                               const sim::CharacterView& latest,
-                                               float tick_fraction, timing::TickRate tick_rate) {
-    sim::CharacterView drawn = latest;
+sim::BodyView interpolate_other_character(const sim::BodyView& previous,
+                                          const sim::BodyView& latest, float tick_fraction,
+                                          timing::TickRate tick_rate) {
+    sim::BodyView drawn = latest;
     if (!is_jump(previous.feet, latest.feet, tick_rate)) {
         drawn.feet = interpolate_position(previous.feet, latest.feet, tick_fraction, tick_rate);
         drawn.facing = interpolate_facing(previous.facing, latest.facing, tick_fraction);
@@ -94,6 +94,7 @@ public:
               .looks = {},
               .bodies = {},
               .lying_objects = {},
+              .styled_objects = {},
               .seats = {},
               .other_characters = {},
           },
@@ -158,7 +159,7 @@ public:
         }
         facts.status.append_range(state_.connection->get_status());
         for (const auto& [pane, seat] : std::views::zip(create_panes(seats_.size()), seats_)) {
-            if (state_.connection->get_simulation().has_character(seat->get_character_id())) {
+            if (state_.connection->get_simulation().has_body(seat->get_character_id())) {
                 facts.players.push_back({
                     .character = seat->get_character_id().value,
                     .left = static_cast<double>(pane.left),
@@ -194,6 +195,10 @@ public:
             }
         }
         return {};
+    }
+
+    void set_styled_objects(const std::vector<interface::StyledObject>& styled) override {
+        state_.styled_objects = styled;
     }
 
     [[nodiscard]] bool is_capturing_mouse() const override {
@@ -381,7 +386,7 @@ private:
         const sim::Simulation& simulation = state_.connection->get_simulation();
         std::vector<StageState::OtherCharacter> others;
         const auto add = [&](sim::ObjectId id) {
-            const sim::CharacterView latest = simulation.get_character(id);
+            const sim::BodyView latest = simulation.get_body(id);
             const auto known =
                 std::ranges::find(state_.other_characters, id, &StageState::OtherCharacter::id);
             const bool is_new = known == state_.other_characters.end();
@@ -400,7 +405,7 @@ private:
             }
         }
         for (const sim::ObjectInfo& object : simulation.get_objects().collect_infos()) {
-            if (!sim::is_character(object.id) && simulation.has_character(object.id)) {
+            if (!sim::is_character(object.id) && simulation.has_body(object.id)) {
                 add(object.id);
             }
         }

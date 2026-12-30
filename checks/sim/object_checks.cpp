@@ -123,7 +123,7 @@ void check_ownership(Expect& expect) {
     use_nearest_objects(simulation);
     expect(is_only_with(simulation, kOther), "an object put down cannot be picked up again");
     static_cast<void>(simulation.remove_character(kOther));
-    expect(get_balls(simulation).empty() && !simulation.has_character(kOther),
+    expect(get_balls(simulation).empty() && !simulation.has_body(kOther),
            "an object held by a character is still there after the character left");
 }
 

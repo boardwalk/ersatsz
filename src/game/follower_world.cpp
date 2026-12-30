@@ -140,7 +140,7 @@ bool FollowerWorld::apply_change(const Change& change) {
 
 bool FollowerWorld::apply(const CharacterAdded& change) {
     const sim::ObjectId id = change.added.character.id;
-    if (!sim::is_character(id) || simulation_->has_character(id)) {
+    if (!sim::is_character(id) || simulation_->has_body(id)) {
         return false;
     }
     simulation_->add_character(change.added);
@@ -148,7 +148,7 @@ bool FollowerWorld::apply(const CharacterAdded& change) {
 }
 
 bool FollowerWorld::apply(const CharacterRemoved& change) {
-    if (!simulation_->has_character(change.character)) {
+    if (!simulation_->has_body(change.character)) {
         return false;
     }
     // The host keeps the character and what it holds.
@@ -191,7 +191,7 @@ bool FollowerWorld::apply(const PlaceRemoved& change) {
 }
 
 bool FollowerWorld::apply(const ModesSet& change) {
-    if (!simulation_->has_character(change.character)) {
+    if (!simulation_->has_body(change.character)) {
         return false;
     }
     simulation_->set_modes(change.character, change.modes);

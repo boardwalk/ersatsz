@@ -13,6 +13,7 @@
 #include <functional>
 #include <optional>
 #include <ranges>
+#include <stdexcept>
 #include <utility>
 #include <variant>
 
@@ -784,6 +785,14 @@ std::vector<ObjectInfo> Objects::collect_infos() const {
 std::optional<ObjectInfo> Objects::find_info(ObjectId id) const {
     const Object* found = find_object(id);
     return found != nullptr ? std::optional(make_info(*found)) : std::nullopt;
+}
+
+ObjectInfo Objects::get_info(ObjectId id) const {
+    const Object* found = find_object(id);
+    if (found == nullptr) {
+        throw std::out_of_range("there is no such object");
+    }
+    return make_info(*found);
 }
 
 std::vector<ObjectInfo> Objects::collect_infos_over(world::Sector column) const {

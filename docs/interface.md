@@ -35,6 +35,7 @@ Every client reads the scripts from its own files, and never gets them from a se
 | `set_text_input(wanted)` | Turns typing on or off. |
 | `get_object(id)` | Returns the object with an id, such as a player's character (`facts.players`). |
 | `get_objects_in_view(character, reach)` | Returns the objects that the player of a character has on the screen within `reach` metres of it. What is furthest from the camera comes first. Each has `object`, `x` and `y` (the top of the object, which can be just outside the player's part of the window), `distance` from the character in metres, and `hidden`, which is true behind a wall or another solid thing. Objects without a look are left out, and so is what is only seen through a portal. It is empty while the player looks at the map. |
+| `add_style(character, object, style)` | Changes how an object is drawn for this frame, on the screen of the character's player. A style can have a `tint`, a colour that is mixed in, with `a` as how much. An object can get several styles, which are applied in order. It does nothing on the map. |
 | `request({ what = NAME, ... })` | Asks the game to do something (`src/interface/requests.h`). |
 
 Objects read as they do in the scripts of kinds: `object.kind`, `object.owner`, `object.velocity` and the values that their kind gives them, such as `object.health`. A value is nil if there is no such object or value, or if it is a position. Scripts can only read them in `frame`, and cannot change them. The same object is equal each time, so it can be a key of a table.
@@ -56,6 +57,10 @@ They can reach a quarter of the text size, or an eighth for text of 40 pixels an
 ## Labels
 
 `labels.luau` draws a label over characters and baddies: a name, a stripe whose colour says what the object is to the player, and its health. `make_label` decides which objects have one and what it says. A player's own label only shows with less than 90% of their health. Labels fade when something is in the way, and from 25 to 30 m.
+
+## Highlights
+
+`highlights.luau` brightens the object that each player's character would use, which the script of the character keeps in `usable`.
 
 ## Settings
 

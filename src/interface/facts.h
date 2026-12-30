@@ -94,17 +94,16 @@ template <typename Fields> void describe(Fields& fields, HeldObject& object) {
     fields("carrying", object.carrying);
 }
 
-// `whose` is only set if several people play here. `before` is the kind of
-// object in front of the character.
+// `whose` is only set if several people play here. `character` is an id for `get_object`.
 struct Inventory {
     static constexpr std::string_view kType = "Inventory";
     std::string whose;
-    std::string before;
+    std::uint64_t character = 0;
     std::vector<HeldObject> objects;
 };
 template <typename Fields> void describe(Fields& fields, Inventory& inventory) {
     fields("whose", inventory.whose);
-    fields("before", inventory.before);
+    fields("character", inventory.character);
     fields("objects", inventory.objects);
 }
 

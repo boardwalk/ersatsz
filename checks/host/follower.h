@@ -137,7 +137,7 @@ struct Follower {
     }
 
     [[nodiscard]] bool has_character(sim::CharacterId character) const {
-        return replica != nullptr && replica->get_simulation().has_character(character);
+        return replica != nullptr && replica->get_simulation().has_body(character);
     }
 
     void measure_notice(const std::vector<game::Change>& changes) {

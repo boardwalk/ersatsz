@@ -192,19 +192,19 @@ void check_coming_from_far_away(const std::shared_ptr<const land::MapLand>& map)
     const world::Position start = far.welcomes.front().feet;
     far.lag.get_link()->to_host.emplace_back(game::MoveCharacter{.seat = {1}, .feet = away});
     ticks(60);
-    const float furthest = measure_distance(start, simulation.get_character(who).feet);
+    const float furthest = measure_distance(start, simulation.get_body(who).feet);
     // `fly_down` takes the small game's character back.
     far.run_both(host, {{{1}, sim::make_input({"fly_down"})}});
     for (int tick = 0; tick < 60; ++tick) {
         far.run_both(host, {{{1}, sim::Input{}}});
     }
     expect(furthest > 2900.0F && simulation.count_travels(who) == 1 &&
-               measure_distance(start, simulation.get_character(who).feet) < 1.0F,
+               measure_distance(start, simulation.get_body(who).feet) < 1.0F,
            "a character can travel back from far away");
     const sim::Simulation* ahead = far.ahead.get_simulation();
-    expect(far.ahead.get_stats().mismatches == 0 && ahead != nullptr && ahead->has_character(who) &&
+    expect(far.ahead.get_stats().mismatches == 0 && ahead != nullptr && ahead->has_body(who) &&
                ahead->count_travels(who) == 1 &&
-               measure_distance(start, ahead->get_character(who).feet) < 1.0F,
+               measure_distance(start, ahead->get_body(who).feet) < 1.0F,
            "its distant client follows it there");
 }
 

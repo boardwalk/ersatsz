@@ -145,7 +145,7 @@ bool is_in_doorway(const world::Portal& portal, const world::Position& middle) {
                                     world::add_offset(middle, portal.facing * kReach));
 }
 
-sim::CharacterView move_through(sim::CharacterView character, const world::Portal& portal) {
+sim::BodyView move_through(sim::BodyView character, const world::Portal& portal) {
     character.feet = world::get_exit_position(portal, character.feet);
     character.velocity = world::rotate_around_up(character.velocity, portal.turn);
     character.facing = world::rotate_around_up(character.facing, portal.turn);
@@ -232,14 +232,10 @@ bool Seat::take_inventory_request() {
 interface::Inventory Seat::get_inventory() const {
     const sim::Simulation& simulation = connection_->get_simulation();
     interface::Inventory inventory;
-    if (!simulation.has_character(character_id_)) {
+    if (!simulation.has_body(character_id_)) {
         return inventory;
     }
-    if (const std::optional<sim::ObjectId> faced = find_usable_object()) {
-        const std::vector<sim::ObjectInfo> all = simulation.get_objects().collect_infos();
-        const auto found = std::ranges::find(all, *faced, &sim::ObjectInfo::id);
-        inventory.before = found != all.end() ? std::string(found->kind) : "";
-    }
+    inventory.character = character_id_.value;
     for (const sim::Object& object : simulation.get_objects().copy_held_objects(character_id_)) {
         // Skip what is inside a held object.
         if (object.owner != character_id_) {
@@ -278,7 +274,7 @@ std::optional<sim::Input> Seat::begin_tick() {
     }
     previous_ = latest_;
     const sim::Simulation& simulation = connection_->get_simulation();
-    feet_before_ = simulation.get_character(character_id_).feet;
+    feet_before_ = simulation.get_body(character_id_).feet;
     travels_before_ = simulation.count_travels(character_id_);
     return bot_ ? std::nullopt : std::optional(read_player_input());
 }
@@ -295,7 +291,7 @@ void Seat::finish_tick() {
         }
         reset_camera();
     } else {
-        latest_ = simulation.get_character(character_id_);
+        latest_ = simulation.get_body(character_id_);
         if (simulation.count_travels(character_id_) != travels_before_) {
             handle_travel(feet_before_);
         }
@@ -376,6 +372,7 @@ render::Scene Seat::build_scene() const {
         view, {scene.camera.position.x, scene.camera.position.y, scene.camera.position.z});
     pieces_.update(view::make_piece_instances(meshes_));
     std::vector<render::Instance> body = create_character_instances(view);
+    apply_styles(body, character_id_);
     // Fade the character out when the camera is close, but not its shadow.
     const float shown = get_opacity_from(look.eye);
     for (render::Instance& instance : body) {
@@ -392,7 +389,7 @@ render::Scene Seat::build_scene() const {
                                                         portal, interpolate_character().feet),
                                                     kMiddle))) {
             character.append_range(
-                create_moving_instances([&](const sim::CharacterView& real, Frame frame) {
+                create_moving_instances([&](const sim::BodyView& real, Frame frame) {
                     return create_body_instances(view, world::get_entry_position(portal, real.feet),
                                                  world::rotate_around_up(real.facing, -portal.turn),
                                                  frame);
@@ -404,6 +401,7 @@ render::Scene Seat::build_scene() const {
                 {.normal = near, .distance = render::compute_dot(near, convert_to_render(middle))});
         }
     }
+    apply_styles(character, character_id_);
     crossing_copy_.update(set_origin(std::move(character), scene.origin));
     std::vector<render::Instance> others = create_object_instances(view);
     others.append_range(create_other_characters(view));
@@ -509,12 +507,12 @@ render::DoorwayView Seat::build_doorway_view(const world::Portal& portal,
     std::vector<render::Instance> things;
     if (!crossed_portal_ &&
         is_in_doorway(portal, world::add_offset(interpolate_character().feet, kMiddle))) {
-        things.append_range(create_moving_instances([&](const sim::CharacterView& real,
-                                                        Frame frame) {
+        things.append_range(create_moving_instances([&](const sim::BodyView& real, Frame frame) {
             return create_body_instances(view, world::get_exit_position(portal, real.feet),
                                          world::rotate_around_up(real.facing, portal.turn), frame);
         }));
     }
+    apply_styles(things, character_id_);
     emerging_copy_.update(set_origin(std::move(things), through.origin));
     through.view = view::make_view(meshes_, far_target, view, through_bit_, plane);
     return through;
@@ -548,7 +546,7 @@ Seat::ViewPoint Seat::get_view_point() const {
 }
 
 std::optional<Seat::Sight> Seat::get_sight() const {
-    if (is_showing_map() || !connection_->get_simulation().has_character(character_id_)) {
+    if (is_showing_map() || !connection_->get_simulation().has_body(character_id_)) {
         return std::nullopt;
     }
     return Sight{
@@ -587,8 +585,8 @@ std::vector<std::string> Seat::get_status() const {
                   cell.x / cells_per_kilometre, cell.z / cells_per_kilometre);
     std::vector<std::string> status = {sector.data(), along.data()};
     const sim::Simulation& simulation = connection_->get_simulation();
-    const bool in = simulation.has_character(character_id_);
-    if (in && (simulation.get_character(character_id_).modes & sim::kFlying) != 0) {
+    const bool in = simulation.has_body(character_id_);
+    if (in && (simulation.get_body(character_id_).modes & sim::kFlying) != 0) {
         status.emplace_back("flying");
     }
     return status;
@@ -636,18 +634,17 @@ std::vector<render::Instance> Seat::create_other_characters(const world::Positio
     std::vector<render::Instance> instances;
     for (const Seat* other : state_.seats) {
         if (other != this) {
-            instances.append_range(other->create_instances_for_others(view));
+            std::vector<render::Instance> parts = other->create_instances_for_others(view);
+            apply_styles(parts, other->character_id_);
+            instances.append_range(std::move(parts));
         }
     }
-    const sim::ObjectId usable = find_usable_object().value_or({});
     for (const StageState::OtherCharacter& other : state_.other_characters) {
         std::vector<render::Instance> parts =
             create_look_instances(state_, other.id, view, other.drawn.feet, other.drawn.facing);
         add_motion(parts, create_look_instances(state_, other.id, view, other.previously_drawn.feet,
                                                 other.previously_drawn.facing, Frame::Last));
-        if (other.id == usable) {
-            brighten(parts);
-        }
+        apply_styles(parts, other.id);
         instances.append_range(std::move(parts));
     }
     return instances;
@@ -671,7 +668,7 @@ view::Place Seat::find_place(const world::Position& point) const {
 void Seat::snap_to_simulation() {
     // If it has not arrived, keep the requested position.
     if (has_arrived()) {
-        latest_ = connection_->get_simulation().get_character(character_id_);
+        latest_ = connection_->get_simulation().get_body(character_id_);
     }
     previous_ = latest_;
     drawn_ = latest_;
@@ -679,7 +676,7 @@ void Seat::snap_to_simulation() {
 
 // The character `tick_fraction_` of the way between the last two ticks.
 // Uses a Hermite curve so that jumps are drawn as smooth arcs.
-sim::CharacterView Seat::interpolate_character() const {
+sim::BodyView Seat::interpolate_character() const {
     const float t = tick_fraction_;
     const world::Vec3 step = world::get_offset(previous_.feet, latest_.feet);
     const auto seconds = static_cast<float>(connection_->get_tick_rate().get_seconds());
@@ -696,7 +693,7 @@ sim::CharacterView Seat::interpolate_character() const {
         along = (step * ((3.0F * t2) - (2.0F * t3))) + (leave * (t3 - (2.0F * t2) + t)) +
                 (arrive * (t3 - t2));
     }
-    sim::CharacterView view = latest_;
+    sim::BodyView view = latest_;
     view.feet = world::add_offset(previous_.feet, along);
     view.velocity = (previous_.velocity * (1.0F - t)) + (latest_.velocity * t);
     view.facing = interpolate_facing(previous_.facing, latest_.facing, t);
@@ -718,8 +715,8 @@ void Seat::toggle_map() {
 // The host decides whether the player may fly.
 void Seat::toggle_flying() {
     const sim::Simulation& simulation = connection_->get_simulation();
-    const bool flying = simulation.has_character(character_id_) &&
-                        (simulation.get_character(character_id_).modes & sim::kFlying) != 0;
+    const bool flying = simulation.has_body(character_id_) &&
+                        (simulation.get_body(character_id_).modes & sim::kFlying) != 0;
     connection_->ask(game::SetMode{.seat = seat_, .mode = sim::kFlying, .on = !flying});
 }
 
@@ -737,12 +734,12 @@ void Seat::request_placement(const world::Position& feet) {
 bool Seat::has_arrived() {
     constexpr float kNear = 4.0F;
     const sim::Simulation& simulation = connection_->get_simulation();
-    if (!simulation.has_character(character_id_)) {
+    if (!simulation.has_body(character_id_)) {
         return false;
     }
     if (requested_feet_) {
         const world::Vec3 offset =
-            world::get_offset(*requested_feet_, simulation.get_character(character_id_).feet);
+            world::get_offset(*requested_feet_, simulation.get_body(character_id_).feet);
         if (std::hypot(offset.x, offset.z) >= kNear) {
             return false;
         }
@@ -752,7 +749,7 @@ bool Seat::has_arrived() {
 }
 
 FollowCamera::Subject Seat::get_camera_subject() const {
-    sim::CharacterView character = interpolate_character();
+    sim::BodyView character = interpolate_character();
     std::optional<FollowCamera::Doorway> doorway;
     if (crossed_portal_) {
         // Follow the character as if it were still on the camera's side.
@@ -783,7 +780,7 @@ FollowCamera::Subject Seat::get_camera_subject() const {
 
 // Returns the portal the character will go through soon at its current
 // speed.
-const world::Portal* Seat::find_doorway_ahead(const sim::CharacterView& character) const {
+const world::Portal* Seat::find_doorway_ahead(const sim::BodyView& character) const {
     const world::Position middle = world::add_offset(character.feet, kMiddle);
     const world::Position later = world::add_offset(
         middle, world::Vec3(character.velocity.x, 0.0F, character.velocity.z) * kDoorwayLookahead);
@@ -873,7 +870,7 @@ void Seat::move_camera(const FollowCamera::Subject& followed, float seconds) {
     const world::Position pivot = FollowCamera::get_pivot(followed);
     const world::Vec3 out = world::get_offset(pivot, camera_.get_unobstructed_eye());
     const sim::Simulation& simulation = connection_->get_simulation();
-    if (!simulation.has_character(character_id_)) {
+    if (!simulation.has_body(character_id_)) {
         const float wanted = std::hypot(out.x, out.y, out.z);
         camera_.keep_out_of_walls(pivot, wanted, wanted, seconds);
         return;
@@ -909,15 +906,12 @@ void Seat::update_fades(float seconds) {
 // apart.
 std::vector<render::Instance> Seat::create_object_instances(const world::Position& view) const {
     std::vector<render::Instance> instances;
-    const sim::ObjectId usable = find_usable_object().value_or({});
     for (const auto& [id, object] : state_.lying_objects.get_all()) {
         std::vector<render::Instance> parts = create_look_instances(state_, id, view, object.drawn);
         if (object.drawn != object.previously_drawn) {
             add_motion(parts, create_look_instances(state_, id, view, object.previously_drawn));
         }
-        if (id == usable) {
-            brighten(parts);
-        }
+        apply_styles(parts, id);
         instances.append_range(std::move(parts));
     }
     return instances;
@@ -975,13 +969,13 @@ float Seat::get_opacity_from(const world::Position& eye) const {
 
 // The body, and a shadow straight below that shows where a jump will land.
 std::vector<render::Instance> Seat::create_character_instances(const world::Position& view) const {
-    return create_moving_instances([&](const sim::CharacterView& character, Frame frame) {
+    return create_moving_instances([&](const sim::BodyView& character, Frame frame) {
         return create_character_parts(view, character, frame);
     });
 }
 
 std::vector<render::Instance> Seat::create_character_parts(const world::Position& view,
-                                                           const sim::CharacterView& character,
+                                                           const sim::BodyView& character,
                                                            Frame frame) const {
     const render::Vec3 feet = convert_to_render(world::get_offset(view, character.feet));
     std::vector<render::Instance> instances =
@@ -989,7 +983,7 @@ std::vector<render::Instance> Seat::create_character_parts(const world::Position
     constexpr float kFrom = 0.3F;
     const world::Position knee = world::add_offset(character.feet, {0.0F, kFrom, 0.0F});
     if (const std::optional<float> drop =
-            !connection_->get_simulation().has_character(character_id_)
+            !connection_->get_simulation().has_body(character_id_)
                 ? std::nullopt
                 : connection_->get_simulation().measure_ground_below(character_id_, knee, 24.0F)) {
         instances.push_back({
@@ -1039,11 +1033,18 @@ void Seat::handle_press(const bindings::Press& press) {
     }
 }
 
-std::optional<sim::ObjectId> Seat::find_usable_object() const {
-    const sim::Simulation& simulation = connection_->get_simulation();
-    return !map_open_ && simulation.has_character(character_id_)
-               ? simulation.find_usable_object(character_id_)
-               : std::nullopt;
+void Seat::apply_styles(std::vector<render::Instance>& instances, sim::ObjectId object) const {
+    if (is_showing_map()) {
+        return;
+    }
+    for (const interface::StyledObject& each : state_.styled_objects) {
+        if (each.character != character_id_ || each.object != object) {
+            continue;
+        }
+        if (const std::optional<render::Rgba> tint = each.style.tint) {
+            tint_instances(instances, *tint, sphere_); // not the shadow
+        }
+    }
 }
 
 // The state of the controls that the character's script reads, by the names

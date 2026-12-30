@@ -6,6 +6,7 @@
 #include "client/looks.h"
 #include "client/lying_objects.h"
 #include "game/place_maker.h"
+#include "interface/objects.h"
 #include "render/renderer.h"
 #include "sim/sim.h"
 #include "view/level_view.h"
@@ -43,6 +44,7 @@ struct StageState {
     Looks looks;
     Bodies bodies;
     LyingObjects lying_objects;
+    std::vector<interface::StyledObject> styled_objects; // for this frame
     // Sorted by number, which is the order of the panes.
     std::vector<Seat*> seats;
     // The view bits in use, three per seat (render::Instance::views).
@@ -50,11 +52,11 @@ struct StageState {
     // Any character without a seat here: remote players and creatures.
     struct OtherCharacter {
         sim::ObjectId id; // of a character or a walking object
-        sim::CharacterView previous;
-        sim::CharacterView latest;
+        sim::BodyView previous;
+        sim::BodyView latest;
         // As drawn this frame and the last.
-        sim::CharacterView drawn;
-        sim::CharacterView previously_drawn;
+        sim::BodyView drawn;
+        sim::BodyView previously_drawn;
     };
     std::vector<OtherCharacter> other_characters;
 };

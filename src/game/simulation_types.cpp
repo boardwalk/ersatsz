@@ -3,7 +3,7 @@
 namespace game {
 
 PartId get_part(const Simulation& simulation, Entity entity) {
-    return simulation.get_character_column(entity);
+    return get_column(simulation.get_objects().get_info(entity).position);
 }
 
 } // namespace game

@@ -262,7 +262,7 @@ void Server::run_tick() {
     const timing::Tick next = simulation.get_tick() + 1;
     for (SeatedPlayer& each : players_) {
         const game::Input input = take_input(each, next);
-        if (simulation.has_character(each.entity)) {
+        if (simulation.has_body(each.entity)) {
             inputs[each.entity] = input;
         }
     }
@@ -277,7 +277,7 @@ std::vector<std::vector<game::PartId>> Server::find_held_parts() const {
     // Sorted once, so that the time does not grow with clients times players.
     std::map<ClientId, std::vector<game::Entity>> characters_of;
     for (const SeatedPlayer& each : players_) {
-        if (game_->get_simulation().has_character(each.entity)) {
+        if (game_->get_simulation().has_body(each.entity)) {
             characters_of[each.client].push_back(each.entity);
         }
     }
@@ -347,7 +347,7 @@ Server::Updates Server::begin_updates(const game::Inputs& inputs) {
     std::map<game::PartId, std::vector<game::Entity>> characters_in;
     std::map<game::Entity, ToldInput> now_told;
     for (const auto& [entity, input] : inputs) {
-        if (simulation.has_character(entity)) {
+        if (simulation.has_body(entity)) {
             const game::PartId part = game::get_part(simulation, entity);
             characters_in[part].push_back(entity);
             now_told.emplace(entity, ToldInput{.part = part, .input = input});

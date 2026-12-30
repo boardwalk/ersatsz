@@ -94,8 +94,7 @@ std::vector<Stop> choose_stops(const Map& map, const Route& route) {
     return stops;
 }
 
-sim::Input choose_input(const sim::Simulation& simulation, const Stop& stop, std::uint64_t tick,
-                        world::Vec3 to) {
+sim::Input choose_input(const Stop& stop, std::uint64_t tick, world::Vec3 to) {
     const float distance = std::sqrt((to.x * to.x) + (to.z * to.z));
     const float speed = stop.is_careful ? std::min(distance / kSlowDown, 1.0F) : 1.0F;
     const float scale = distance > 0.01F ? speed / distance : 0.0F;
@@ -104,7 +103,7 @@ sim::Input choose_input(const sim::Simulation& simulation, const Stop& stop, std
         sim::push_control(input, sim::kJumpControl);
     }
     // Presses again every other tick, to take keys and open doors.
-    if (tick % 2 == 0 && simulation.find_usable_object(kWho)) {
+    if (tick % 2 == 0) {
         sim::push_control(input, sim::kUseControl);
     }
     return input;
@@ -130,20 +129,20 @@ Walked walk_route(const world::Level& level, const Map& map, const Route& route)
         // Lets go of everything, so that the next press of jump counts.
         simulation.step({});
         tick += 1;
-        const world::Vec3 way = world::get_offset(simulation.get_character(kWho).feet, stop.at);
+        const world::Vec3 way = world::get_offset(simulation.get_body(kWho).feet, stop.at);
         const float length = std::abs(way.x) + std::abs(way.z);
         const std::uint64_t limit =
             tick + kPatience + static_cast<std::uint64_t>(length * kTicksPerMetre);
         bool is_there = false;
         while (!is_there && tick < limit && simulation.count_travels(kWho) == 0) {
-            const sim::CharacterView view = simulation.get_character(kWho);
+            const sim::BodyView view = simulation.get_body(kWho);
             const world::Vec3 to = world::get_offset(view.feet, stop.at);
             is_there = view.on_ground &&
                        std::sqrt((to.x * to.x) + (to.z * to.z)) <
                            (stop.lands ? kArriveOnLedge : kArrive) &&
                        std::abs(to.y) < kArriveHeight;
             if (!is_there) {
-                simulation.step({{kWho, choose_input(simulation, stop, tick, to)}});
+                simulation.step({{kWho, choose_input(stop, tick, to)}});
                 tick += 1;
             }
         }
@@ -151,17 +150,16 @@ Walked walk_route(const world::Level& level, const Map& map, const Route& route)
             break;
         }
         for (std::uint32_t wait = 0; stop.gift && wait < kTakingTicks; ++wait) {
-            const world::Vec3 to =
-                world::get_offset(simulation.get_character(kWho).feet, *stop.gift);
+            const world::Vec3 to = world::get_offset(simulation.get_body(kWho).feet, *stop.gift);
             const Stop beside = {.at = *stop.gift, .is_careful = true, .gift = {}};
-            simulation.step({{kWho, choose_input(simulation, beside, tick, to)}});
+            simulation.step({{kWho, choose_input(beside, tick, to)}});
             tick += 1;
         }
     }
     walked.arrived = simulation.count_travels(kWho) > 0;
     walked.seconds = static_cast<double>(tick) * double{kTickSeconds};
     walked.feet =
-        world::get_offset(world::make_position(map.base), simulation.get_character(kWho).feet) *
+        world::get_offset(world::make_position(map.base), simulation.get_body(kWho).feet) *
         static_cast<float>(world::kCellsPerMetre);
     return walked;
 }

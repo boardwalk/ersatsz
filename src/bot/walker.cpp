@@ -22,7 +22,7 @@ constexpr float kStepHeight = 0.6F;
 Walker::Walker(const std::vector<world::Position>& circuit) : circuit_(circuit) {}
 
 sim::Input Walker::choose_input(const sim::Simulation& simulation, sim::CharacterId who) {
-    const sim::CharacterView character = simulation.get_character(who);
+    const sim::BodyView character = simulation.get_body(who);
     if (circuit_.empty()) {
         return {};
     }
@@ -60,8 +60,8 @@ sim::Input Walker::choose_input(const sim::Simulation& simulation, sim::Characte
     if (holding_jump_) {
         sim::push_control(input, sim::kJumpControl);
     }
-    // Presses again every other tick while something can be used.
-    holding_use_ = !holding_use_ && simulation.find_usable_object(who).has_value();
+    // Presses again every other tick, for whatever can be used.
+    holding_use_ = !holding_use_;
     if (holding_use_) {
         sim::push_control(input, sim::kUseControl);
     }

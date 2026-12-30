@@ -134,7 +134,7 @@ World& get_world(lua_State* L) {
 
 sim::CharacterId get_character(lua_State* L, int index) {
     const sim::CharacterId id{static_cast<std::uint64_t>(luaL_checknumber(L, index))};
-    if (!get_world(L).simulation.has_character(id)) {
+    if (!get_world(L).simulation.has_body(id)) {
         luaL_error(L, "there is no character %d", static_cast<int>(id.value));
     }
     return id;

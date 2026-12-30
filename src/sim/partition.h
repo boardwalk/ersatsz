@@ -190,7 +190,7 @@ public:
     }
 
     // Leaves out what only its object says: the facing and the modes.
-    [[nodiscard]] CharacterView get_view(const Character& character) const {
+    [[nodiscard]] BodyView get_view(const Character& character) const {
         const bool is_standing = is_on_ground(character);
         return {
             .feet = get_feet(character),

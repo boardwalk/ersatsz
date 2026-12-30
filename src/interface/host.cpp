@@ -274,6 +274,7 @@ struct Host::Scripts {
     // Only set while a script runs.
     std::optional<timing::Deadline> deadline;
     std::vector<render::Quad> quads;
+    std::vector<StyledObject> styled_objects;
     // The window in pixels, and the size of a point.
     float width = 1.0F;
     float height = 1.0F;
@@ -360,6 +361,7 @@ struct Host::Scripts {
     void draw(const Facts& facts, const ObjectSource& objects, float width_, float height_,
               float scale_, std::vector<render::Quad>& overlay) {
         quads.clear();
+        styled_objects.clear();
         clips.clear();
         width = width_;
         height = height_;
@@ -383,6 +385,7 @@ struct Host::Scripts {
             }
             fail(get_error_text(L));
             lua_pop(L, 1);
+            styled_objects.clear();
         }
         draw_error(overlay);
     }
@@ -871,6 +874,26 @@ struct Host::Scripts {
         return 1;
     }
 
+    static Style read_style(lua_State* L, int index) {
+        luaL_checktype(L, index, LUA_TTABLE);
+        Style style;
+        lua_getfield(L, index, "tint");
+        if (!lua_isnil(L, -1)) {
+            style.tint = read_color(L, -1);
+        }
+        lua_pop(L, 1);
+        return style;
+    }
+
+    static int add_style(lua_State* L) {
+        get_scripts(L).styled_objects.push_back({
+            .character = get_object(L, 1),
+            .object = get_object(L, 2),
+            .style = read_style(L, 3),
+        });
+        return 0;
+    }
+
     static void add_modules(lua_State* L) {
         lua_getfield(L, LUA_REGISTRYINDEX, kModules);
         lua_newtable(L);
@@ -894,7 +917,7 @@ struct Host::Scripts {
         lua_CFunction function;
         const char* type;
     };
-    static constexpr std::array<HostFunction, 10> kFunctions = {
+    static constexpr std::array<HostFunction, 11> kFunctions = {
         HostFunction{
             .name = "fill",
             .function = fill,
@@ -939,6 +962,11 @@ struct Host::Scripts {
             .type = "(character: Object, reach: number) -> { InView }",
         },
         HostFunction{
+            .name = "add_style",
+            .function = add_style,
+            .type = "(character: Object, object: Object, style: Style) -> ()",
+        },
+        HostFunction{
             .name = "request",
             .function = add_request,
             .type = "(asked: Request) -> ()",
@@ -967,6 +995,9 @@ export type Outline = { color: Color, width: number? }
 export type Shadow = { color: Color, x: number?, y: number?, softness: number? }
 export type Glow = { color: Color, width: number? }
 export type Effects = { outline: Outline?, shadow: Shadow?, glow: Glow? }
+
+-- Changes how an object is drawn. `tint` is mixed in, with `a` as how much.
+export type Style = { tint: Color? }
 
 -- Information from the game: see src/interface/facts.h.
 )";
@@ -1041,6 +1072,10 @@ void Host::reload() {
 void Host::draw(const Facts& facts, const ObjectSource& objects, float width, float height,
                 float scale, std::vector<render::Quad>& overlay) {
     scripts_->draw(facts, objects, width, height, std::max(scale, 0.01F), overlay);
+}
+
+const std::vector<StyledObject>& Host::get_styled_objects() const {
+    return scripts_->styled_objects;
 }
 
 bool Host::handle_event(const Event& event) {

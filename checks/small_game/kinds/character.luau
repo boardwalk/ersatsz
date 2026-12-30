@@ -7,8 +7,6 @@ local types = require("@sim")
 type Character = {
     -- The way it faces along the ground, of length 1.
     facing: vector?,
-    -- The object that `use` would use now.
-    usable: types.Object?,
     -- The position that it was first at.
     start: types.Position?,
     falls: number?,
@@ -113,9 +111,6 @@ local character: types.Kind<Character> = {
             drop(self, sim, request.object)
         end
         local usable = find_usable(self, sim)
-        if self.usable ~= usable then
-            self.usable = usable
-        end
         if usable and sim:is_pressed(self, "use") then
             sim:use(usable)
         end

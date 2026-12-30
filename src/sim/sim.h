@@ -75,7 +75,7 @@ struct ColumnSnapshot {
     std::vector<Snapshot::Character> characters;
 };
 
-struct CharacterView {
+struct BodyView {
     world::Position feet; // the bottom of the capsule
     world::Vec3 velocity;
     world::Vec3 facing;
@@ -139,16 +139,11 @@ public:
     [[nodiscard]] timing::Tick get_tick() const;
     [[nodiscard]] double get_world_time() const; // in seconds
     [[nodiscard]] std::vector<CharacterId> get_characters() const;
-    // These take any object with a body: a character or a walking object.
-    [[nodiscard]] bool has_character(ObjectId id) const;
-    [[nodiscard]] CharacterView get_character(ObjectId id) const;
-    // Less work than get_character. Between ticks, it is over its partition's column.
-    [[nodiscard]] world::Position get_character_feet(ObjectId id) const;
-    [[nodiscard]] world::Sector get_character_column(ObjectId id) const;
+    // Characters and walking objects have bodies. The functions below need an object with one.
+    [[nodiscard]] bool has_body(ObjectId id) const;
+    [[nodiscard]] BodyView get_body(ObjectId id) const;
     [[nodiscard]] const std::vector<world::Portal>& get_portals_near(ObjectId id) const;
-    [[nodiscard]] std::uint32_t count_falls(ObjectId id) const;
     [[nodiscard]] std::uint32_t count_travels(ObjectId id) const;
-    [[nodiscard]] std::optional<ObjectId> find_usable_object(ObjectId id) const;
 
     // Returns the distance down to the ground, or zero from inside something.
     [[nodiscard]] std::optional<float>

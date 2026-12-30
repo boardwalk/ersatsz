@@ -448,19 +448,18 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     for (int tick = 0; tick < 120; ++tick) {
         simulation.step({});
     }
-    const world::Position feet = simulation.get_character(kWho).feet;
+    const world::Position feet = simulation.get_body(kWho).feet;
     const world::Cell cell = world::get_cell(feet);
     const float top = static_cast<float>(land::get_ground_height(*level.land, feet)) /
                       static_cast<float>(world::kStepsPerMetre);
     const float height = world::get_offset(world::make_position({cell.x, 0, cell.z}), feet).y;
     // On a slope the round bottom touches uphill of the feet, so they may be up
     // to 0.7 m above the ground (seventy degrees).
-    const bool stands =
-        simulation.count_falls(kWho) == 0 && height - top > -0.1F && height - top < 0.7F;
+    const bool stands = height - top > -0.1F && height - top < 0.7F;
     std::println("ersatsz: a character at the start {}, {:.2f} m above the ground{}",
                  stands ? "stands on the ground" : "does not stand on the ground",
                  static_cast<double>(height - top),
-                 simulation.get_character(kWho).on_ground ? "" : ", and is still moving");
+                 simulation.get_body(kWho).on_ground ? "" : ", and is still moving");
     return stands;
 }
 

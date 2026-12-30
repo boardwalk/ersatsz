@@ -292,10 +292,9 @@ bool read_replay(const client::Options& options, std::optional<client::Recording
 }
 
 // Logs the reason and returns false on failure.
-bool draw_frame(render::Renderer& renderer, const client::Stage& stage, Interface& interface) {
+bool draw_frame(render::Renderer& renderer, client::Stage& stage, Interface& interface) {
     ZoneScopedN("drawing");
     render::Picture picture;
-    picture.panes = stage.get_panes();
     picture.render_scale = client::kRenderScale.get();
     picture.sharpening = client::kSharpening.get();
     if (interface.host) {
@@ -304,7 +303,9 @@ bool draw_frame(render::Renderer& renderer, const client::Stage& stage, Interfac
         interface.host->draw(interface.facts, stage, static_cast<float>(size.width),
                              static_cast<float>(size.height),
                              interface.density * client::kInterfaceScale.get(), picture.overlay);
+        stage.set_styled_objects(interface.host->get_styled_objects());
     }
+    picture.panes = stage.get_panes();
     client::upload_glyphs(renderer, interface.fonts.fonts);
     if (!renderer.draw(picture)) {
         logging::log_error(kLog, "{}", renderer.get_error());
@@ -335,7 +336,7 @@ timing::Duration wait_for_frame_rate(SDL_Window* window, timing::Time& began) {
     return began - start;
 }
 
-bool draw_timed_frame(render::Renderer& renderer, const client::Stage& stage, Interface& interface,
+bool draw_timed_frame(render::Renderer& renderer, client::Stage& stage, Interface& interface,
                       FrameTimer& frames) {
     const timing::Stopwatch stopwatch;
     const bool drew = draw_frame(renderer, stage, interface);

@@ -233,8 +233,8 @@ void check_shared_level() {
     const sim::CharacterId stander = second.welcomes.front().character;
     const sim::CharacterId taker = back.welcomes.front().character;
     const sim::Simulation& simulation = host.get_simulation();
-    expect(measure_distance(simulation.get_character(taker).feet,
-                            simulation.get_character(stander).feet) > 1.0F,
+    expect(measure_distance(simulation.get_body(taker).feet, simulation.get_body(stander).feet) >
+               1.0F,
            "a player who joins after another left does not start inside the others");
     for (int tick = 0; tick < 40 && !is_ball_held_by(simulation, taker); ++tick) {
         host.get_link()->to_host.emplace_back(
@@ -242,7 +242,7 @@ void check_shared_level() {
         host.run_tick();
     }
     static_cast<void>(send_request(
-        host, game::MoveCharacter{.seat = {2}, .feet = simulation.get_character(stander).feet}));
+        host, game::MoveCharacter{.seat = {2}, .feet = simulation.get_body(stander).feet}));
     host.run_tick();
     host.run_tick();
     expect(is_ball_held_by(simulation, taker) && !is_ball_on_ground(simulation),
@@ -377,13 +377,12 @@ void check_prediction_alone() {
     expect(ahead_by >= 5 && ahead_by <= 8,
            "the client stays slightly further ahead than a request takes to reach the host");
     // The client's own simulation reacts at once, and the host's not yet.
-    const world::Position before = far.ahead.get_simulation()->get_character(who).feet;
-    const world::Position hosts = host.get_simulation().get_character(who).feet;
+    const world::Position before = far.ahead.get_simulation()->get_body(who).feet;
+    const world::Position hosts = host.get_simulation().get_body(who).feet;
     far.run_both(host, {{{1}, sim::make_push_input(1.0F, 0.0F)}});
     far.run_both(host, {{{1}, sim::make_push_input(1.0F, 0.0F)}});
-    expect(world::get_offset(before, far.ahead.get_simulation()->get_character(who).feet).x >
-                   0.02F &&
-               measure_distance(hosts, host.get_simulation().get_character(who).feet) < 0.001F,
+    expect(world::get_offset(before, far.ahead.get_simulation()->get_body(who).feet).x > 0.02F &&
+               measure_distance(hosts, host.get_simulation().get_body(who).feet) < 0.001F,
            "a player's input takes effect on the client before the host receives it");
     const session::PredictionStats settled = far.ahead.get_stats();
     const timing::Tick from = host.get_simulation().get_tick() + 1;
@@ -395,8 +394,8 @@ void check_prediction_alone() {
     expect(after.repeated_ticks == settled.repeated_ticks && after.mismatches == 0 && alike.all &&
                alike.ticks >= 230,
            "with nobody else there every predicted tick is right");
-    expect(measure_distance(hosts, host.get_simulation().get_character(who).feet) > 0.5F ||
-               host.get_simulation().get_character(who).velocity.x != 0.0F,
+    expect(measure_distance(hosts, host.get_simulation().get_body(who).feet) > 0.5F ||
+               host.get_simulation().get_body(who).velocity.x != 0.0F,
            "the host moves the character as requested");
 }
 
@@ -417,14 +416,13 @@ void check_prediction_together() {
         return;
     }
     const sim::CharacterId who = far.welcomes.front().character;
-    const world::Position from = host.get_simulation().get_character(who).feet;
+    const world::Position from = host.get_simulation().get_body(who).feet;
     float gone = 0.0F;
     for (int tick = 0; tick < 600; ++tick) {
         host.get_link()->to_host.emplace_back(
             session::Input{.seat = {1}, .input = walk_square(tick, 25), .tick = {}});
         far.run_both(host, {{{1}, walk_square(tick + 60, 30)}});
-        gone =
-            std::max(gone, measure_distance(from, host.get_simulation().get_character(who).feet));
+        gone = std::max(gone, measure_distance(from, host.get_simulation().get_body(who).feet));
     }
     const session::PredictionStats busy = far.ahead.get_stats();
     // A tick may be lost three or four times in a row, a round trip each. That
@@ -609,9 +607,9 @@ void check_flying() {
     const sim::CharacterId walker = first.welcomes.front().character;
     const sim::CharacterId flier = second.welcomes.front().character;
     const sim::Simulation& simulation = host.get_simulation();
-    const world::Position from = simulation.get_character(walker).feet;
+    const world::Position from = simulation.get_body(walker).feet;
     // This is 1.2 m east of the walker, who walks east through it.
-    const world::Position stood = simulation.get_character(flier).feet;
+    const world::Position stood = simulation.get_body(flier).feet;
     static_cast<void>(
         send_request(host, game::SetMode{.seat = {2}, .mode = sim::kFlying, .on = true}));
     for (int tick = 0; tick < 60; ++tick) {
@@ -619,15 +617,15 @@ void check_flying() {
             session::Input{.seat = {1}, .input = sim::make_push_input(1.0F, 0.0F), .tick = {}});
         host.run_tick();
     }
-    expect(world::get_offset(from, simulation.get_character(walker).feet).x > 3.0F &&
-               measure_distance(simulation.get_character(flier).feet, stood) < 0.01F,
+    expect(world::get_offset(from, simulation.get_body(walker).feet).x > 3.0F &&
+               measure_distance(simulation.get_body(flier).feet, stood) < 0.01F,
            "a flying character collides with nobody and does not fall");
     for (int tick = 0; tick < 60; ++tick) {
         host.get_link()->to_host.emplace_back(
             session::Input{.seat = {2}, .input = sim::make_input({sim::kJumpControl}), .tick = {}});
         host.run_tick();
     }
-    const float risen = world::get_offset(stood, simulation.get_character(flier).feet).y;
+    const float risen = world::get_offset(stood, simulation.get_body(flier).feet).y;
     // Flying is 20 m a second (checks/small_game/kinds/character.luau).
     expect(std::abs(risen - 20.0F) < 0.5F && follower.is_in_step(host),
            "a flying character rises at the flying speed, and the follower matches");
@@ -636,12 +634,12 @@ void check_flying() {
     for (int tick = 0; tick < 240; ++tick) {
         host.run_tick();
     }
-    expect(std::abs(world::get_offset(stood, simulation.get_character(flier).feet).y) < 0.1F &&
+    expect(std::abs(world::get_offset(stood, simulation.get_body(flier).feet).y) < 0.1F &&
                follower.is_in_step(host),
            "a character that stops flying falls to the ground");
     const world::Position down = world::add_offset(stood, {0.0F, 0.0F, 3.0F});
     static_cast<void>(send_request(host, game::MoveCharacter{.seat = {2}, .feet = down}));
-    expect(measure_distance(simulation.get_character(flier).feet, down) < 0.01F,
+    expect(measure_distance(simulation.get_body(flier).feet, down) < 0.01F,
            "a character can be moved to any place");
     host.run_tick();
     expect(follower.is_in_step(host) && follower.ticks == 361,
@@ -679,27 +677,26 @@ void check_level() {
 
     // They start 1.2 m apart. The first walks into the second, and then the
     // second walks away.
-    const world::Position stood = host.get_simulation().get_character(stander).feet;
+    const world::Position stood = host.get_simulation().get_body(stander).feet;
     for (int tick = 0; tick < 90; ++tick) {
         host.get_link()->to_host.emplace_back(
             session::Input{.seat = {1}, .input = sim::make_push_input(1.0F, 0.0F), .tick = {}});
         host.run_tick();
     }
-    const float short_of =
-        world::get_offset(host.get_simulation().get_character(walker).feet, stood).x;
+    const float short_of = world::get_offset(host.get_simulation().get_body(walker).feet, stood).x;
     expect(short_of > (2.0F * sim::kCharacterRadius) - 0.01F && short_of < 0.9F &&
-               measure_distance(stood, host.get_simulation().get_character(stander).feet) < 0.01F,
+               measure_distance(stood, host.get_simulation().get_body(stander).feet) < 0.01F,
            "each character follows its own player's input, and one blocks another");
     Follower late(host, true);
-    const world::Position waited = host.get_simulation().get_character(walker).feet;
+    const world::Position waited = host.get_simulation().get_body(walker).feet;
     for (int tick = 0; tick < 60; ++tick) {
         host.get_link()->to_host.emplace_back(
             session::Input{.seat = {2}, .input = sim::make_push_input(1.0F, 0.0F), .tick = {}});
         host.run_tick();
     }
     // The first was still pushing, so it may slide a little.
-    expect(world::get_offset(stood, host.get_simulation().get_character(stander).feet).x > 4.0F &&
-               measure_distance(waited, host.get_simulation().get_character(walker).feet) < 0.5F,
+    expect(world::get_offset(stood, host.get_simulation().get_body(stander).feet).x > 4.0F &&
+               measure_distance(waited, host.get_simulation().get_body(walker).feet) < 0.5F,
            "a character without input comes to rest");
     static_cast<void>(send_request(host, game::Leave{.seat = {1}}));
     expect(host.count_players() == 1 &&
@@ -708,7 +705,7 @@ void check_level() {
            "a player who leaves is removed, and the seat is free again");
     // Requests that only a broken client would make.
     const sim::CharacterId back = host.get_simulation().get_characters().front();
-    const world::Position stands = host.get_simulation().get_character(back).feet;
+    const world::Position stands = host.get_simulation().get_body(back).feet;
     world::Position nowhere = stands;
     nowhere.offset.x = std::numeric_limits<float>::quiet_NaN();
     const std::size_t before = host.count_players();
@@ -722,7 +719,7 @@ void check_level() {
            "a character number that is not saved is refused");
     static_cast<void>(send_request(host, game::MoveCharacter{.seat = {1}, .feet = nowhere}));
     static_cast<void>(send_request(host, game::MoveCharacter{.seat = {2}, .feet = nowhere}));
-    expect(measure_distance(stands, host.get_simulation().get_character(back).feet) < 0.001F,
+    expect(measure_distance(stands, host.get_simulation().get_body(back).feet) < 0.001F,
            "a character with an impossible position is not placed there");
     host.run_tick();
     expect(early.is_in_step(host) && late.is_in_step(host) && early.ticks == 151 &&
@@ -921,7 +918,7 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
         const sim::CharacterId who = joined.welcomes.front().character;
         static_cast<void>(
             ask(host, *one, {game::SetMode{.seat = {1}, .mode = sim::kFlying, .on = true}}));
-        expect(host.get_simulation().get_character(who).modes == 0,
+        expect(host.get_simulation().get_body(who).modes == 0,
                "an account without permission cannot fly");
         // The host's own player also logs in, and is no admin either.
         const Answered own =
@@ -933,7 +930,7 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
                     game::SetMode{.seat = {1}, .mode = sim::kFlying, .on = true},
                 });
         expect(own.refused == 1 && own.logged_in && own.welcomes.size() == 1 &&
-                   host.get_simulation().get_character(own.welcomes.front().character).modes == 0,
+                   host.get_simulation().get_body(own.welcomes.front().character).modes == 0,
                "a player on the host itself logs in too, and cannot fly without permission");
         host.run_tick();
     }
@@ -977,7 +974,7 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
     const sim::CharacterId who = joined.welcomes.front().character;
     static_cast<void>(
         ask(host, *link, {game::SetMode{.seat = {1}, .mode = sim::kFlying, .on = true}}));
-    expect(host.get_simulation().get_character(who).modes == sim::kFlying,
+    expect(host.get_simulation().get_body(who).modes == sim::kFlying,
            "an account with permission can fly");
     // After two wrong proofs, every attempt on the account must wait a second,
     // from any connection.
@@ -1085,8 +1082,7 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
         expect(back.welcomes.size() == 1 &&
                    measure_distance(
                        left_at,
-                       host.get_simulation().get_character(back.welcomes.front().character).feet) <
-                       0.5F,
+                       host.get_simulation().get_body(back.welcomes.front().character).feet) < 0.5F,
                "a character comes back where it left");
         host.run_tick();
         host.run_tick();
@@ -1202,8 +1198,8 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
         }
         const sim::CharacterId one = first.welcomes.front().character;
         const sim::CharacterId two = second.welcomes.front().character;
-        const float beside = measure_distance(host.get_simulation().get_character(one).feet,
-                                              host.get_simulation().get_character(two).feet);
+        const float beside = measure_distance(host.get_simulation().get_body(one).feet,
+                                              host.get_simulation().get_body(two).feet);
         expect(beside > 0.7F && beside < 2.0F, "the second player starts beside the first");
         for (int tick = 0; tick < 300; ++tick) {
             host.get_link()->to_host.emplace_back(
@@ -1211,11 +1207,11 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
             far.run_tick();
             host.run_tick();
         }
-        left_at = host.get_simulation().get_character(two).feet;
+        left_at = host.get_simulation().get_body(two).feet;
         Follower late(host, true);
         static_cast<void>(send_request(host, game::Leave{.seat = {2}}));
         const std::vector<game::CharacterInfo> all = request_characters(host, {1});
-        expect(measure_distance(left_at, host.get_simulation().get_character(one).feet) > 20.0F &&
+        expect(measure_distance(left_at, host.get_simulation().get_body(one).feet) > 20.0F &&
                    all.size() == 2 && all.at(0).in_use && !all.at(1).in_use &&
                    all.at(1).seconds_played == 5 && all.at(1).name == "Bea",
                "a player who left is listed as not playing, with the time played");
@@ -1228,13 +1224,13 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
                 ? send_request(
                       host, game::Join{.seat = {5}, .character = sim::CharacterId{2}, .name = {}})
                 : Heard();
-        expect(back.welcomes.size() == 1 && back.welcomes.front().number == sim::CharacterId{2} &&
-                   back.welcomes.front().name == "Bea" &&
-                   measure_distance(
-                       left_at,
-                       host.get_simulation().get_character(back.welcomes.front().character).feet) <
-                       0.01F,
-               "a player comes back with the same character in the same place, on any seat");
+        expect(
+            back.welcomes.size() == 1 && back.welcomes.front().number == sim::CharacterId{2} &&
+                back.welcomes.front().name == "Bea" &&
+                measure_distance(
+                    left_at, host.get_simulation().get_body(back.welcomes.front().character).feet) <
+                    0.01F,
+            "a player comes back with the same character in the same place, on any seat");
         const auto why = [&](const game::Join& join) {
             const Heard no = send_request(host, join);
             return no.refused.size() == 1 ? no.refused.front().reason : std::string("let in");
@@ -1369,7 +1365,7 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
            "each client is told nothing about the other's character");
     expect(!mine.has_all(host) && !theirs.has_all(host), "only the host has both parts");
 
-    put(world::add_offset(host.get_simulation().get_character(one).feet, {300.0F, 0.0F, 0.0F}));
+    put(world::add_offset(host.get_simulation().get_body(one).feet, {300.0F, 0.0F, 0.0F}));
     ticks(10);
     expect(mine.is_in_step(host) && theirs.is_in_step(host) && mine.has_character(two) &&
                theirs.has_character(one),
@@ -1377,9 +1373,9 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
 
     put(world::add_offset(far_east, {0.0F, 0.0F, 6.0F}));
     ticks(10);
-    const world::Position before = host.get_simulation().get_character(one).feet;
+    const world::Position before = host.get_simulation().get_body(one).feet;
     expect(mine.is_in_step(host) && theirs.apply_messages(host) && mine.has_character(two) &&
-               measure_distance(before, host.get_simulation().get_character(two).feet) > 2000.0F,
+               measure_distance(before, host.get_simulation().get_body(two).feet) > 2000.0F,
            "a client also has what is on the far side of a portal near its player");
     const session::PredictionStats before_portal = far.ahead.get_stats();
     // The second player visits and goes back. Then the first walks through the
@@ -1394,8 +1390,8 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
                                          }));
     ticks(120, sim::make_push_input(1.0F, 0.0F));
     expect(host.get_simulation().count_travels(one) == 1 &&
-               measure_distance(host.get_simulation().get_character(one).feet,
-                                host.get_simulation().get_character(two).feet) < 100.0F,
+               measure_distance(host.get_simulation().get_body(one).feet,
+                                host.get_simulation().get_body(two).feet) < 100.0F,
            "the player goes in at one portal and comes out at the other");
     expect(mine.apply_messages(host) && theirs.apply_messages(host) && mine.has_character(two) &&
                theirs.has_character(one),
@@ -1404,8 +1400,8 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
     expect(ahead.mismatches == 0 && before_portal.mismatches == 0 &&
                ahead.confirmed > timing::Tick{200} && ahead.predicted > ahead.confirmed &&
                ahead.repeated_ticks > 0 && far.ahead.get_simulation() != nullptr &&
-               far.ahead.get_simulation()->has_character(one) &&
-               far.ahead.get_simulation()->has_character(two),
+               far.ahead.get_simulation()->has_body(one) &&
+               far.ahead.get_simulation()->has_body(two),
            "a distant client predicts correctly while it gains and loses parts");
 }
 

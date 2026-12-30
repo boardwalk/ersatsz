@@ -110,7 +110,7 @@ bool check_collisions(const std::vector<world::Piece>& floor, const world::Posit
     const Bounds gate = measure_bounds(found, Kind::Object, at);
     expect(is_near(gate.low, gate_offset) && is_near(gate.high, gate_offset + gate_size),
            "the gate is not its box");
-    const world::Vec3 feet = world::get_offset(at, simulation.get_character(kWho).feet);
+    const world::Vec3 feet = world::get_offset(at, simulation.get_body(kWho).feet);
     const Bounds body = measure_bounds(found, Kind::Character, at);
     const float width = sim::kCharacterRadius;
     const float height = 2.0F * (sim::kCharacterHalfHeight + sim::kCharacterRadius);
@@ -155,10 +155,10 @@ bool check_low_body(const std::vector<world::Piece>& floor, const world::Positio
     float highest = 0.0F;
     for (int tick = 0; tick < 60; ++tick) {
         simulation.step({{kWho, sim::make_push_input(1.0F, 0.0F)}});
-        const world::Position feet = simulation.get_character(kWho).feet;
+        const world::Position feet = simulation.get_body(kWho).feet;
         highest = std::max(highest, world::get_offset(at, feet).y);
     }
-    const float way = world::get_offset(at, simulation.get_character(kWho).feet).x;
+    const float way = world::get_offset(at, simulation.get_body(kWho).feet).x;
     if (way < 4.0F || highest < 0.2F || highest > 0.4F) {
         std::println(stderr,
                      "ersatsz-simcheck: a character gets {} m past a low body and {} m up, instead "
@@ -263,8 +263,8 @@ bool check_pile(const std::vector<world::Piece>& floor, const world::Position& a
     for (int tick = 0; tick < 120; ++tick) {
         simulation.step({});
     }
-    const float low = world::get_offset(at, simulation.get_character(kWho).feet).y;
-    const float high = world::get_offset(at, simulation.get_character(kOther).feet).y;
+    const float low = world::get_offset(at, simulation.get_body(kWho).feet).y;
+    const float high = world::get_offset(at, simulation.get_body(kOther).feet).y;
     if (std::abs(low) > 0.05F || high < 0.2F || high > 0.4F) {
         std::println(stderr,
                      "ersatsz-simcheck: two low bodies in a pile are {} m and {} m above the floor",
@@ -288,9 +288,9 @@ bool check_longest_tick() {
     float fastest = 0.0F;
     for (std::uint64_t tick = 0; tick < slowest.convert_to_ticks(5.0); ++tick) {
         simulation.step({});
-        fastest = std::max(fastest, -simulation.get_character(kWho).velocity.y);
+        fastest = std::max(fastest, -simulation.get_body(kWho).velocity.y);
     }
-    const float above = world::get_offset(top, simulation.get_character(kWho).feet).y;
+    const float above = world::get_offset(top, simulation.get_body(kWho).feet).y;
     // It moves many times the floor's height in a tick, or this checks nothing.
     const bool is_fast =
         fastest * static_cast<float>(slowest.get_seconds()) > 8.0F * world::kCellSize;

@@ -38,7 +38,6 @@ namespace sim {
 // A character with this value set to true is flying: nothing collides with
 // it, and it does not count as standing.
 constexpr std::string_view kFlyingName = "flying";
-constexpr std::string_view kFallsName = "falls";
 
 class Simulation::State final : public Bodies {
 public:
@@ -79,14 +78,8 @@ public:
         return on != nullptr && *on;
     }
 
-    // Zero if the object has no such number.
-    [[nodiscard]] std::uint32_t get_count(ObjectId id, std::string_view name) const {
-        const auto* count = std::get_if<double>(objects_.get_value(id, name));
-        return count != nullptr && *count > 0.0 ? static_cast<std::uint32_t>(*count) : 0;
-    }
-
-    [[nodiscard]] CharacterView get_view(ObjectId id) const {
-        CharacterView view = get_partition_of(id).get_view(get_character(id));
+    [[nodiscard]] BodyView get_view(ObjectId id) const {
+        BodyView view = get_partition_of(id).get_view(get_character(id));
         const auto* way = std::get_if<world::Vec3>(objects_.get_value(id, kFacing));
         view.facing = way != nullptr ? *way : world::Vec3(1.0F, 0.0F, 0.0F);
         if (is_flying(id)) {
@@ -204,7 +197,7 @@ public:
         crossings_.append_range(objects_.get_crossings());
         for (const auto& [column, partition] : partitions_) {
             for (const Character& character : partition->get_characters()) {
-                const CharacterView view = partition->get_view(character);
+                const BodyView view = partition->get_view(character);
                 objects_.update_motion(character.id, view.feet, view.velocity);
             }
         }
@@ -239,10 +232,6 @@ public:
 
     [[nodiscard]] const Partition& get_partition_of(ObjectId id) const {
         return *partitions_.at(column_of_character_.at(id));
-    }
-
-    [[nodiscard]] world::Sector get_character_column(ObjectId id) const {
-        return column_of_character_.at(id);
     }
 
     [[nodiscard]] const Character& get_character(ObjectId id) const {
@@ -396,7 +385,7 @@ public:
         return hash(get_occupied_columns());
     }
 
-    [[nodiscard]] bool has_character(ObjectId id) const {
+    [[nodiscard]] bool has_body(ObjectId id) const {
         return column_of_character_.contains(id);
     }
 
@@ -642,14 +631,6 @@ void Simulation::set_modes(CharacterId id, std::uint8_t modes) {
     state_->set_modes(id, modes);
 }
 
-world::Position Simulation::get_character_feet(ObjectId id) const {
-    return state_->get_partition_of(id).get_view(state_->get_character(id)).feet;
-}
-
-world::Sector Simulation::get_character_column(ObjectId id) const {
-    return state_->get_character_column(id);
-}
-
 const std::vector<world::Portal>& Simulation::get_portals_near(ObjectId id) const {
     return state_->get_partition_of(id).get_portals();
 }
@@ -686,25 +667,17 @@ std::vector<CharacterId> Simulation::get_characters() const {
     return state_->get_characters();
 }
 
-bool Simulation::has_character(ObjectId id) const {
-    return state_->has_character(id);
+bool Simulation::has_body(ObjectId id) const {
+    return state_->has_body(id);
 }
 
-CharacterView Simulation::get_character(ObjectId id) const {
+BodyView Simulation::get_body(ObjectId id) const {
     return state_->get_view(id);
 }
 
-std::uint32_t Simulation::count_falls(ObjectId id) const {
-    return state_->get_count(id, kFallsName);
-}
-
 std::uint32_t Simulation::count_travels(ObjectId id) const {
-    return state_->get_count(id, kTravels);
-}
-
-std::optional<ObjectId> Simulation::find_usable_object(ObjectId id) const {
-    const auto* object = std::get_if<ObjectId>(get_objects().get_value(id, "usable"));
-    return object != nullptr ? std::optional(*object) : std::nullopt;
+    const auto* count = std::get_if<double>(get_objects().get_value(id, kTravels));
+    return count != nullptr && *count > 0.0 ? static_cast<std::uint32_t>(*count) : 0;
 }
 
 Collisions Simulation::get_collisions() const {

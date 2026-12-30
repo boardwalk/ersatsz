@@ -346,8 +346,8 @@ public:
                 return Planner::Player{
                     .saved = &active->player,
                     .at = host_.get_feet(*active),
-                    .flying = (host_.simulation_->get_character(active->character).modes &
-                               sim::kFlying) != 0,
+                    .flying =
+                        (host_.simulation_->get_body(active->character).modes & sim::kFlying) != 0,
                 };
             }
         }
@@ -530,10 +530,6 @@ void Host::report_change(Change change, std::optional<std::vector<PartId>> touch
     }
 }
 
-PartId Host::get_character_column(sim::CharacterId character) const {
-    return simulation_->get_character_column(character);
-}
-
 namespace {
 
 ColumnGroups find_groups(const std::vector<PartId>& awake) {
@@ -590,10 +586,10 @@ Host::find_parts_in_reach(const std::vector<std::vector<Entity>>& players) const
     for (const std::vector<Entity>& each : players) {
         std::set<std::size_t> player_groups;
         for (const Entity character : each) {
-            if (!simulation_->has_character(character)) {
+            if (!simulation_->has_body(character)) {
                 continue;
             }
-            const PartId column = get_character_column(character);
+            const PartId column = get_part(*simulation_, character);
             if (const auto group = groups.group_of.find(column); group != groups.group_of.end()) {
                 player_groups.insert(group->second);
             }
@@ -651,12 +647,13 @@ void Host::add_character(sim::CharacterObjects added) {
 }
 
 sim::CharacterObjects Host::remove_character(sim::CharacterId id) {
-    report_change(CharacterRemoved{.character = id}, std::vector{get_character_column(id)});
+    report_change(CharacterRemoved{.character = id}, std::vector{get_part(*simulation_, id)});
     return simulation_->remove_character(id);
 }
 
 void Host::set_modes(sim::CharacterId id, std::uint8_t modes) {
-    report_change(ModesSet{.character = id, .modes = modes}, std::vector{get_character_column(id)});
+    report_change(ModesSet{.character = id, .modes = modes},
+                  std::vector{get_part(*simulation_, id)});
     simulation_->set_modes(id, modes);
 }
 
@@ -687,7 +684,7 @@ Host::ActivePlayer* Host::find_player_in_seat(session::ClientId client, Seat sea
 }
 
 world::Position Host::get_feet(const ActivePlayer& active) const {
-    return simulation_->get_character_feet(active.character);
+    return simulation_->get_objects().get_info(active.character).position;
 }
 
 Host::ActivePlayer* Host::find_player_by_number(sim::CharacterId number) const {
@@ -745,9 +742,9 @@ void Host::handle(session::ClientId client, const Leave& leave) {
 void Host::handle(session::ClientId client, const SetMode& set) {
     // Only admins may do this, also in the host's own program.
     if (ActivePlayer* active = find_player_in_seat(client, set.seat);
-        active != nullptr && simulation_->has_character(active->character) &&
+        active != nullptr && simulation_->has_body(active->character) &&
         has_permission(client, set.seat, account::kAdmin)) {
-        const unsigned modes = simulation_->get_character(active->character).modes;
+        const unsigned modes = simulation_->get_body(active->character).modes;
         const unsigned mask = set.mode & unsigned{sim::kFlying};
         set_modes(active->character,
                   static_cast<std::uint8_t>(set.on ? modes | mask : modes & ~mask));
@@ -756,7 +753,7 @@ void Host::handle(session::ClientId client, const SetMode& set) {
 
 void Host::handle(session::ClientId client, const AskCharacter& ask) {
     ActivePlayer* active = find_player_in_seat(client, ask.seat);
-    if (active == nullptr || !simulation_->has_character(active->character)) {
+    if (active == nullptr || !simulation_->has_body(active->character)) {
         return;
     }
     // Another machine may send anything, so only valid requests go further.
@@ -767,7 +764,7 @@ void Host::handle(session::ClientId client, const AskCharacter& ask) {
                 .name = ask.name,
                 .values = ask.values,
             },
-            std::vector{get_character_column(active->character)});
+            std::vector{get_part(*simulation_, active->character)});
     } else if (!std::exchange(clients_[client].sent_invalid_request, true)) {
         logging::log_warning(kLog, "ignoring invalid requests from client {}", client);
     }
@@ -880,7 +877,7 @@ world::Position Host::find_position_beside_players() const {
     constexpr float kApart = 1.2F; // metres
     constexpr int kMostRings = 32;
     const sim::CharacterId first_id = players_.front()->character;
-    const sim::CharacterView first = simulation_->get_character(first_id);
+    const sim::BodyView first = simulation_->get_body(first_id);
     const world::Vec3 right(-first.facing.z, 0.0F, first.facing.x);
     const auto is_free = [&](world::Vec3 offset) {
         constexpr float kMiddle = 0.8F;

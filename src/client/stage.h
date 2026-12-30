@@ -80,6 +80,9 @@ public:
 
     virtual void handle_request(const interface::Request& /*request*/) {}
 
+    // Replaces those of the last frame. Call before get_panes.
+    virtual void set_styled_objects(const std::vector<interface::StyledObject>& /*styled*/) {}
+
     [[nodiscard]] virtual bool is_finished() const {
         return false;
     }

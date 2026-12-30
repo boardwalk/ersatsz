@@ -211,6 +211,8 @@ public:
 
     [[nodiscard]] std::vector<ObjectInfo> collect_infos() const;
     [[nodiscard]] std::optional<ObjectInfo> find_info(ObjectId id) const;
+    // Throws if there is no such object.
+    [[nodiscard]] ObjectInfo get_info(ObjectId id) const;
     [[nodiscard]] std::vector<ObjectInfo> get_held_objects(ObjectId holder) const;
     [[nodiscard]] const Value* get_value(ObjectId id, std::string_view name) const;
     [[nodiscard]] const Values* get_values(ObjectId id) const;

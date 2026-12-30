@@ -19,7 +19,7 @@ render::Quat make_turn(world::Vec3 way) {
 }
 
 // Rounded, so that a script is not asked again for each tiny difference.
-float measure_speed(const std::optional<world::Position>& from, const sim::CharacterView& body,
+float measure_speed(const std::optional<world::Position>& from, const sim::BodyView& body,
                     float tick_seconds) {
     constexpr float kSteps = 10.0F; // in a metre a second
     const world::Vec3 way = from ? world::get_offset(*from, body.feet) : world::Vec3();
@@ -30,7 +30,7 @@ float measure_speed(const std::optional<world::Position>& from, const sim::Chara
 }
 
 // As the type Motion in the scripts, in order of name.
-sim::Values describe_motion(const sim::CharacterView& body, float speed, double air_seconds,
+sim::Values describe_motion(const sim::BodyView& body, float speed, double air_seconds,
                             double world_time) {
     return {
         {"air_seconds", air_seconds},
@@ -54,8 +54,8 @@ void Looks::update(const sim::Simulation& simulation) {
         const sim::Values* values = simulation.get_objects().get_values(object.id);
         if (!object.owner && kind != kinds_->by_name.end() && values != nullptr) {
             static_cast<void>(kinds_->looks.ask(object.id, *kind->second, *values));
-            if (simulation.has_character(object.id)) {
-                const sim::CharacterView body = simulation.get_character(object.id);
+            if (simulation.has_body(object.id)) {
+                const sim::BodyView body = simulation.get_body(object.id);
                 const auto before = movements_.find(object.id);
                 const bool is_known = before != movements_.end();
                 const Movement now{
@@ -152,12 +152,18 @@ void remove_parts_behind(std::vector<render::Instance>& instances,
     });
 }
 
-void brighten(std::vector<render::Instance>& instances) {
-    constexpr float kToWhite = 0.55F;
-    const auto toward = [](float part) { return part + ((1.0F - part) * kToWhite); };
+void tint_instances(std::vector<render::Instance>& instances, const render::Rgba& tint,
+                    render::MeshId skipped_mesh) {
     for (render::Instance& instance : instances) {
+        if (instance.mesh.value == skipped_mesh.value) {
+            continue;
+        }
         const render::Color color = instance.color;
-        instance.color = {toward(color.r), toward(color.g), toward(color.b)};
+        instance.color = {
+            std::lerp(color.r, tint.r, tint.a),
+            std::lerp(color.g, tint.g, tint.a),
+            std::lerp(color.b, tint.b, tint.a),
+        };
     }
 }
 

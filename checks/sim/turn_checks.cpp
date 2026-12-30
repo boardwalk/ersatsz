@@ -152,11 +152,11 @@ bool check_character_object(const std::vector<world::Piece>& floor, const world:
     }
     const std::vector<sim::ObjectInfo> all = simulation.get_objects().collect_infos();
     const auto found = std::ranges::find(all, kWho, &sim::ObjectInfo::id);
-    const world::Position feet = simulation.get_character(kWho).feet;
+    const world::Position feet = simulation.get_body(kWho).feet;
     const bool is_object = found != all.end() && found->kind == sim::kCharacterKind &&
                            !found->owner && world::get_offset(at, feet).z > 0.1F &&
                            std::abs(world::get_offset(found->position, feet).z) < 0.001F;
-    const bool stays = simulation.has_character(kWho) &&
+    const bool stays = simulation.has_body(kWho) &&
                        faces_south(simulation.get_objects().get_value(meddler.id, "seen"));
     sim::CharacterObjects left = simulation.remove_character(kWho);
     const bool leaves = left.character.id == kWho &&

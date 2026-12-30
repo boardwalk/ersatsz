@@ -19,6 +19,9 @@ export type Shadow = { color: Color, x: number?, y: number?, softness: number? }
 export type Glow = { color: Color, width: number? }
 export type Effects = { outline: Outline?, shadow: Shadow?, glow: Glow? }
 
+-- Changes how an object is drawn. `tint` is mixed in, with `a` as how much.
+export type Style = { tint: Color? }
+
 -- Information from the game: see src/interface/facts.h.
 export type LocalPlayer = {
     character: number,
@@ -61,7 +64,7 @@ export type HeldObject = {
 }
 export type Inventory = {
     whose: string,
-    before: string,
+    character: number,
     objects: { HeldObject },
 }
 export type Bound = {
@@ -191,6 +194,7 @@ export type Host = {
     set_text_input: (wanted: boolean) -> (),
     get_object: (id: number) -> Object,
     get_objects_in_view: (character: Object, reach: number) -> { InView },
+    add_style: (character: Object, object: Object, style: Style) -> (),
     request: (asked: Request) -> (),
 }
 

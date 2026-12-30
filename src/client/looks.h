@@ -59,6 +59,7 @@ void add_motion(std::vector<render::Instance>& instances,
 void remove_parts_behind(std::vector<render::Instance>& instances,
                          const render::View::Plane& plane);
 
-void brighten(std::vector<render::Instance>& instances);
+void tint_instances(std::vector<render::Instance>& instances, const render::Rgba& tint,
+                    render::MeshId skipped_mesh);
 
 } // namespace client

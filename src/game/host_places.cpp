@@ -213,7 +213,7 @@ void Host::load_places_near(const world::Position& at) {
 // changed: nothing else brings a place within reach.
 void Host::load_places_near_players() {
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
-        const PartId column = get_character_column(active->character);
+        const PartId column = get_part(*simulation_, active->character);
         const Square soon = get_square(column, kMakeColumns + 2);
         if (active->places_column == column &&
             !has_place_changed(active->places_version, soon.low, soon.high)) {
@@ -306,7 +306,7 @@ void Host::move_lost_players() {
     const places::Places& places = *world_->places;
     const world::Land& land = *level_.land;
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
-        const sim::CharacterView character = simulation_->get_character(active->character);
+        const sim::BodyView character = simulation_->get_body(active->character);
         // Flying characters go through everything, so landing counts as arriving.
         if ((character.modes & sim::kFlying) != 0) {
             active->checked_travels.reset();

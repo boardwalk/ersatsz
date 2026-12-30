@@ -141,15 +141,14 @@ private:
     create_other_characters(const world::Position& view) const;
     [[nodiscard]] view::Place find_place(const world::Position& point) const;
     void snap_to_simulation();
-    [[nodiscard]] sim::CharacterView interpolate_character() const;
+    [[nodiscard]] sim::BodyView interpolate_character() const;
     void reset_to_start();
     void toggle_map();
     void toggle_flying();
     void request_placement(const world::Position& feet);
     [[nodiscard]] bool has_arrived();
     [[nodiscard]] FollowCamera::Subject get_camera_subject() const;
-    [[nodiscard]] const world::Portal*
-    find_doorway_ahead(const sim::CharacterView& character) const;
+    [[nodiscard]] const world::Portal* find_doorway_ahead(const sim::BodyView& character) const;
     void follow_character(const Elapsed& elapsed);
     void handle_travel(const world::Position& feet_before);
     void reset_camera();
@@ -172,10 +171,11 @@ private:
     [[nodiscard]] std::vector<render::Instance>
     create_character_instances(const world::Position& view) const;
     [[nodiscard]] std::vector<render::Instance>
-    create_character_parts(const world::Position& view, const sim::CharacterView& character,
+    create_character_parts(const world::Position& view, const sim::BodyView& character,
                            Frame frame) const;
     void handle_press(const bindings::Press& press);
-    [[nodiscard]] std::optional<sim::ObjectId> find_usable_object() const;
+    // Does nothing while the player looks at the map.
+    void apply_styles(std::vector<render::Instance>& instances, sim::ObjectId object) const;
     [[nodiscard]] sim::Input read_player_input();
 
     StageState& state_;
@@ -207,13 +207,13 @@ private:
     };
     std::vector<FadingPlace> fading_places_;
     // The character after the last two ticks.
-    sim::CharacterView previous_;
-    sim::CharacterView latest_;
+    sim::BodyView previous_;
+    sim::BodyView latest_;
     float tick_fraction_ = 1.0F;
     // As drawn this frame and the last. Already moved through any portal the
     // character has crossed.
-    sim::CharacterView drawn_;
-    sim::CharacterView previously_drawn_;
+    sim::BodyView drawn_;
+    sim::BodyView previously_drawn_;
     bool frame_jumped_ = false;
     bool jump_pending_ = false;
     // The camera has jumped since the last take_look.

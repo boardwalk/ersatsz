@@ -47,7 +47,7 @@ public:
     }
 
     [[nodiscard]] world::Vec3 get_feet() const {
-        return world::get_offset(start_, simulation_.get_character(kWho).feet);
+        return world::get_offset(start_, simulation_.get_body(kWho).feet);
     }
     [[nodiscard]] const sim::Simulation& get_simulation() const {
         return simulation_;
@@ -76,7 +76,7 @@ bool check_portals() {
     Doorway open;
     open.walk_east();
     const world::Vec3 out = open.get_feet();
-    const sim::CharacterView walked = open.get_simulation().get_character(kWho);
+    const sim::BodyView walked = open.get_simulation().get_body(kWho);
     expect(open.get_simulation().count_travels(kWho) == 1 && std::abs(out.x) < 0.2F &&
                std::abs(out.z - 8.0F) < 0.2F,
            "a portal object does not lead where it says");

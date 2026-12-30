@@ -829,6 +829,7 @@ return {
         assert(seen.object ~= first and seen.object.owner == first, "an object is the same each time")
         assert(seen.object.colour == nil and not seen.hidden, "a value that is not there is nil")
         host.fill(seen.x, seen.y, seen.x + seen.distance, seen.y + sizes.measure(seen.object), { 1, 1, 1 })
+        host.add_style(first, seen.object, { tint = { 1, 0, 0, 0.5 } })
     end,
 }
 )");
@@ -840,6 +841,15 @@ return {
     expect(drawn.size() == 1 && drawn[0].left == 320.0F && drawn[0].top == 90.0F &&
                drawn[0].right == 350.0F && drawn[0].bottom == 106.0F,
            "scripts read objects and where they are, also through a script of another folder");
+    // A second frame replaces the styles of the first.
+    static_cast<void>(draw_frame(host, {}, Balls()));
+    const std::vector<interface::StyledObject>& styled = host.get_styled_objects();
+    const render::Rgba tint =
+        styled.empty() ? render::Rgba() : styled[0].style.tint.value_or(render::Rgba());
+    expect(styled.size() == 1 && styled[0].character == sim::ObjectId{7} &&
+               styled[0].object == sim::ObjectId{8} && tint.r == 1.0F && tint.g == 0.0F &&
+               tint.a == 0.5F,
+           "a style is for one object, one player and one frame");
     write_shared("10");
     host.reload();
     drawn = draw_frame(host, {}, Balls());

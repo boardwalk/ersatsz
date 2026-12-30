@@ -278,25 +278,31 @@ struct Journal {
     std::vector<sim::Input> inputs;
     std::vector<sim::Snapshot> snapshots; // snapshots[i] is the state before tick i
     std::vector<std::uint64_t> hashes;    // hashes[i] is the hash after tick i
-    std::uint32_t falls = 0;
+    double falls = 0.0;
     world::Vec3 walked; // from the start to where the run ended
     // Each time, the character is handed from one partition to the next.
     std::uint32_t sectors_entered = 0;
 };
 
 void count_sector(Journal& journal, world::Sector& in, const sim::Simulation& simulation) {
-    const world::Sector now = simulation.get_character(kWho).feet.sector;
+    const world::Sector now = simulation.get_body(kWho).feet.sector;
     if (now != in) {
         journal.sectors_entered += 1;
         in = now;
     }
 }
 
+// Counted by the script of the character.
+double count_falls(const sim::Simulation& simulation) {
+    const auto* falls = std::get_if<double>(simulation.get_objects().get_value(kWho, "falls"));
+    return falls != nullptr ? *falls : 0.0;
+}
+
 Journal make_reference_run(const Setup& setup, std::size_t ticks,
                            sim::Input (*inputs)(std::size_t)) {
     Journal journal;
     sim::Simulation simulation = make_simulation(setup);
-    world::Sector in = simulation.get_character(kWho).feet.sector;
+    world::Sector in = simulation.get_body(kWho).feet.sector;
     for (std::size_t tick = 0; tick < ticks; ++tick) {
         sim::Input input = inputs(tick);
         if (tick % 5 == 0) {
@@ -308,8 +314,8 @@ Journal make_reference_run(const Setup& setup, std::size_t ticks,
         journal.hashes.push_back(simulation.hash());
         count_sector(journal, in, simulation);
     }
-    journal.falls = simulation.count_falls(kWho);
-    journal.walked = world::get_offset(setup.level.start, simulation.get_character(kWho).feet);
+    journal.falls = count_falls(simulation);
+    journal.walked = world::get_offset(setup.level.start, simulation.get_body(kWho).feet);
     return journal;
 }
 
@@ -462,7 +468,7 @@ bool check_standing_on_turned() {
         for (int tick = 0; tick < 180; ++tick) {
             simulation.step({});
         }
-        const sim::CharacterView stood = simulation.get_character(kWho);
+        const sim::BodyView stood = simulation.get_body(kWho);
         const bool on_top =
             stood.on_ground &&
             world::is_inside(slab, world::add_offset(stood.feet, {0.0F, -0.1F, 0.0F})) &&
@@ -490,7 +496,7 @@ bool check_placed_course(const Setup& given, std::size_t ticks, std::size_t even
     good = report("placed, across a ball, a gate and a portal, loading into a new partition",
                   compare_across_events(placed, near, near_events)) &&
            good;
-    if (near.falls != 0 || near_events.size() != events) {
+    if (near.falls != 0.0 || near_events.size() != events) {
         std::println(stderr, "ersatsz-simcheck: the walk along the placed course differs from the "
                              "walk along the course given at the start");
         good = false;
@@ -536,7 +542,7 @@ bool check_pair(std::size_t ticks, const Journal& alone, const Journal& together
     if (!simulation.restore(end)) {
         return false;
     }
-    const float past_gate = world::get_offset(gate, simulation.get_character(kWho + 1).feet).x;
+    const float past_gate = world::get_offset(gate, simulation.get_body(kWho + 1).feet).x;
     if (count_of(end, "gate") != 0 || count_of(end, "ball") != 0 ||
         count_held_by(end, second.id) != 0 || count_travels(end, second.id) != 0.0 ||
         past_gate < 20.0F) {
@@ -572,8 +578,8 @@ bool check_blocked_walk(const Journal& met) {
     if (!simulation.restore(met.snapshots.back())) {
         return false;
     }
-    const sim::CharacterView walker = simulation.get_character(kWho);
-    const sim::CharacterView stander = simulation.get_character(kWho + 1);
+    const sim::BodyView walker = simulation.get_body(kWho);
+    const sim::BodyView stander = simulation.get_body(kWho + 1);
     const float apart = world::get_offset(walker.feet, stander.feet).x;
     const world::Vec3 shoved = world::get_offset(here.others.starts.front(), stander.feet);
     if (walker.feet.sector == stander.feet.sector || apart < 2.0F * sim::kCharacterRadius ||
@@ -702,11 +708,11 @@ int run(std::size_t ticks) {
         walk.sectors_entered, walk.falls, sum.get_hash());
     // The walk must cross sectors and use the ball, the gate and a portal, or it
     // checks too little.
-    if (journal.sectors_entered == 0 || events.size() < 3 || journal.falls != 0) {
+    if (journal.sectors_entered == 0 || events.size() < 3 || journal.falls != 0.0) {
         std::println(stderr, "ersatsz-simcheck: the walk along the course failed");
         good = false;
     }
-    if (walk.sectors_entered == 0 || walk.falls != 0 || across < 60.0) {
+    if (walk.sectors_entered == 0 || walk.falls != 0.0 || across < 60.0) {
         std::println(stderr, "ersatsz-simcheck: the walk across the land failed");
         good = false;
     }
