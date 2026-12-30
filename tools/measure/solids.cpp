@@ -50,7 +50,7 @@ void Solids::add_pieces(const world::Level& level) {
     const world::Position base = world::make_position(envelope_.low);
     const world::Vec3 reach = world::convert_to_metres(envelope_.size);
     for (const world::Piece& piece : level.pieces) {
-        if (piece.shape == world::Shape::Ground || piece.rotation != world::Rotation{}) {
+        if (piece.rotation != world::Rotation{}) {
             throw std::invalid_argument("a dungeon has a piece that is not a plain box or ramp");
         }
         const world::Vec3 low = world::get_offset(base, piece.position);

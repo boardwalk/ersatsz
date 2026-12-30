@@ -12,7 +12,6 @@ namespace game {
 namespace {
 
 constexpr const char* kGeneratedDungeon = "made";
-constexpr const char* kTrialLand = "land";
 constexpr const char* kWorld = "world";
 
 // In metres above the sea.
@@ -73,10 +72,6 @@ Recipe make_generated_dungeon_recipe(std::string kind, std::uint64_t seed) {
     };
 }
 
-Recipe make_trial_land_recipe(int levels) {
-    return {.kind = kTrialLand, .parameters = {levels}, .dungeon = {}};
-}
-
 Recipe make_world_recipe(bool level, world::Cell start, int block, int levels) {
     return {
         .kind = kWorld,
@@ -89,13 +84,6 @@ std::optional<world::Level> make_level(const Recipe& recipe, const std::string& 
                                        const script::SharedScripts& scripts) {
     if (recipe.kind == kGeneratedDungeon) {
         return make_generated_dungeon(recipe, scripts);
-    }
-    if (recipe.kind == kTrialLand && recipe.parameters.size() == 1 &&
-        is_between(recipe.parameters[0], 1, land::kMaxLandLevels)) {
-        // An arbitrary position.
-        const auto levels = static_cast<std::int32_t>(recipe.parameters[0]);
-        return land::make_trial_level(world::Cell(6000, 0, 2000), levels == 1 ? 192 : kLandReach,
-                                      land::kLandBlock, levels);
     }
     if (recipe.kind == kWorld) {
         return make_world_land(recipe.parameters, map_path);

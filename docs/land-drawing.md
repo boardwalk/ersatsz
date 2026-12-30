@@ -1,6 +1,6 @@
 # Drawing the land
 
-The surface of the land is drawn as meshes that `src/view` makes from the ground (`docs/terrain-generation.md`). There are two kinds of land: the simple one that is computed, and the one from a map. Both work the same way here.
+The surface of the land is drawn as meshes that `src/view` makes from the ground (`docs/land.md`).
 
 ## Tiles
 
@@ -19,7 +19,7 @@ To avoid a visible jump between block sizes, each mesh stores a second shape: th
 - Sides of blocks are computed from only the two corners of that side, for the same reason. Otherwise there would be gaps.
 - Only the smallest blocks show hollows. They would open and close with distance otherwise.
 
-## Walls in land from a map
+## Walls
 
 The rock of a map has beds, which end in walls (see `src/land/cut.h`). A square that no wall crosses is one slope. A square that a wall crosses is cut into parts, one for each terrace, with the wall standing between them.
 

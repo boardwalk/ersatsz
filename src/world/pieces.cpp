@@ -85,18 +85,7 @@ Piece make_grid_piece(Shape shape, const Box& cells, Surface surface, Side high_
         .position = make_position(cells.low),
         .rotation = {},
         .size = convert_to_metres(cells.size),
-        .corner_heights = {},
     };
-}
-
-Piece make_ground_piece(const Box& cells, const std::array<std::uint16_t, 4>& heights,
-                        Surface surface) {
-    Piece piece = make_grid_piece(Shape::Ground, cells, surface);
-    for (std::size_t corner = 0; corner < 4; ++corner) {
-        piece.corner_heights.at(corner) =
-            static_cast<float>(heights.at(corner)) / static_cast<float>(kStepsPerMetre);
-    }
-    return piece;
 }
 
 float interpolate_top(const std::array<float, 4>& corners, float u, float v) {
@@ -118,10 +107,6 @@ float get_top_height(const Piece& piece, float x, float z) {
     const Vec3 size = piece.size;
     if (piece.shape == Shape::Box) {
         return size.y;
-    }
-
-    if (piece.shape == Shape::Ground) {
-        return interpolate_top(piece.corner_heights, x / size.x, z / size.z);
     }
     switch (piece.high_side) {
     case Side::East:
@@ -182,25 +167,11 @@ std::vector<Face> get_faces(const Piece& piece) {
             faces.push_back(std::move(face));
         }
     }
-    const Vec3 up(0.0F, 1.0F, 0.0F);
-    if (piece.shape != Shape::Ground) {
-        faces.push_back(
-            {.corners = {top[0], top[2], top[3], top[1]}, .normal = up, .is_top = true});
-        return faces;
-    }
-    // Must split the same way as interpolate_top().
-    const bool ridge_nw_se = piece.corner_heights[0] + piece.corner_heights[3] >=
-                             piece.corner_heights[1] + piece.corner_heights[2];
-    const std::array<std::array<std::size_t, 3>, 2> triangles =
-        ridge_nw_se ? std::array<std::array<std::size_t, 3>, 2>{{{0, 2, 3}, {0, 3, 1}}}
-                    : std::array<std::array<std::size_t, 3>, 2>{{{0, 2, 1}, {1, 2, 3}}};
-    for (const std::array<std::size_t, 3>& triangle : triangles) {
-        faces.push_back({
-            .corners = {top.at(triangle[0]), top.at(triangle[1]), top.at(triangle[2])},
-            .normal = up,
-            .is_top = true,
-        });
-    }
+    faces.push_back({
+        .corners = {top[0], top[2], top[3], top[1]},
+        .normal = {0.0F, 1.0F, 0.0F},
+        .is_top = true,
+    });
     return faces;
 }
 

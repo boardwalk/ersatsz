@@ -42,8 +42,7 @@ void add_shape(JPH::StaticCompoundShapeSettings& shapes, const world::Piece& pie
     shapes.AddShape(convert_to_jolt(at), JPH::Quat::sIdentity(), hull.Get());
 }
 
-void add_surface(JPH::StaticCompoundShapeSettings& shapes, const land::LandFaces& faces,
-                 world::Vec3 at) {
+void add_surface(JPH::StaticCompoundShapeSettings& shapes, const land::LandFaces& faces) {
     JPH::TriangleList triangles;
     triangles.reserve(faces.triangles.size());
     for (const std::array<world::Vec3, 3>& triangle : faces.triangles) {
@@ -55,7 +54,7 @@ void add_surface(JPH::StaticCompoundShapeSettings& shapes, const land::LandFaces
         throw std::runtime_error("could not make a collision shape for the ground: " +
                                  std::string(std::string_view(mesh.GetError())));
     }
-    shapes.AddShape(convert_to_jolt(at), JPH::Quat::sIdentity(), mesh.Get());
+    shapes.AddShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), mesh.Get());
 }
 
 GroundShape make_group(const std::vector<world::Piece>& pieces) {
@@ -164,29 +163,14 @@ void SharedShapes::drop_unused() {
 }
 
 GroundShape SharedShapes::make_ground(world::Cell chunk) const {
-    const ChunkGround chunk_ground = ground_source(chunk);
-    const bool surface = !chunk_ground.faces.triangles.empty();
-    if (chunk_ground.pieces.empty() && !surface) {
+    const land::LandFaces faces = ground_source(chunk);
+    if (faces.triangles.empty()) {
         return {.shape = nullptr, .corner = chunk};
-    }
-    world::Cell from(chunk.x, std::numeric_limits<std::int32_t>::max(), chunk.z);
-    for (const world::Piece& piece : chunk_ground.pieces) {
-        from.y = std::min(from.y, world::get_cell(world::get_bounds(piece).low).y);
-    }
-    if (surface) {
-        from.y = std::min(from.y, chunk_ground.faces.from.y);
     }
     JPH::StaticCompoundShapeSettings shapes;
     shapes.SetEmbedded();
-    for (const world::Piece& piece : chunk_ground.pieces) {
-        add_shape(shapes, piece, world::get_offset(world::make_position(from), piece.position));
-    }
-    if (surface) {
-        add_surface(shapes, chunk_ground.faces,
-                    world::get_offset(world::make_position(from),
-                                      world::make_position(chunk_ground.faces.from)));
-    }
-    return {.shape = shapes.Create().Get(), .corner = from};
+    add_surface(shapes, faces);
+    return {.shape = shapes.Create().Get(), .corner = faces.from};
 }
 
 const GroundShape& SharedShapes::use_group(const PlacedPieces::Group& group) {

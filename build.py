@@ -113,7 +113,7 @@ from tools.toolchain import (
 # the same value. After an intended change to the simulation, the course, the dungeon,
 # the land or the inputs, run the check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "5f23a24353a9dfbc"
+CHECK_CHECKSUM = "7255e41bb2f875eb"
 
 # The checksum that checks/script must print, for the results of number arithmetic in a
 # Luau script. It must also be the same on every machine.
@@ -137,15 +137,16 @@ RENDER_CHECKS = {
     "dungeon": ["--scene", "made:hall", "--frames", "500"],
     # The map of the dungeon, opened in its room.
     "map": ["--scene", "made:hall", "--frames", "400", "--open-map"],
-    "land": ["--scene", "land", "--frames", "30"],
+    # A hillside with cliffs, on the map that ersatsz-worldcheck writes.
+    "land": ["--scene", "world", "--map-land", "--start", "-16091.894,-15763.448", "--frames", "30"],
     # The outlines of what collides, just after a gate opened.
     "collisions": ["--scene", "made:hall", "--frames", "460"],
     # Light and dark text over the world, at the interface's sizes, drawn by a script.
-    "text": ["--scene", "land", "--frames", "30", "--interface", "text_sample"],
+    "text": ["--scene", "made:hall", "--frames", "30", "--interface", "text_sample"],
     # Large text, and text with an outline, a shadow and a glow.
-    "display": ["--scene", "land", "--frames", "30", "--interface", "display_sample"],
+    "display": ["--scene", "made:hall", "--frames", "30", "--interface", "display_sample"],
     # Every widget of the interface toolkit, in a window over the world.
-    "widgets": ["--scene", "land", "--frames", "30", "--interface", "gallery"],
+    "widgets": ["--scene", "made:hall", "--frames", "30", "--interface", "gallery"],
     # The main menu.
     "menu": ["--scene", "menu", "--frames", "30", "--interface", "main"],
     # The exit of a generated dungeon, with the view through its doorway.
@@ -787,6 +788,9 @@ def start_rendering(
     Returns the frame's path and the running program for each scene.
     """
     environment = make_drawing_environment()
+    game = output / "game"
+    shutil.copytree(SMALL_GAME, game)
+    run([str(plan.programs["worldcheck"]), "--write-map", str(game / "world.map")])
     frames = {}
     for name, arguments in RENDER_CHECKS.items():
         frame = output / f"render-check-{name}.png"
@@ -797,7 +801,7 @@ def start_rendering(
             settings.write_text(RENDER_CHECK_SETTINGS[name])
             arguments = [*arguments, "--settings", str(settings)]
         command = [
-            plan.programs["client"], "--headless", "--validate", "--game", str(SMALL_GAME), *arguments,
+            plan.programs["client"], "--headless", "--validate", "--game", str(game), *arguments,
             "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),
         ]  # fmt: skip
         frames[name] = (frame, start(command, env=environment))

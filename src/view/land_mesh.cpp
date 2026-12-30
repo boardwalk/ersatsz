@@ -1,6 +1,8 @@
 #include "view/land_mesh.h"
-
+#include "land/beds.h"
+#include "land/cut.h"
 #include "land/land.h"
+#include "land/map_land.h"
 #include "view/piece_mesh.h"
 #include "world/pieces.h"
 
@@ -12,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+// Draws the land. A square that a wall crosses is cut into parts, one
+// for each terrace. docs/land-drawing.md explains more.
 namespace view {
 
 namespace {
@@ -19,457 +23,571 @@ namespace {
 // North-west, north-east, south-west and south-east.
 constexpr std::array<std::array<std::int32_t, 2>, 4> kCorner = {{{0, 0}, {1, 0}, {0, 1}, {1, 1}}};
 
-// A solid part of a column. Heights are in metres above the sea.
-struct Solid {
-    float bottom = 0.0F;
-    std::array<float, 4> tops{};
-    world::Surface surface = world::Surface::Grass;
-    bool has_air_below = false;
-};
+float convert_to_metres(std::int64_t steps) {
+    return static_cast<float>(steps) / static_cast<float>(world::kStepsPerMetre);
+}
 
-struct Stack {
-    bool exists = false;
-    std::vector<Solid> solids;
-};
-
-// A height that changes evenly along an edge.
-struct Line {
-    float first = 0.0F;
-    float second = 0.0F;
-
-    [[nodiscard]] float get_height(float along) const {
-        return first + ((second - first) * along);
+// The ground of a patch, with one more block on each side.
+class GroundGrid {
+public:
+    GroundGrid(const land::MapLand& map, std::int32_t x, std::int32_t z, std::int32_t blocks,
+               std::int32_t block)
+        : map_(&map), beds_(map.get_bedding(block)), block_count_(blocks), block_size_(block),
+          squares_(map, x, z, blocks, blocks, block) {
+        normals_.reserve(static_cast<std::size_t>(blocks + 1) *
+                         static_cast<std::size_t>(blocks + 1));
+        for (std::int32_t i = 0; i <= blocks; ++i) {
+            for (std::int32_t j = 0; j <= blocks; ++j) {
+                normals_.push_back(compute_normal(i, j, get_ground(i, j).terrace));
+            }
+        }
     }
-};
 
-// The side of a solid part along an edge.
-struct Span {
-    Line bottom;
-    Line top;
-};
+    [[nodiscard]] const land::MapLand::Ground& get_ground(std::int32_t i, std::int32_t j) const {
+        return squares_.get_ground(i, j);
+    }
 
-std::vector<Span> get_spans(const Stack& stack, std::size_t first, std::size_t second) {
-    std::vector<Span> found;
-    found.reserve(stack.solids.size());
-    for (const Solid& solid : stack.solids) {
-        found.push_back({
-            .bottom = {.first = solid.bottom, .second = solid.bottom},
-            .top = {.first = solid.tops.at(first), .second = solid.tops.at(second)},
+    [[nodiscard]] land::LandSquare make_square(std::int32_t i, std::int32_t j, bool hollows) const {
+        return squares_.make_square(i, j, hollows && has_beds());
+    }
+
+    [[nodiscard]] bool has_beds() const {
+        return get_ground(0, 0).has_beds;
+    }
+    [[nodiscard]] const land::Bedding& get_beds() const {
+        return beds_;
+    }
+    [[nodiscard]] std::int32_t get_block_size() const {
+        return block_size_;
+    }
+
+    [[nodiscard]] std::int32_t get_steps(std::int32_t i, std::int32_t j,
+                                         land::Terrace terrace) const {
+        return land::get_terrace_top(*map_, beds_, get_ground(i, j), terrace);
+    }
+    [[nodiscard]] float get_height(std::int32_t i, std::int32_t j, land::Terrace terrace) const {
+        return convert_to_metres(get_steps(i, j, terrace));
+    }
+
+    // Uses only the heights of this terrace, so that neighbouring meshes match
+    // and light does not change at the top of a wall.
+    [[nodiscard]] render::Vec3 get_normal(std::int32_t i, std::int32_t j,
+                                          land::Terrace terrace) const {
+        if (!has_beds() || get_ground(i, j).terrace == terrace) {
+            return normals_[(static_cast<std::size_t>(i) *
+                             static_cast<std::size_t>(block_count_ + 1)) +
+                            static_cast<std::size_t>(j)];
+        }
+        return compute_normal(i, j, terrace);
+    }
+
+private:
+    [[nodiscard]] render::Vec3 compute_normal(std::int32_t i, std::int32_t j,
+                                              land::Terrace terrace) const {
+        const float run = 2.0F * static_cast<float>(block_size_) * world::kCellSize;
+        return render::normalize({
+            (get_height(i - 1, j, terrace) - get_height(i + 1, j, terrace)) / run,
+            1.0F,
+            (get_height(i, j - 1, terrace) - get_height(i, j + 1, terrace)) / run,
         });
     }
-    return found;
-}
 
-// Adds the place where two heights are equal, from 0 to 1 along the edge.
-void add_crossing(std::vector<float>& crossings, Line a, Line b) {
-    const float before = a.first - b.first;
-    const float after = a.second - b.second;
-    if ((before < 0.0F && after > 0.0F) || (before > 0.0F && after < 0.0F)) {
-        crossings.push_back(before / (before - after));
-    }
-}
+    const land::MapLand* map_;
+    land::Bedding beds_;
+    std::int32_t block_count_;
+    std::int32_t block_size_;
+    land::LandSquares squares_;
+    std::vector<render::Vec3> normals_;
+};
 
-// A vertex, and its height and normal in the far form.
+// A vertex, and its position and normal in the far form.
 struct Point {
     render::Vec3 position;
+    render::Vec3 normal;
     float far_height = 0.0F;
     render::Vec3 far_normal;
+    // The far form can move sideways too. In blocks of twice the size.
+    float far_east = 0.0F;
+    float far_south = 0.0F;
+};
+
+// The surface that a vertex belongs to, to find it in the far form. `edge` is
+// set for vertices on the line of a wall.
+struct Part {
+    land::Terrace terrace;
+    const land::BedEdge* edge = nullptr;
+    bool top = false;
 };
 
 class LandMesher {
 public:
     LandMesher(const LandPatch& patch, world::Cell origin)
-        : patch_(patch), origin_(origin), blocks_(patch.block_count),
-          // One more block on each side, for the normals at the edge.
-          fine_(land::make_sheet(patch.land, patch.x - patch.block_size, patch.z - patch.block_size,
-                                 (patch.block_count + 2) * patch.block_size,
-                                 (patch.block_count + 2) * patch.block_size, patch.block_size,
-                                 patch.has_hollows)) {
+        : patch_(patch), origin_(origin), map_(*patch.land.map),
+          steps_per_block_(std::int64_t{patch.block_size} * world::kStepsPerCell),
+          fine_(map_, patch.x, patch.z, patch.block_count, patch.block_size) {
         if (patch.has_far_form) {
-            coarse_ = land::make_sheet(
-                patch.land, patch.x - (2 * patch.block_size), patch.z - (2 * patch.block_size),
-                (patch.block_count + 4) * patch.block_size,
-                (patch.block_count + 4) * patch.block_size, 2 * patch.block_size, false);
-        }
-        stacks_.resize(static_cast<std::size_t>(blocks_ + 2) *
-                       static_cast<std::size_t>(blocks_ + 2));
-        const std::int32_t beyond = patch.has_neighbours ? 1 : 0;
-        for (std::int32_t i = -beyond; i < blocks_ + beyond; ++i) {
-            for (std::int32_t j = -beyond; j < blocks_ + beyond; ++j) {
-                get_stack(i, j) = make_stack(fine_.columns[get_column_index(i, j, blocks_)]);
-            }
+            coarse_.emplace(map_, patch.x, patch.z, patch.block_count / 2, 2 * patch.block_size);
         }
     }
 
     [[nodiscard]] render::MeshData make_mesh() {
-        for (std::int32_t i = 0; i < blocks_; ++i) {
-            for (std::int32_t j = 0; j < blocks_; ++j) {
-                const Stack& stack = get_stack(i, j);
-                if (!stack.exists) {
-                    continue;
-                }
-                add_tops(i, j, stack);
-                // West, east, north and south. `edge` has the corners in this
-                // column, and `across` the same ones in the next.
-                using Step = std::array<std::int32_t, 2>;
-                using Corners = std::array<std::size_t, 2>;
-                const std::array step = {Step{-1, 0}, Step{1, 0}, Step{0, -1}, Step{0, 1}};
-                const std::array edge = {
-                    Corners{0, 2},
-                    Corners{1, 3},
-                    Corners{0, 1},
-                    Corners{2, 3},
-                };
-                const std::array across = {
-                    Corners{1, 3},
-                    Corners{0, 2},
-                    Corners{2, 3},
-                    Corners{0, 1},
-                };
-                for (std::size_t side = 0; side < 4; ++side) {
-                    const Stack& other = get_stack(i + step.at(side)[0], j + step.at(side)[1]);
-                    // The land continues in blocks of another size, so there
-                    // is no wall.
-                    if (!other.exists && !patch_.bottom) {
-                        continue;
-                    }
-                    add_walls(i, j, stack, other, edge.at(side), across.at(side),
-                              {static_cast<float>(step.at(side)[0]), 0.0F,
-                               static_cast<float>(step.at(side)[1])});
-                }
+        for (std::int32_t i = 0; i < patch_.block_count; ++i) {
+            for (std::int32_t j = 0; j < patch_.block_count; ++j) {
+                add_square(i, j);
             }
         }
         return std::move(mesh_);
     }
 
 private:
-    [[nodiscard]] Stack& get_stack(std::int32_t i, std::int32_t j) {
-        return stacks_[get_column_index(i, j, blocks_)];
-    }
-
-    // Sheets have one extra block on each side.
-    [[nodiscard]] static std::size_t get_column_index(std::int32_t i, std::int32_t j,
-                                                      std::int32_t across) {
-        return (static_cast<std::size_t>(i + 1) * static_cast<std::size_t>(across + 2)) +
-               static_cast<std::size_t>(j + 1);
-    }
-    [[nodiscard]] static float get_top(const land::LandSheet& sheet, std::int32_t i, std::int32_t j,
-                                       std::int32_t across) {
-        return convert_to_metres(
-            sheet.tops[(static_cast<std::size_t>(i + 1) * static_cast<std::size_t>(across + 3)) +
-                       static_cast<std::size_t>(j + 1)]);
-    }
-
-    static float convert_to_metres(std::int32_t steps) {
-        return static_cast<float>(steps) / static_cast<float>(world::kStepsPerMetre);
-    }
-
-    // Uses only the heights, not the triangles, so that neighbouring meshes
-    // match.
-    [[nodiscard]] static render::Vec3 compute_normal(const land::LandSheet& sheet, std::int32_t i,
-                                                     std::int32_t j, std::int32_t across,
-                                                     std::int32_t block) {
-        const float run = 2.0F * static_cast<float>(block) * world::kCellSize;
-        return render::normalize({
-            (get_top(sheet, i - 1, j, across) - get_top(sheet, i + 1, j, across)) / run,
-            1.0F,
-            (get_top(sheet, i, j - 1, across) - get_top(sheet, i, j + 1, across)) / run,
-        });
-    }
-
     struct FarPoint {
         float height = 0.0F;
         render::Vec3 normal;
+        float east = 0.0F;
+        float south = 0.0F;
     };
-    // In half blocks from the patch's corner.
-    [[nodiscard]] FarPoint find_far_point(std::int32_t east, std::int32_t south) const {
-        const std::int32_t across = blocks_ / 2;
-        const std::int32_t block = 2 * patch_.block_size;
-        const std::int32_t k = std::min(east / 4, across - 1);
-        const std::int32_t l = std::min(south / 4, across - 1);
-        const float u = static_cast<float>(east - (4 * k)) * 0.25F;
-        const float v = static_cast<float>(south - (4 * l)) * 0.25F;
-        const auto height = [&](std::int32_t di, std::int32_t dj) {
-            return get_top(*coarse_, k + di, l + dj, across);
-        };
-        const auto normal = [&](std::int32_t di, std::int32_t dj) {
-            return compute_normal(*coarse_, k + di, l + dj, across, block);
-        };
-        const render::Vec3 north = normal(0, 0) + ((normal(1, 0) - normal(0, 0)) * u);
-        const render::Vec3 south_side = normal(0, 1) + ((normal(1, 1) - normal(0, 1)) * u);
-        return {
-            .height = world::interpolate_top(
-                {height(0, 0), height(1, 0), height(0, 1), height(1, 1)}, u, v),
-            .normal = render::normalize(north + ((south_side - north) * v)),
-        };
-    }
 
-    [[nodiscard]] render::Color get_far_color(std::int32_t i, std::int32_t j) const {
-        if (!coarse_) {
-            return {};
-        }
-        const std::int32_t block = 2 * patch_.block_size;
-        const land::Column& column =
-            coarse_->columns[LandMesher::get_column_index(i / 2, j / 2, blocks_ / 2)];
-        const bool is_light = (world::divide_down(patch_.x, block) + (i / 2) +
-                               world::divide_down(patch_.z, block) + (j / 2)) %
-                                  2 ==
-                              0;
-        return get_ground_color(column.layers.front().surface, is_light);
-    }
-
-    [[nodiscard]] Stack make_stack(const land::Column& column) const {
-        Stack stack{.exists = true, .solids = {}};
-        for (const land::Layer& layer : column.layers) {
-            const bool deep = layer.bottom == land::kDeep;
-            Solid solid{
-                .bottom =
-                    deep ? static_cast<float>(patch_.bottom.value_or(-4'000'000)) * world::kCellSize
-                         : static_cast<float>(layer.bottom) * world::kCellSize,
-                .tops = {},
-                .surface = layer.surface,
-                .has_air_below = !deep,
-            };
-            for (std::size_t corner = 0; corner < 4; ++corner) {
-                solid.tops.at(corner) = convert_to_metres(layer.tops.at(corner));
-            }
-            stack.solids.push_back(solid);
-        }
-        return stack;
-    }
-
-    [[nodiscard]] render::Vec3 get_position(std::int32_t i, std::int32_t j, std::size_t corner,
-                                            float height) const {
-        const world::Cell cell(patch_.x + ((i + kCorner.at(corner)[0]) * patch_.block_size), 0,
-                               patch_.z + ((j + kCorner.at(corner)[1]) * patch_.block_size));
-        const world::Vec3 from =
-            world::convert_to_metres(cell - world::Cell(origin_.x, 0, origin_.z));
-        return {from.x, height - get_base_height(), from.z};
-    }
-
-    // Heights in the mesh are relative to this.
     [[nodiscard]] float get_base_height() const {
         return static_cast<float>(origin_.y) * world::kCellSize;
     }
 
-    [[nodiscard]] Point make_corner(std::int32_t i, std::int32_t j, std::size_t corner,
-                                    float height) const {
+    [[nodiscard]] render::Vec3 get_position(std::int64_t x, std::int64_t z, float height) const {
+        const world::Vec3 from = world::convert_to_metres(world::Cell(patch_.x, 0, patch_.z) -
+                                                          world::Cell(origin_.x, 0, origin_.z));
+        return {from.x + convert_to_metres(x), height - get_base_height(),
+                from.z + convert_to_metres(z)};
+    }
+
+    // A square of the far form that a wall crosses.
+    struct CoarseSquare {
+        land::SquareWalls walls;
+        land::CutSquare cut;
+    };
+
+    // Returns null if no wall crosses it.
+    [[nodiscard]] CoarseSquare* find_coarse_square(const GroundGrid& coarse, std::int32_t k,
+                                                   std::int32_t l) {
+        const std::size_t at =
+            (static_cast<std::size_t>(k) * static_cast<std::size_t>(patch_.block_count / 2)) +
+            static_cast<std::size_t>(l);
+        if (coarse_squares_.empty()) {
+            coarse_squares_.resize(static_cast<std::size_t>(patch_.block_count / 2) *
+                                   static_cast<std::size_t>(patch_.block_count / 2));
+            is_known_.resize(coarse_squares_.size());
+        }
+        if (!is_known_[at]) {
+            const land::LandSquare square = coarse.make_square(k, l, false);
+            if (land::should_cut(square, false)) {
+                coarse_squares_[at].emplace(CoarseSquare{
+                    .walls = land::SquareWalls(map_, square),
+                    .cut = land::cut_square(map_, square, false),
+                });
+            }
+            is_known_[at] = true;
+        }
+        std::optional<CoarseSquare>& found = coarse_squares_[at];
+        return found.has_value() ? &found.value() : nullptr;
+    }
+
+    // In metres. Returns nothing if the terrace has no part there. Sides use
+    // only their own two corners, so that neighbouring squares match.
+    [[nodiscard]] std::optional<float> find_drawn_height(const land::CutSquare& cut,
+                                                         const land::CutPlace& place) const {
+        const auto block_steps = static_cast<std::int32_t>(2 * steps_per_block_);
+        const bool is_on_x = place.x == 0 || place.x == block_steps;
+        const bool is_on_z = place.z == 0 || place.z == block_steps;
+        const auto steps = static_cast<double>(world::kStepsPerMetre);
+        for (const land::CutPart& part : cut.parts) {
+            if (part.terrace != place.terrace) {
+                continue;
+            }
+            if (is_on_x || is_on_z) {
+                if (const std::optional<double> top = find_part_side_height(part, place, is_on_x)) {
+                    return static_cast<float>(*top / steps);
+                }
+                continue;
+            }
+            if (const std::optional<land::CutHeights> at = land::find_heights(
+                    part, static_cast<float>(place.x), static_cast<float>(place.z))) {
+                return at->top / static_cast<float>(world::kStepsPerMetre);
+            }
+        }
+        return std::nullopt;
+    }
+
+    // The same for a square without walls, and only for places on its sides.
+    [[nodiscard]] std::optional<float> find_side_height(const GroundGrid& coarse, std::int32_t k,
+                                                        std::int32_t l,
+                                                        const land::CutPlace& place) const {
+        const auto block_steps = static_cast<std::int32_t>(2 * steps_per_block_);
+        const bool is_on_x = place.x == 0 || place.x == block_steps;
+        const bool is_on_z = place.z == 0 || place.z == block_steps;
+        if (!is_on_x && !is_on_z) {
+            return std::nullopt;
+        }
+        const std::int32_t east = is_on_x && place.x != 0 ? 1 : 0;
+        const std::int32_t south = !is_on_x && place.z != 0 ? 1 : 0;
+        const std::int32_t low = coarse.get_steps(k + east, l + south, place.terrace);
+        const std::int32_t high =
+            coarse.get_steps(k + (is_on_x ? east : 1), l + (is_on_x ? 1 : south), place.terrace);
+        const std::int32_t at = is_on_x ? place.z : place.x;
+        const double top = static_cast<double>(low) +
+                           ((static_cast<double>(high - low) * static_cast<double>(at)) /
+                            static_cast<double>(block_steps));
+        return static_cast<float>(top / static_cast<double>(world::kStepsPerMetre));
+    }
+
+    // In steps. `along_z` means that the side runs from north to south.
+    [[nodiscard]] static std::optional<double>
+    find_part_side_height(const land::CutPart& part, const land::CutPlace& place, bool along_z) {
+        const auto fixed = [&](const land::CutNode& node) { return along_z ? node.x : node.z; };
+        const auto along = [&](const land::CutNode& node) { return along_z ? node.z : node.x; };
+        const std::int32_t line = along_z ? place.x : place.z;
+        const std::int32_t at = along_z ? place.z : place.x;
+        for (std::size_t i = 0; i < part.nodes.size(); ++i) {
+            const land::CutNode* low = &part.nodes[i];
+            const land::CutNode* high = &part.nodes[(i + 1) % part.nodes.size()];
+            if (fixed(*low) != line || fixed(*high) != line) {
+                continue;
+            }
+            if (along(*low) > along(*high)) {
+                std::swap(low, high);
+            }
+            if (at < along(*low) || at > along(*high)) {
+                continue;
+            }
+            if (along(*low) == along(*high)) {
+                return static_cast<double>(low->top);
+            }
+            return static_cast<double>(low->top) +
+                   ((static_cast<double>(high->top - low->top) *
+                     static_cast<double>(at - along(*low))) /
+                    static_cast<double>(along(*high) - along(*low)));
+        }
+        return std::nullopt;
+    }
+
+    // The walls of bigger blocks run in slightly different places, so this may
+    // be a little to the side. In steps from the patch's corner.
+    [[nodiscard]] FarPoint find_far_point(const GroundGrid& coarse, std::int64_t x, std::int64_t z,
+                                          const Part& part) {
+        const std::int64_t block_steps = 2 * steps_per_block_;
+        const std::int32_t squares = patch_.block_count / 2;
+        const auto k =
+            static_cast<std::int32_t>(std::min<std::int64_t>(x / block_steps, squares - 1));
+        const auto l =
+            static_cast<std::int32_t>(std::min<std::int64_t>(z / block_steps, squares - 1));
+        land::CutPlace place{
+            .x = static_cast<std::int32_t>(x - (k * block_steps)),
+            .z = static_cast<std::int32_t>(z - (l * block_steps)),
+            .terrace = {},
+        };
+        const std::int32_t from_x = place.x;
+        const std::int32_t from_z = place.z;
+        // Cut squares differ slightly from the plain slope.
+        std::optional<float> drawn;
+        if (coarse.has_beds()) {
+            if (CoarseSquare* bigger = find_coarse_square(coarse, k, l)) {
+                place = part.edge != nullptr
+                            ? bigger->walls.find_nearest(place.x, place.z, *part.edge, part.top)
+                            : bigger->walls.find_nearest(place.x, place.z, part.terrace);
+                drawn = find_drawn_height(bigger->cut, place);
+            } else {
+                place.terrace = coarse.get_ground(k, l).terrace;
+            }
+        }
+        if (!drawn) {
+            drawn = find_side_height(coarse, k, l, place);
+        }
+        const float u = static_cast<float>(place.x) / static_cast<float>(block_steps);
+        const float v = static_cast<float>(place.z) / static_cast<float>(block_steps);
+        std::array<float, 4> heights{};
+        std::array<render::Vec3, 4> normals;
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            heights.at(corner) = coarse.get_height(k + kCorner.at(corner)[0],
+                                                   l + kCorner.at(corner)[1], place.terrace);
+            normals.at(corner) = coarse.get_normal(k + kCorner.at(corner)[0],
+                                                   l + kCorner.at(corner)[1], place.terrace);
+        }
+        const render::Vec3 north = normals[0] + ((normals[1] - normals[0]) * u);
+        const render::Vec3 south = normals[2] + ((normals[3] - normals[2]) * u);
+        return {
+            .height = drawn.value_or(world::interpolate_top(heights, u, v)),
+            .normal = render::normalize(north + ((south - north) * v)),
+            .east = static_cast<float>(place.x - from_x) / static_cast<float>(block_steps),
+            .south = static_cast<float>(place.z - from_z) / static_cast<float>(block_steps),
+        };
+    }
+
+    [[nodiscard]] render::Color get_far_color(const GroundGrid& coarse, std::int32_t i,
+                                              std::int32_t j, land::Terrace terrace) const {
+        const std::int32_t k = i / 2;
+        const std::int32_t l = j / 2;
+        land::Terrace terrace_drawn;
+        if (coarse.has_beds()) {
+            std::array<land::Terrace, 4> terraces;
+            for (std::size_t corner = 0; corner < 4; ++corner) {
+                terraces.at(corner) =
+                    coarse.get_ground(k + kCorner.at(corner)[0], l + kCorner.at(corner)[1]).terrace;
+            }
+            const auto [low, high] = std::ranges::minmax_element(terraces);
+            terrace_drawn = std::clamp(
+                coarse.get_beds().has_small_beds ? terrace : land::Terrace{.great = terrace.great},
+                *low, *high);
+        }
+        std::array<std::int32_t, 4> tops{};
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            tops.at(corner) = coarse.get_steps(k + kCorner.at(corner)[0], l + kCorner.at(corner)[1],
+                                               terrace_drawn);
+        }
+        const std::int32_t block = coarse.get_block_size();
+        const bool is_light =
+            (world::divide_down(patch_.x, block) + k + world::divide_down(patch_.z, block) + l) %
+                2 ==
+            0;
+        return get_ground_color(land::choose_surface(tops, block), is_light);
+    }
+
+    [[nodiscard]] Point make_point(std::int64_t x, std::int64_t z, float height,
+                                   render::Vec3 normal, const Part& part) {
         Point found{
-            .position = get_position(i, j, corner, height),
+            .position = get_position(x, z, height),
+            .normal = normal,
             .far_height = 0.0F,
             .far_normal = {},
         };
         if (coarse_) {
-            const FarPoint form =
-                find_far_point(2 * (i + kCorner.at(corner)[0]), 2 * (j + kCorner.at(corner)[1]));
+            const FarPoint form = find_far_point(*coarse_, x, z, part);
             found.far_height = form.height - get_base_height();
             found.far_normal = form.normal;
+            found.far_east = form.east;
+            found.far_south = form.south;
         }
         return found;
     }
 
-    [[nodiscard]] Point make_middle(std::int32_t i, std::int32_t j, float height) const {
-        const render::Vec3 a = get_position(i, j, 0, height);
-        const render::Vec3 b = get_position(i, j, 3, height);
-        Point found{.position = (a + b) * 0.5F, .far_height = 0.0F, .far_normal = {}};
-        if (coarse_) {
-            const FarPoint form = find_far_point((2 * i) + 1, (2 * j) + 1);
-            found.far_height = form.height - get_base_height();
-            found.far_normal = form.normal;
-        }
-        return found;
-    }
-
-    void add_corner(const Point& point, render::Vec3 facing, render::Color color,
-                    render::Color far_color) {
+    void add_corner(const Point& point, render::Color color, render::Color far_color) {
         mesh_.vertices.push_back({
             .position = point.position,
-            .normal = facing,
+            .normal = point.normal,
             .color = color,
             .far_height = coarse_ ? point.far_height : point.position.y,
-            .far_normal = coarse_ ? point.far_normal : facing,
+            .far_normal = coarse_ ? point.far_normal : point.normal,
             .far_color = coarse_ ? far_color : color,
+            .far_east = point.far_east,
+            .far_south = point.far_south,
         });
     }
 
     // The corners go around the edge in either direction. `out` points away
-    // from the front. Without `normals`, the face is lit as flat.
-    void add_face(std::vector<Point> corners, std::vector<render::Vec3> normals, render::Vec3 out,
-                  render::Color color, render::Color far_color) {
+    // from the front. Without `far_color`, it looks the same in the far form.
+    void add_face(std::vector<Point> corners, render::Vec3 out, render::Color color,
+                  std::optional<render::Color> far_color = std::nullopt) {
         if (corners.size() < 3) {
             return;
         }
-        render::Vec3 across;
+        render::Vec3 block_steps;
         for (std::size_t i = 1; i + 1 < corners.size(); ++i) {
-            across =
-                across + render::compute_cross(corners.at(i).position - corners.at(0).position,
-                                               corners.at(i + 1).position - corners.at(0).position);
+            block_steps = block_steps + render::compute_cross(
+                                            corners.at(i).position - corners.at(0).position,
+                                            corners.at(i + 1).position - corners.at(0).position);
         }
-        if (render::compute_dot(across, across) <= 0.0F) {
+        if (render::compute_dot(block_steps, block_steps) <= 0.0F) {
             return;
         }
-        render::Vec3 normal = render::normalize(across);
+        render::Vec3 normal = render::normalize(block_steps);
         if (render::compute_dot(normal, out) < 0.0F) {
             std::reverse(corners.begin() + 1, corners.end());
-            if (!normals.empty()) {
-                std::reverse(normals.begin() + 1, normals.end());
-            }
             normal = normal * -1.0F;
         }
         const auto first = static_cast<std::uint32_t>(mesh_.vertices.size());
-        for (std::size_t i = 0; i < corners.size(); ++i) {
-            const render::Vec3 facing = normals.empty() ? normal : normals.at(i);
-            mesh_.vertices.push_back({
-                .position = corners.at(i).position,
-                .normal = facing,
-                .color = color,
-                .far_height = coarse_ ? corners.at(i).far_height : corners.at(i).position.y,
-                .far_normal = coarse_ ? corners.at(i).far_normal : facing,
-                .far_color = coarse_ ? far_color : color,
-            });
+        for (Point& corner : corners) {
+            corner.normal = normal;
+            if (!far_color) {
+                corner.far_normal = normal;
+            }
+            add_corner(corner, color, far_color.value_or(color));
         }
         for (std::uint32_t i = 2; i < corners.size(); ++i) {
             mesh_.indices.insert(mesh_.indices.end(), {first, first + i - 1, first + i});
         }
     }
 
-    // Four triangles around the middle, because the far form may be split
-    // along the other diagonal.
-    void add_tops(std::int32_t i, std::int32_t j, const Stack& stack) {
+    void add_square(std::int32_t i, std::int32_t j) {
+        if (land::is_in_hole(patch_.land, patch_.x + (i * patch_.block_size),
+                             patch_.z + (j * patch_.block_size), patch_.block_size)) {
+            return;
+        }
+        const land::LandSquare square = fine_.make_square(i, j, patch_.has_hollows);
         const bool is_light = (world::divide_down(patch_.x, patch_.block_size) + i +
                                world::divide_down(patch_.z, patch_.block_size) + j) %
                                   2 ==
                               0;
-        const render::Color far_color = coarse_ ? get_far_color(i, j) : render::Color();
+        if (!land::should_cut(square, patch_.has_hollows)) {
+            add_slope(i, j, is_light);
+            return;
+        }
+        const land::CutSquare cut = land::cut_square(map_, square, patch_.has_hollows);
+        for (const land::CutPart& part : cut.parts) {
+            add_part(i, j, cut, part, is_light);
+        }
+        for (const land::CutWall& wall : cut.walls) {
+            add_wall(i, j, cut, wall);
+        }
+    }
+
+    // Four triangles around the middle, because the far form may be split
+    // along the other diagonal.
+    void add_slope(std::int32_t i, std::int32_t j, bool is_light) {
+        const land::Terrace terrace = fine_.get_ground(i, j).terrace;
+        std::array<std::int32_t, 4> steps{};
         std::array<render::Vec3, 4> normals;
         render::Vec3 middle_normal;
         for (std::size_t corner = 0; corner < 4; ++corner) {
-            normals.at(corner) =
-                compute_normal(fine_, i + kCorner.at(corner)[0], j + kCorner.at(corner)[1], blocks_,
-                               patch_.block_size);
+            const std::int32_t at_i = i + kCorner.at(corner)[0];
+            const std::int32_t at_j = j + kCorner.at(corner)[1];
+            steps.at(corner) = fine_.get_steps(at_i, at_j, fine_.get_ground(at_i, at_j).terrace);
+            normals.at(corner) = fine_.get_normal(at_i, at_j, fine_.get_ground(at_i, at_j).terrace);
             middle_normal = middle_normal + normals.at(corner);
         }
-        middle_normal = render::normalize(middle_normal);
-        for (const Solid& solid : stack.solids) {
-            const std::array<float, 4>& tops = solid.tops;
-            const bool ridge_nw_se = tops[0] + tops[3] >= tops[1] + tops[2];
-            const Point middle = make_middle(
-                i, j, ridge_nw_se ? (tops[0] + tops[3]) * 0.5F : (tops[1] + tops[2]) * 0.5F);
-            const auto first = static_cast<std::uint32_t>(mesh_.vertices.size());
-            for (std::size_t corner = 0; corner < 4; ++corner) {
-                add_corner(make_corner(i, j, corner, tops.at(corner)), normals.at(corner),
-                           get_ground_color(solid.surface, is_light), far_color);
-            }
-            add_corner(middle, middle_normal, get_ground_color(solid.surface, is_light), far_color);
-            // Counter-clockwise from above.
-            for (const std::uint32_t corner : {0U, 4U, 1U, 1U, 4U, 3U, 3U, 4U, 2U, 2U, 4U, 0U}) {
-                mesh_.indices.push_back(first + corner);
-            }
-            if (solid.has_air_below || patch_.bottom) {
-                add_face(
-                    {
-                        make_corner(i, j, 0, solid.bottom),
-                        make_corner(i, j, 1, solid.bottom),
-                        make_corner(i, j, 3, solid.bottom),
-                        make_corner(i, j, 2, solid.bottom),
-                    },
-                    {}, {0.0F, -1.0F, 0.0F}, get_wall_color(solid.surface), far_color);
-            }
+        const render::Color color =
+            get_ground_color(land::choose_surface(steps, patch_.block_size), is_light);
+        const render::Color far_color = coarse_ ? get_far_color(*coarse_, i, j, terrace) : color;
+        const bool ridge_nw_se = steps[0] + steps[3] >= steps[1] + steps[2];
+        const float middle =
+            convert_to_metres(ridge_nw_se ? steps[0] + steps[3] : steps[1] + steps[2]) * 0.5F;
+        const auto first = static_cast<std::uint32_t>(mesh_.vertices.size());
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            add_corner(make_point((i + kCorner.at(corner)[0]) * steps_per_block_,
+                                  (j + kCorner.at(corner)[1]) * steps_per_block_,
+                                  convert_to_metres(steps.at(corner)), normals.at(corner),
+                                  {.terrace = terrace}),
+                       color, far_color);
+        }
+        add_corner(make_point((i * steps_per_block_) + (steps_per_block_ / 2),
+                              (j * steps_per_block_) + (steps_per_block_ / 2), middle,
+                              render::normalize(middle_normal), {.terrace = terrace}),
+                   color, far_color);
+        // Counter-clockwise from above.
+        for (const std::uint32_t corner : {0U, 4U, 1U, 1U, 4U, 3U, 3U, 4U, 2U, 2U, 4U, 0U}) {
+            mesh_.indices.push_back(first + corner);
         }
     }
 
-    // Covers the parts of the side that the next column leaves open.
-    void add_walls(std::int32_t i, std::int32_t j, const Stack& stack, const Stack& other,
-                   std::array<std::size_t, 2> edge, std::array<std::size_t, 2> across,
-                   render::Vec3 out) {
-        const std::vector<Span> own_spans = get_spans(stack, edge[0], edge[1]);
-        const std::vector<Span> other_spans = get_spans(other, across[0], across[1]);
-        // Splits the edge where two heights cross.
-        std::vector<Line> lines;
-        for (const std::vector<Span>* each : {&own_spans, &other_spans}) {
-            for (const Span& span : *each) {
-                lines.push_back(span.bottom);
-                lines.push_back(span.top);
-            }
+    void add_part(std::int32_t i, std::int32_t j, const land::CutSquare& cut,
+                  const land::CutPart& part, bool is_light) {
+        std::array<render::Vec3, 4> normals;
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            normals.at(corner) = fine_.get_normal(i + kCorner.at(corner)[0],
+                                                  j + kCorner.at(corner)[1], part.terrace);
         }
-        std::vector<float> crossings = {0.0F, 1.0F};
-        for (std::size_t a = 0; a < lines.size(); ++a) {
-            for (std::size_t b = a + 1; b < lines.size(); ++b) {
-                add_crossing(crossings, lines[a], lines[b]);
-            }
-        }
-        std::ranges::sort(crossings);
-        for (std::size_t k = 0; k + 1 < crossings.size(); ++k) {
-            if (crossings[k + 1] - crossings[k] >= 1.0e-6F) {
-                add_walls_along(i, j, edge, out, own_spans, other_spans, crossings[k],
-                                crossings[k + 1]);
-            }
-        }
-    }
-
-    void add_walls_along(std::int32_t i, std::int32_t j, std::array<std::size_t, 2> edge,
-                         render::Vec3 out, const std::vector<Span>& own_spans,
-                         const std::vector<Span>& other_spans, float from, float to) {
-        const float middle = (from + to) * 0.5F;
-        for (const Span& span : own_spans) {
-            Line low = span.bottom;
-            for (const Span& against : other_spans) {
-                if (against.top.get_height(middle) <= low.get_height(middle) ||
-                    against.bottom.get_height(middle) >= span.top.get_height(middle)) {
-                    continue;
+        const render::Color color = get_ground_color(part.surface, is_light);
+        const render::Color far_color =
+            coarse_ ? get_far_color(*coarse_, i, j, part.terrace) : color;
+        const auto first = static_cast<std::uint32_t>(mesh_.vertices.size());
+        std::vector<Point> floor;
+        std::vector<Point> roof;
+        for (const land::CutNode& node : part.nodes) {
+            const std::int64_t x = (i * steps_per_block_) + node.x;
+            const std::int64_t z = (j * steps_per_block_) + node.z;
+            const float u = static_cast<float>(node.x) / static_cast<float>(steps_per_block_);
+            const float v = static_cast<float>(node.z) / static_cast<float>(steps_per_block_);
+            const render::Vec3 north = normals[0] + ((normals[1] - normals[0]) * u);
+            const render::Vec3 south = normals[2] + ((normals[3] - normals[2]) * u);
+            // On an edge, the ground is at the top or the foot of a wall. If
+            // the wall has no height, both are the foot.
+            Part top{.terrace = part.terrace};
+            Part under{.terrace = part.terrace_below};
+            if (node.edge >= 0) {
+                const land::BedEdge& edge = cut.edges[static_cast<std::size_t>(node.edge)];
+                if (edge.above == part.terrace) {
+                    top = {.terrace = part.terrace, .edge = &edge, .top = edge.top != edge.foot};
+                    under = {.terrace = part.terrace_below, .edge = &edge, .top = false};
+                } else if (edge.below == part.terrace) {
+                    top = {.terrace = part.terrace, .edge = &edge, .top = false};
                 }
-                if (against.bottom.get_height(middle) > low.get_height(middle)) {
-                    add_wall(i, j, edge, out, low, against.bottom, from, to);
-                }
-                low = against.top;
             }
-            if (span.top.get_height(middle) > low.get_height(middle)) {
-                add_wall(i, j, edge, out, low, span.top, from, to);
+            add_corner(make_point(x, z, convert_to_metres(node.top),
+                                  render::normalize(north + ((south - north) * v)), top),
+                       color, far_color);
+            // The far form has no hollows. Their floor and roof join the
+            // terrace below.
+            if (part.has_hollow) {
+                floor.push_back(make_point(x, z, convert_to_metres(node.floor), {}, under));
+                roof.push_back(make_point(x, z, convert_to_metres(node.roof), {}, under));
             }
         }
+        for (std::uint32_t k = 2; k < part.nodes.size(); ++k) {
+            mesh_.indices.insert(mesh_.indices.end(), {first, first + k - 1, first + k});
+        }
+        // In the far form, the floor can become part of the ground, so it has
+        // the colour of the ground there.
+        add_face(std::move(floor), {0.0F, 1.0F, 0.0F},
+                 get_ground_color(world::Surface::Stone, is_light), far_color);
+        add_face(std::move(roof), {0.0F, -1.0F, 0.0F}, get_wall_color(world::Surface::Stone));
     }
 
-    // In the far form, walls lie flat on the ground.
-    void add_wall(std::int32_t i, std::int32_t j, std::array<std::size_t, 2> edge, render::Vec3 out,
-                  Line low, Line high, float from, float to) {
-        const auto at = [&](float along, float height) {
-            const Point first = make_corner(i, j, edge[0], height);
-            const Point second = make_corner(i, j, edge[1], height);
-            return Point{
-                .position = first.position + ((second.position - first.position) * along),
-                .far_height = first.far_height + ((second.far_height - first.far_height) * along),
-                .far_normal =
-                    coarse_ ? render::normalize(first.far_normal +
-                                                ((second.far_normal - first.far_normal) * along))
-                            : render::Vec3(),
-            };
-        };
-        std::vector<Point> corners = {at(from, low.get_height(from)), at(to, low.get_height(to))};
-        if (high.get_height(to) - low.get_height(to) > 1.0e-4F) {
-            corners.push_back(at(to, high.get_height(to)));
+    // A wall can have no height here but some in the far form, or the other
+    // way around.
+    void add_wall(std::int32_t i, std::int32_t j, const land::CutSquare& cut,
+                  const land::CutWall& wall) {
+        const land::BedEdge* edge =
+            wall.edge >= 0 ? &cut.edges[static_cast<std::size_t>(wall.edge)] : nullptr;
+        const land::WallOutline outline = land::make_wall_outline(wall);
+        std::vector<Point> corners;
+        corners.reserve(outline.corners.size());
+        // In the far form, at the foot and the top of each end.
+        std::array<float, 2> far_low{};
+        std::array<float, 2> far_high{};
+        for (const land::WallCorner& corner : outline.corners) {
+            corners.push_back(
+                make_point((i * steps_per_block_) + wall.x.at(corner.end),
+                           (j * steps_per_block_) + wall.z.at(corner.end),
+                           convert_to_metres(corner.height), {},
+                           {
+                               .terrace = corner.is_high ? wall.high_terrace : wall.low_terrace,
+                               .edge = edge,
+                               .top = corner.is_high,
+                           }));
+            (corner.is_high ? far_high : far_low).at(corner.end) = corners.back().far_height;
         }
-        if (high.get_height(from) - low.get_height(from) > 1.0e-4F) {
-            corners.push_back(at(from, high.get_height(from)));
+        // Only skips walls that are exactly flat. Skipping nearly flat ones
+        // would leave gaps.
+        const bool flat_here = wall.high[0] <= wall.low[0] && wall.high[1] <= wall.low[1];
+        if (flat_here && (!coarse_ || far_low == far_high)) {
+            return;
         }
-        add_face(std::move(corners), {}, out, get_wall_color(world::Surface::Stone),
-                 coarse_ ? get_far_color(i, j) : render::Color());
+        const render::Vec3 facing = {wall.out_x, 0.0F, wall.out_z};
+        const render::Color color = get_wall_color(world::Surface::Stone);
+        const auto first = static_cast<std::uint32_t>(mesh_.vertices.size());
+        for (Point& corner : corners) {
+            corner.normal = facing;
+            corner.far_normal = facing;
+            add_corner(corner, color, color);
+        }
+        const auto count = static_cast<std::uint32_t>(corners.size());
+        const auto start = static_cast<std::uint32_t>(outline.from);
+        for (std::uint32_t next = 1; next + 1 < count; ++next) {
+            mesh_.indices.push_back(first + start);
+            mesh_.indices.push_back(first + ((start + next) % count));
+            mesh_.indices.push_back(first + ((start + next + 1) % count));
+        }
     }
 
     LandPatch patch_;
     world::Cell origin_;
-    std::int32_t blocks_;
-    land::LandSheet fine_;
-    std::optional<land::LandSheet> coarse_;
-    std::vector<Stack> stacks_;
+    const land::MapLand& map_;
+    std::int64_t steps_per_block_;
+    GroundGrid fine_;
+    std::optional<GroundGrid> coarse_;
+    std::vector<std::optional<CoarseSquare>> coarse_squares_;
+    std::vector<bool> is_known_;
     render::MeshData mesh_;
 };
 
 } // namespace
 
 render::MeshData make_land_mesh(const LandPatch& patch, world::Cell origin) {
-    if (patch.land.map != nullptr) {
-        return make_map_mesh(patch, origin);
-    }
     return LandMesher(patch, origin).make_mesh();
 }
 

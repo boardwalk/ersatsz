@@ -19,7 +19,7 @@ Heights of the ground are finer. They are counted in steps, 256 to a metre.
 ## Pieces
 
 - The world is built of pieces. A piece is a solid shape with a position, a rotation and a size. Pieces can go anywhere and may overlap.
-- There are three shapes: a box, a ramp, and a block of ground. The top of a block of ground has a height for each corner, so that blocks side by side form an unbroken surface. It is two triangles, split along the diagonal that makes a ridge, not a valley, so that the block is convex.
+- There are two shapes: a box and a ramp.
 - What a piece looks like and what it collides as are both made from the same corners.
 - A rotation is a quaternion of integers that need not have length one. That makes it the same on every machine, and exact for quarter turns.
 - Pieces are handled in chunks, cubes of 16 m. A piece belongs to the chunk that has the lowest corner of its bounds.

@@ -4,6 +4,7 @@
 #include "assets/assets.h"
 #include "common/check.h"
 #include "common/level_objects.h"
+#include "common/maps.h"
 #include "common/scripts.h"
 #include "dungeon/generator.h"
 #include "land/beds.h"
@@ -71,68 +72,12 @@ static_assert(world::wrap(world::kWorldSectors + 7) == 7);
 static_assert(world::wrap(-world::kWorldSectors - 7) == -7);
 
 using check::expect;
-
-void check_ground() {
-    const world::Piece block = world::make_ground_piece(
-        {.low = {0, 0, 0}, .size = {4, 4, 4}}, {128, 256, 256, 512}, world::Surface::Stone);
-    // A float holds these heights exactly, so they are compared exactly.
-    const auto near = [](float height, float expected) { return height == expected; };
-    expect(near(world::get_top_height(block, 0.0F, 0.0F), 0.5F) &&
-               near(world::get_top_height(block, 2.0F, 0.0F), 1.0F) &&
-               near(world::get_top_height(block, 0.0F, 2.0F), 1.0F) &&
-               near(world::get_top_height(block, 2.0F, 2.0F), 2.0F),
-           "ground has the given height at each corner");
-    expect(near(world::get_top_height(block, 1.0F, 0.0F), 0.75F) &&
-               near(world::get_top_height(block, 2.0F, 1.0F), 1.5F),
-           "ground is straight along the edges between corners");
-    // A ridge runs from the north-west corner to the south-east one.
-    expect(near(world::get_top_height(block, 1.0F, 1.0F), 1.25F),
-           "the middle of the ground is on the ridge");
-    expect(world::get_corners(block).size() == 8, "a block of ground has eight corners");
-    world::Piece wedge = block;
-    wedge.corner_heights = {0.0F, 1.0F, 0.0F, 1.0F};
-    expect(world::get_corners(wedge).size() == 6,
-           "a block of ground has fewer corners where its top meets the bottom");
-}
-
-void check_land() {
-    const Cell centre(6000, 0, 2000);
-    const std::int32_t round = world::kWorldSectors * world::kSectorCells;
-    bool gentle = true;
-    bool same_round = true;
-    for (std::int32_t x = 5900; x < 6100; x += 7) {
-        for (std::int32_t z = 1900; z < 2100; z += 11) {
-            const std::int32_t here = land::get_trial_height(centre, x, z, 1);
-            gentle = gentle && std::abs(land::get_trial_height(centre, x + 1, z, 1) - here) < 128 &&
-                     std::abs(land::get_trial_height(centre, x, z + 1, 1) - here) < 128;
-            same_round =
-                same_round && land::get_trial_height(centre, x + round, z - round, 1) == here;
-        }
-    }
-    expect(gentle, "the land has no step as high as a cell between neighbouring corners");
-    expect(same_round, "the land repeats after one trip round the world");
-    const world::Level land = land::make_trial_level(centre, 32, 4, 1);
-    std::map<std::array<std::int32_t, 2>, std::set<std::int32_t>> tops;
-    for (const world::Piece& piece : land.pieces) {
-        const Cell low = world::get_cell(piece.position);
-        const auto across = static_cast<std::int32_t>(std::lround(piece.size.x / world::kCellSize));
-        // Stays west of the cave, where the ground is hollow.
-        if (piece.shape != world::Shape::Ground || low.x + across > centre.x + 16) {
-            continue;
-        }
-        for (std::size_t corner = 0; corner < 4; ++corner) {
-            const std::int32_t x = low.x + (corner % 2 == 0 ? 0 : across);
-            const std::int32_t z = low.z + (corner < 2 ? 0 : across);
-            tops[{x, z}].insert(
-                (low.y * world::kStepsPerCell) +
-                static_cast<std::int32_t>(std::lround(piece.corner_heights.at(corner) *
-                                                      static_cast<float>(world::kStepsPerMetre))));
-        }
-    }
-    const bool agree =
-        std::ranges::all_of(tops, [](const auto& corner) { return corner.second.size() == 1; });
-    expect(!tops.empty() && agree, "blocks of ground agree on the height of each shared corner");
-}
+using check::find_highest_wall;
+using check::get_water_cell;
+using check::kSeaColumn;
+using check::kWest;
+using check::make_sound_map;
+using check::make_steep_map;
 
 // Each block size must fit the corners of the next, stay centred on the viewer,
 // and move in whole steps.
@@ -160,101 +105,17 @@ void check_levels(const world::Land& land, Cell centre) {
     // The reach is rounded up to four steps or more. With fewer, a size could
     // end after the next has started to change into its far form.
     const std::int32_t step = land::kLevelStep * 4;
-    expect(land::make_trial_level(centre, 768, 4, 11).land.value_or(world::Land{}).reach == 768 &&
-               land::make_trial_level(centre, 700, 4, 11).land.value_or(world::Land{}).reach ==
-                   768 &&
-               land::make_trial_level(centre, 10, 4, 11).land.value_or(world::Land{}).reach ==
-                   4 * step &&
-               land::make_trial_level(centre, 768, 8, 11).land.value_or(world::Land{}).reach ==
-                   8 * step &&
-               land::make_trial_level(centre, 100, 4, 1).land.value_or(world::Land{}).reach == 100,
-           "the reach of land with several block sizes is a whole number of steps");
+    const auto get_reach = [&land, centre](std::int32_t reach, std::int32_t block) {
+        return land::make_map_level(land.map, centre, reach, block, 11)
+            .land.value_or(world::Land{})
+            .reach;
+    };
+    expect(get_reach(768, 4) == 768 && get_reach(700, 4) == 768 && get_reach(10, 4) == 4 * step &&
+               get_reach(768, 8) == 8 * step,
+           "the reach of land is a whole number of steps");
     expect(on_corners, "blocks of each size start on the corners of the next larger ones");
     expect(round_it && steps,
            "the drawn land is centred on its place to within a step, and moves a step at a time");
-}
-
-// The land and the pieces made from it must agree on what is solid, at any
-// block size.
-void check_land_ground() {
-    const Cell centre(6000, 0, 2000);
-    for (const std::int32_t size : {2, 4, 8}) {
-        const world::Level wide = land::make_trial_level(centre, 768, size, 11);
-        const world::Land land = wide.land.value_or(world::Land{});
-        const world::Box cave = wide.spaces.at(0).boxes.at(0);
-        world::Level level;
-        level.pieces = land::make_ground_pieces(land, cave.low.x - 16, cave.low.z - 16,
-                                                cave.size.x + 32, cave.size.z + 32);
-        const world::Vec3 extent = world::convert_to_metres(cave.size);
-        // Near the far end of the cave, and off the lines between blocks.
-        const world::Position inside =
-            world::add_offset(world::make_position(cave.low),
-                              {extent.x - 3.3F, extent.y * 0.5F, (extent.z * 0.5F) + 0.3F});
-        const world::Position over = world::add_offset(inside, {0.0F, extent.y, 0.0F});
-        expect(count_solid_at(level, inside) == 0 && count_solid_at(level, over) == 1,
-               "the cave under the mound is hollow with every block size");
-        bool same_answer = true;
-        for (std::int32_t i = 0; i < 24; ++i) {
-            for (std::int32_t j = 0; j < 10; ++j) {
-                for (std::int32_t k = 0; k < 32; ++k) {
-                    const world::Position point = world::add_offset(
-                        world::make_position(cave.low), {(static_cast<float>(i) * 1.5F) - 4.25F,
-                                                         (static_cast<float>(k) * 0.5F) - 2.25F,
-                                                         (static_cast<float>(j) * 1.5F) - 5.25F});
-                    same_answer = same_answer && land::is_in_ground(land, centre, point) ==
-                                                     (count_solid_at(level, point) > 0);
-                }
-            }
-        }
-        expect(same_answer, "the land and its pieces agree on what is inside the ground");
-    }
-
-    const world::Level wide = land::make_trial_level(centre, 768, 4, 11);
-    const world::Land land = wide.land.value_or(world::Land{});
-    const land::LandLevel far = land::get_level_area(land, 9, centre);
-    const Cell corner(far.x + far.block_size, 0, far.z + (5 * far.block_size));
-    const float top =
-        static_cast<float>(land::get_trial_height(centre, corner.x, corner.z, far.block_size)) /
-        static_cast<float>(world::kStepsPerMetre);
-    const world::Position at_top =
-        world::add_offset(world::make_position(corner), {0.5F, top, 0.5F});
-    expect(land::is_in_ground(land, centre, world::add_offset(at_top, {0.0F, -3.0F, 0.0F})) &&
-               !land::is_in_ground(land, centre, world::add_offset(at_top, {0.0F, 3.0F, 0.0F})),
-           "far away, the ground is as high as the large blocks drawn there");
-    // Finds a big block with corners hundreds of metres apart in height, and
-    // looks under the highest.
-    const land::LandLevel steep = land::get_level_area(land, 10, centre);
-    bool found = false;
-    bool right = true;
-    for (std::int32_t i = 0; i < steep.block_count && !found; ++i) {
-        const Cell at(steep.x + (i * steep.block_size), 0, steep.z);
-        const land::Column column = land::make_trial_column(centre, at.x, at.z, steep.block_size);
-        const std::array<std::int32_t, 4>& tops = column.layers.front().tops;
-        const auto [lowest, highest] = std::ranges::minmax(tops);
-        if (highest - lowest < 300 * world::kStepsPerMetre) {
-            continue;
-        }
-        found = true;
-        const auto high = static_cast<std::int32_t>(std::ranges::max_element(tops) - tops.begin());
-        // Ten metres in from the corner, the ground is still within 20 m of its
-        // height.
-        const float across = static_cast<float>(steep.block_size) * world::kCellSize;
-        const world::Position under = world::add_offset(
-            world::make_position(at),
-            {high % 2 == 0 ? 10.0F : across - 10.0F,
-             static_cast<float>(highest) / static_cast<float>(world::kStepsPerMetre),
-             high < 2 ? 10.0F : across - 10.0F});
-        right = land::is_in_ground(land, centre, world::add_offset(under, {0.0F, -30.0F, 0.0F})) &&
-                !land::is_in_ground(land, centre, world::add_offset(under, {0.0F, 30.0F, 0.0F}));
-    }
-    expect(found && right,
-           "a point under the high corner of a steep, large block is in the ground");
-    const land::LandLevel last = land::get_level_area(land, 12, centre);
-    expect(!land::is_in_ground(land, centre,
-                               world::make_position({last.x - 100, -100'000, last.z - 100})),
-           "there is no ground beyond the last blocks");
-
-    check_levels(land, centre);
 }
 
 // Two opposite portals must bring a point back.
@@ -315,45 +176,6 @@ void check_portals() {
                !across(slanted, {0.9F, 0.8F, -0.9F}, {0.9F, 0.8F, -0.5F}) &&
                !across(slanted, {0.7F, 0.8F, 0.4F}, {0.7F, 0.8F, 0.7F}),
            "a doorway is entered only by crossing it inside its frame, from either side");
-}
-
-// A valid map: one column of squares is sea, and the water of all others runs
-// west to it. A river of three nodes runs along row 8.
-constexpr std::int32_t kSeaColumn = 12;
-constexpr std::uint8_t kWest = 4;
-// `first` is the column where the river starts, and `across` the size of the
-// grid.
-land::Map make_sound_map(std::int32_t first, std::int32_t across = 16) {
-    land::Map map;
-    map.seed = 7;
-    map.size = across;
-    for (std::int32_t row = 0; row < map.size; ++row) {
-        for (std::int32_t column = 0; column < map.size; ++column) {
-            const std::int32_t upstream = (column - kSeaColumn + map.size) % map.size;
-            const bool sea = upstream == 0;
-            map.heights.push_back(static_cast<std::int16_t>(sea ? -100 : 10 + (20 * upstream)));
-            map.down.push_back(sea ? land::Map::kNoDirection : kWest);
-            map.relief.push_back(0);
-            map.shaped.push_back(sea ? land::Map::ShapedBy::Sediment : land::Map::ShapedBy::Water);
-            // No rock beds, and enough rain for soil.
-            map.raised.push_back(0);
-            map.cover.push_back(0);
-            map.sediment.push_back(0);
-            map.rain.push_back(50);
-        }
-    }
-    for (std::int32_t node = 0; node < 3; ++node) {
-        const land::MapPlace place = land::get_water_place(map.seed, map.size, first - node, 8);
-        map.rivers.push_back({
-            .x = place.x,
-            .z = place.z,
-            .height = 300 - (100 * node),
-            .flow = static_cast<std::uint32_t>(10 * (node + 1)),
-            .down = node < 2 ? static_cast<std::uint32_t>(node + 1) : land::Map::kNone,
-            .lake = land::Map::kNone,
-        });
-    }
-    return map;
 }
 
 bool has_fault(const land::Map& map, std::string_view fault) {
@@ -461,11 +283,6 @@ void check_map() {
     expect(!land::load_map(path.c_str()), "a missing map file is refused");
 }
 
-world::Cell get_water_cell(const land::Map& map, std::int32_t column, std::int32_t row) {
-    const land::MapPlace place = land::get_water_place(map.seed, map.size, column, row);
-    return {place.x, 0, place.z};
-}
-
 land::Map make_hilly_map() {
     land::Map hilly = make_sound_map(8);
     for (std::size_t square = 0; square < hilly.heights.size(); ++square) {
@@ -553,24 +370,6 @@ void check_map_valleys() {
     expect(std::abs(flat.get_height(between.x, between.z, 1) - mapped_steps(map, 4, 5)) <=
                2 * world::kStepsPerMetre,
            "without relief, the ground between two valleys of the same height is flat");
-}
-
-// With beds, the old rock reaches 3000 m above the water, over all of the
-// ground, so there are beds everywhere.
-land::Map make_steep_map(bool beds) {
-    land::Map steep = make_sound_map(8, 1024);
-    for (std::size_t square = 0; square < steep.heights.size(); ++square) {
-        if (steep.heights[square] > 0) {
-            steep.relief[square] = 255;
-            steep.shaped[square] = static_cast<land::Map::ShapedBy>(
-                (square / static_cast<std::size_t>(steep.size)) % 3);
-            if (beds) {
-                steep.raised[square] = static_cast<std::int16_t>(steep.heights[square] + 3000);
-                steep.cover[square] = 255;
-            }
-        }
-    }
-    return steep;
 }
 
 void check_map_ground() {
@@ -723,41 +522,6 @@ void check_map_beds() {
     expect(smooth_same, "beds do not move the ground of uniform rock");
     expect(highest_wall > 4 * world::kStepsPerMetre, "a hillside with beds has a wall");
     expect(no_walls_buried, "beds are not visible under sediment");
-
-    const world::Land land = {
-        .center = wall,
-        .map = bedded,
-        .reach = 192,
-        .block_size = 2,
-        .levels = 13,
-        .holes = {},
-    };
-    // The columns have no walls in them. Those are cut into the surface: see
-    // check_ground_surface.
-    const world::Cell from((world::divide_down(wall.x, 16) * 16) - 64, 0,
-                           (world::divide_down(wall.z, 16) * 16) - 64);
-    const std::vector<land::Column> columns = land::make_columns(land, from.x, from.z, 128, 128, 2);
-    const land::LandSheet sheet = land::make_sheet(land, from.x, from.z, 128, 128, 2, true);
-    const land::LandSheet plain_sheet = land::make_sheet(land, from.x, from.z, 128, 128, 2, false);
-    bool same_columns =
-        sheet.columns.size() == columns.size() && sheet.tops.size() == std::size_t{65} * 65;
-    bool one_layer = plain_sheet.tops == sheet.tops;
-    for (std::size_t index = 0; index < columns.size() && same_columns; ++index) {
-        same_columns = sheet.columns[index].layers.size() == columns[index].layers.size();
-        const land::Column& plain_column = plain_sheet.columns[index];
-        const std::size_t line = index / 64;
-        const std::size_t place = index % 64;
-        one_layer =
-            one_layer && plain_column.layers.size() == 1 &&
-            plain_column.layers[0].tops == std::array{
-                                               plain_sheet.tops[(line * 65) + place],
-                                               plain_sheet.tops[((line + 1) * 65) + place],
-                                               plain_sheet.tops[(line * 65) + place + 1],
-                                               plain_sheet.tops[((line + 1) * 65) + place + 1],
-                                           };
-    }
-    expect(same_columns && one_layer,
-           "a sheet of ground has every column and corner height, and each column is one layer");
 }
 
 void check_terraces() {
@@ -847,30 +611,18 @@ struct CutField {
     const land::MapLand* land = nullptr;
     std::int32_t block = 0;
     std::int32_t across = 0;
-    land::LandSheet sheet;
+    land::LandSquares squares;
 
     CutField(const land::MapLand& map, world::Cell corner, std::int32_t blocks, std::int32_t size)
         : land(&map), block(size), across(blocks),
-          sheet(land::make_corner_sheet(map, corner.x - size, corner.z - size, (blocks + 2) * size,
-                                        (blocks + 2) * size, size)) {}
+          squares(map, corner.x, corner.z, blocks, blocks, size) {}
 
     [[nodiscard]] const land::MapLand::Ground& get_ground(std::int32_t i, std::int32_t j) const {
-        return sheet
-            .grounds[(static_cast<std::size_t>(i + 1) * static_cast<std::size_t>(across + 3)) +
-                     static_cast<std::size_t>(j + 1)];
+        return squares.get_ground(i, j);
     }
 
     [[nodiscard]] land::LandSquare make_square(std::int32_t i, std::int32_t j) const {
-        land::LandSquare made{.corners = {}, .rise = {}, .block_size = block};
-        for (std::size_t corner = 0; corner < 4; ++corner) {
-            const std::int32_t at_i = i + static_cast<std::int32_t>(corner % 2);
-            const std::int32_t at_j = j + static_cast<std::int32_t>(corner / 2);
-            made.corners.at(corner) = &get_ground(at_i, at_j);
-            made.rise.at(corner) =
-                land::compute_bed_rise(get_ground(at_i - 1, at_j), get_ground(at_i + 1, at_j),
-                                       get_ground(at_i, at_j - 1), get_ground(at_i, at_j + 1));
-        }
-        return made;
+        return squares.make_square(i, j, true);
     }
 
     [[nodiscard]] std::int32_t get_steps() const {
@@ -1139,25 +891,6 @@ bool has_matching_sides(const CutField& fine, const CutField& coarse) {
     return agree;
 }
 
-// Searches along a line up a hillside.
-world::Cell find_highest_wall(const land::MapLand& land) {
-    const world::Cell corner = get_water_cell(land.get_map(), 20, 30);
-    const std::int32_t square = land::get_square_size(land.get_map());
-    std::int32_t highest = 0;
-    world::Cell wall = corner;
-    for (std::int32_t step = 0; step < 6000; ++step) {
-        const world::Cell at(corner.x + (square / 2) - 3000 + step, 0,
-                             corner.z + (square / 3) + (step / 3));
-        const std::int32_t rise =
-            std::abs(land.get_height(at.x + 1, at.z, 1) - land.get_height(at.x, at.z, 1));
-        if (rise > highest) {
-            highest = rise;
-            wall = at;
-        }
-    }
-    return wall;
-}
-
 void check_land_cut() {
     const land::MapLand bedded(make_steep_map(true));
     const world::Cell wall = find_highest_wall(bedded);
@@ -1319,17 +1052,6 @@ void check_ground_surface() {
         tops_right = tops_right && top >= middle.y - 0.02F;
     }
     expect(tops_right, "the top of the ground is never below the surface at the same place");
-    const world::Land made_up = {
-        .center = world::Cell(0, 0, 0),
-        .map = nullptr,
-        .reach = 768,
-        .block_size = 4,
-        .levels = 11,
-        .holes = {},
-    };
-    expect(land::make_ground_faces(made_up, 0, 0, 32, 32).triangles.empty() &&
-               !land::make_ground_pieces(made_up, 0, 0, 32, 32).empty(),
-           "the trial land uses pieces, and has no surface");
 }
 
 void check_map_level() {
@@ -1346,16 +1068,14 @@ void check_map_level() {
     const world::Cell sea = get_water_cell(map, kSeaColumn, 5);
     const world::Cell sea_block(world::divide_down(sea.x, 4) * 4, 0,
                                 world::divide_down(sea.z, 4) * 4);
-    const land::Column under = land::make_column(land, sea_block.x, sea_block.z, 4);
-    expect(under.layers.size() == 1 && under.layers.front().surface == world::Surface::Water &&
-               std::ranges::all_of(under.layers.front().tops,
-                                   [](std::int32_t top) { return top == 0; }),
+    expect(land::get_ground_height(land, world::make_position(sea_block)) == 0 &&
+               land::choose_surface({0, 0, 0, 0}, 4) == world::Surface::Water,
            "the ground under the sea is water at sea level");
     const world::Cell hill = get_water_cell(map, kSeaColumn + 1, 5);
     const world::Cell hill_block(world::divide_down(hill.x, 32) * 32, 0,
                                  world::divide_down(hill.z, 32) * 32);
-    expect(land::make_column(land, hill_block.x, hill_block.z, 4).layers.front().surface ==
-               world::Surface::Grass,
+    const std::int32_t low = land::get_ground_height(land, world::make_position(hill_block));
+    expect(low > 0 && land::choose_surface({low, low, low, low}, 4) == world::Surface::Grass,
            "low ground on a map is grass");
 
     const world::Level level = land::make_map_level(hills, hill_block, 768, 4, 11);
@@ -1367,15 +1087,16 @@ void check_map_level() {
                !land::is_in_ground(mapped, hill_block,
                                    world::add_offset(level.start, {0.0F, 1.0F, 0.0F})),
            "a level on a map starts on its ground");
+    const land::LandLevel last = land::get_level_area(mapped, 10, hill_block);
+    expect(!land::is_in_ground(mapped, hill_block,
+                               world::make_position({last.x - 100, -1000, last.z - 100})),
+           "there is no ground beyond the last blocks");
+    check_levels(mapped, hill_block);
     const land::LandFaces faces = land::make_ground_faces(mapped, hill_block.x, hill_block.z,
                                                           world::kChunkCells, world::kChunkCells);
     const std::size_t blocks = world::kChunkCells / 4;
-    expect(land::make_ground_pieces(mapped, hill_block.x, hill_block.z, world::kChunkCells,
-                                    world::kChunkCells)
-                   .empty() &&
-               faces.triangles.size() >= 4 * blocks * blocks,
-           "a chunk of a map's ground is a surface without pieces, with at least four triangles "
-           "per block");
+    expect(faces.triangles.size() >= 4 * blocks * blocks,
+           "a chunk of a map's ground has at least four triangles per block");
 }
 
 // The height at a cell's corner, in steps.
@@ -1685,7 +1406,7 @@ bool has_same_pieces(const std::vector<world::Piece>& a, const std::vector<world
     return std::ranges::equal(a, b, [](const world::Piece& x, const world::Piece& y) {
         return x.shape == y.shape && x.surface == y.surface && x.high_side == y.high_side &&
                x.position.sector == y.position.sector && x.position.offset == y.position.offset &&
-               x.rotation == y.rotation && x.size == y.size && x.corner_heights == y.corner_heights;
+               x.rotation == y.rotation && x.size == y.size;
     });
 }
 
@@ -1992,12 +1713,13 @@ void check_saving(const places::Places& places, places::Player player) {
 
 } // namespace
 
-int main() {
-    return check::run_checks([] {
+// With --write-map PATH, only writes the steep map, for the picture of the land.
+int main(int argc, char** argv) {
+    return check::run_checks([&] {
+        if (argc == 3 && std::string_view(argv[1]) == "--write-map") {
+            return land::save_map(make_steep_map(true), argv[2]) ? 0 : 1;
+        }
         assets::use_game("checks/small_game");
-        check_ground();
-        check_land();
-        check_land_ground();
         check_portals();
         check_map();
         check_map_valleys();

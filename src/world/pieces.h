@@ -11,11 +11,9 @@
 namespace world {
 
 // A ramp rises from nothing on one side to its full height on the other.
-// Ground has a height for each corner.
 enum class Shape : std::uint8_t {
     Box,
     Ramp,
-    Ground,
 };
 
 enum class Side : std::uint8_t { East, South, West, North };
@@ -48,23 +46,16 @@ struct Piece {
     Position position;
     Rotation rotation;
     Vec3 size; // before the rotation
-    // Only for ground: north-west, north-east, south-west, south-east. In
-    // metres above the bottom.
-    std::array<float, 4> corner_heights{};
 };
 
 [[nodiscard]] Piece make_grid_piece(Shape shape, const Box& cells, Surface surface = Surface::Stone,
                                     Side high_side = Side::East);
 
-// The heights are in steps above the bottom, in the same order as
-// `corner_heights`.
-[[nodiscard]] Piece make_ground_piece(const Box& cells, const std::array<std::uint16_t, 4>& heights,
-                                      Surface surface);
-
 // Takes a point relative to the lowest corner, before the rotation, as do the
 // corners and faces below.
 [[nodiscard]] float get_top_height(const Piece& piece, float x, float z);
 
+// Takes the heights of a square's north-west, north-east, south-west and south-east corner.
 // `u` goes from 0 in the west to 1 in the east, and `v` from north to south.
 [[nodiscard]] float interpolate_top(const std::array<float, 4>& corners, float u, float v);
 

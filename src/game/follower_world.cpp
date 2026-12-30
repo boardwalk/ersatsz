@@ -30,20 +30,15 @@ sim::PlacedSource make_place_lookup(const places::Places* places) {
 
 sim::GroundSource make_land_ground(const world::Land& land) {
     return [&land](world::Cell chunk) {
-        return sim::ChunkGround{
-            .pieces = land::make_ground_pieces(land, chunk.x, chunk.z, world::kChunkCells,
-                                               world::kChunkCells),
-            .faces = land::make_ground_faces(land, chunk.x, chunk.z, world::kChunkCells,
-                                             world::kChunkCells),
-        };
+        return land::make_ground_faces(land, chunk.x, chunk.z, world::kChunkCells,
+                                       world::kChunkCells);
     };
 }
 
 std::unique_ptr<Simulation> make_simulation(const world::Level& level, const places::Places* places,
                                             sim::Kinds kinds) {
     return std::make_unique<Simulation>(
-        level.pieces,
-        level.land && level.land->levels >= 2 ? make_land_ground(*level.land) : sim::GroundSource(),
+        level.pieces, level.land ? make_land_ground(*level.land) : sim::GroundSource(),
         make_place_lookup(places), std::move(kinds));
 }
 

@@ -1,6 +1,6 @@
 #include "places/trail.h"
 
-#include "land/land.h"
+#include "land/map_land.h"
 
 #include <algorithm>
 #include <array>
@@ -33,7 +33,8 @@ constexpr std::int32_t kGroupHeight = 16;
 constexpr std::int32_t kSightStep = 64;
 
 float get_ground_height(const world::Land& land, std::int32_t x, std::int32_t z) {
-    return static_cast<float>(land::get_height(land, x, z, land.block_size)) /
+    const land::MapLand& map = *land.map;
+    return static_cast<float>(map.get_height(x, z, land.block_size)) /
            static_cast<float>(world::kStepsPerMetre);
 }
 

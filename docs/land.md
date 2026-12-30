@@ -81,9 +81,6 @@ If a wall belongs to a kind of bed that can have a hollow, its sides are always 
 
 ## Ground for standing and drawing (`land.h`)
 
-A land is made from a map, or it is the trial land: invented hills with two mounds, a cave in each, two arches and a few loose objects.
-
-- The ground of the trial land is columns of layers, which become pieces.
-- The ground of a map is triangles, the same ones that are drawn nearby. It is a surface with nothing under it.
+The ground is triangles, the same ones that are drawn nearby. It is a surface with nothing under it.
 
 Ground is drawn in several block sizes. Each is twice as big as the last, and reaches twice as far. It is made in tiles of 16 blocks and moves by two tiles at a time, the smallest step that keeps both its outer edge and the hole in its middle on the edges of tiles. The first size reaches at least four steps: it can be off centre by one step, and must still end before the next size starts to change into its far form.

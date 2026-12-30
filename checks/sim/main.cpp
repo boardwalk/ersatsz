@@ -9,6 +9,7 @@
 #include "answer_checks.h"
 #include "assets/assets.h"
 #include "common/check.h"
+#include "common/maps.h"
 #include "common/scripts.h"
 #include "decay_checks.h"
 #include "dungeon/generator.h"
@@ -153,17 +154,17 @@ Setup make_setup(const world::Level& level) {
 }
 
 Setup make_land_setup() {
-    world::Level level = land::make_trial_level(world::Cell(6000, 0, 2000), 768, 4, 11);
+    const auto map = std::make_shared<const land::MapLand>(check::make_steep_map(true));
+    // From here the walk goes up a hillside with cliffs, over the lines between sectors.
+    const world::Cell start = check::find_highest_wall(*map) + world::Cell(0, 0, -200);
+    world::Level level = land::make_map_level(map, start, 768, 4, 11);
     const world::Land land = level.land.value_or(world::Land{});
     return {
         .level = std::move(level),
         .ground =
             [land = world::Land(land)](world::Cell chunk) {
-                return sim::ChunkGround{
-                    .pieces = land::make_ground_pieces(land, chunk.x, chunk.z, world::kChunkCells,
-                                                       world::kChunkCells),
-                    .faces = {},
-                };
+                return land::make_ground_faces(land, chunk.x, chunk.z, world::kChunkCells,
+                                               world::kChunkCells);
             },
         .nearby = {},
     };
@@ -453,7 +454,6 @@ bool check_standing_on_turned() {
                                           {0.3F, 0.1F, 0.17F}),
             .rotation = turn,
             .size = {6.0F, 1.0F, 6.0F},
-            .corner_heights = {},
         };
         const world::Position top =
             world::add_offset(slab.position, world::rotate(slab.rotation, {3.0F, 1.0F, 3.0F}));

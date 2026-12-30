@@ -163,7 +163,7 @@ def check_game_names(sources: list[str]) -> None:
 MAX_LINES = 1000
 LINE_CEILINGS = {
     "src/render/renderer.cpp": 2600,
-    "checks/world/main.cpp": 2050,
+    "checks/world/main.cpp": 1800,
     "checks/host/main.cpp": 1500,
     "build.py": 1150,
     "assets/interface/ui.luau": 1650,

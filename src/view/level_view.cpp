@@ -43,10 +43,6 @@ std::vector<std::vector<world::Cell>> choose_land_tiles(const world::Land& land,
     for (std::int32_t level = 0; level < land.levels; ++level) {
         const land::LandLevel drawn = land::get_level_area(land, level, center);
         std::vector<world::Cell>& of_level = tiles[static_cast<std::size_t>(level)];
-        if (land.levels == 1) {
-            of_level.emplace_back(drawn.x, land.center.y, drawn.z);
-            break;
-        }
         const std::int32_t tile = land::kLandTile * drawn.block_size;
         const std::int32_t hole = level > 0 ? inner.block_count * inner.block_size : 0;
         for (std::int32_t x = drawn.x; x < drawn.x + (drawn.block_count * drawn.block_size);
@@ -70,19 +66,16 @@ namespace {
 render::MeshData make_tile(const world::Land& land, const TileKey& wanted) {
     const auto level = static_cast<std::int32_t>(wanted.level);
     const land::LandLevel drawn = land::get_level_area(land, level, land.center);
-    const bool is_only_level = land.levels == 1;
     const LandPatch patch{
         .land = land,
         .x = wanted.corner.x,
         .z = wanted.corner.z,
-        .block_count = is_only_level ? drawn.block_count : land::kLandTile,
+        .block_count = land::kLandTile,
         .block_size = drawn.block_size,
         .has_far_form = level + 1 < land.levels,
-        .has_neighbours = !is_only_level,
         // With distance, hollows would open and close as the block size
         // changes.
         .has_hollows = level == 0,
-        .bottom = is_only_level ? std::optional(land.bottom) : std::nullopt,
     };
     return make_land_mesh(patch, wanted.corner);
 }
@@ -369,32 +362,15 @@ void release_land(render::Renderer& renderer, LevelMeshes& meshes) {
 
 LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& level) {
     const world::Cell origin = get_origin(level.pieces);
-    if (!level.land) {
-        const LevelMeshes::PieceGroup pieces{
-            .meshes = add_meshes(renderer, make_piece_meshes(level.pieces, origin)),
-            .place_meshes = add_meshes(renderer, make_place_meshes(level, origin)),
-            .origin = origin,
-        };
-        return {
-            .pieces = {pieces},
-            .ground_levels = {},
-            .center = {},
-            .pending = {},
-            .pool = {},
-            .views = 0,
-        };
-    }
-    const world::Land& land = *level.land;
-    const auto split = level.pieces.begin() + static_cast<std::ptrdiff_t>(land.ground_piece_count);
     const LevelMeshes::PieceGroup pieces{
-        .meshes = add_meshes(renderer, make_piece_meshes({split, level.pieces.end()}, origin)),
+        .meshes = add_meshes(renderer, make_piece_meshes(level.pieces, origin)),
         .place_meshes = add_meshes(renderer, make_place_meshes(level, origin)),
         .origin = origin,
     };
     return {
         .pieces = {pieces},
         .ground_levels = {},
-        .center = land.center,
+        .center = level.land ? level.land->center : world::Cell(),
         .pending = {},
         .pool = {},
         .views = 0,
@@ -424,9 +400,7 @@ void rebuild_land(render::Renderer& renderer, const world::Level& level,
         for (std::size_t level_index = 0; level_index < meshes->ground_levels.size();
              ++level_index) {
             const LevelMeshes::GroundLevel& ground = meshes->ground_levels[level_index];
-            const std::int32_t width = land.levels == 1
-                                           ? ground.area.block_count * ground.area.block_size
-                                           : land::kLandTile * ground.area.block_size;
+            const std::int32_t width = land::kLandTile * ground.area.block_size;
             for (const LevelMeshes::Tile& tile : ground.tiles) {
                 const world::Area covered{
                     .low = {tile.corner.x, tile.corner.z},
@@ -448,7 +422,7 @@ void rebuild_land(render::Renderer& renderer, const world::Level& level,
 
 void update_land(render::Renderer& renderer, const world::Level& level, LevelMeshes& meshes,
                  world::Cell focus, bool immediately) {
-    if (!level.land || level.land->levels < 2) {
+    if (!level.land) {
         return;
     }
     const world::Land& land = *level.land;

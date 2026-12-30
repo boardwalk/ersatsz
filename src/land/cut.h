@@ -5,6 +5,7 @@
 #include "world/pieces.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -16,16 +17,10 @@ namespace land {
 // north-west, north-east, south-west, south-east.
 struct LandSquare {
     std::array<const MapLand::Ground*, 4> corners{};
+    // Of the smooth ground over two blocks. Says how far in a hollow reaches.
     std::array<std::int64_t, 4> rise{};
     std::int32_t block_size = 0;
 };
-
-// The rise of the smooth ground over two blocks, which says how far in a
-// hollow reaches.
-[[nodiscard]] std::int64_t compute_bed_rise(const MapLand::Ground& west,
-                                            const MapLand::Ground& east,
-                                            const MapLand::Ground& north,
-                                            const MapLand::Ground& south);
 
 // A square with no wall or hollow is one slope.
 [[nodiscard]] bool should_cut(const LandSquare& square, bool hollows);
@@ -74,6 +69,19 @@ struct CutWall {
     // The split keeps its sides the same as those of whatever it meets.
     std::array<std::int32_t, 2> split{};
 };
+
+// A wall's corners in order round its edge, counter-clockwise from the front. Its triangles
+// fan out from the corner `from`, which is where the wall is split, if it is.
+struct WallCorner {
+    std::size_t end = 0;
+    std::int32_t height = 0;
+    bool is_high = false;
+};
+struct WallOutline {
+    std::vector<WallCorner> corners;
+    std::size_t from = 0;
+};
+[[nodiscard]] WallOutline make_wall_outline(const CutWall& wall);
 
 struct CutSquare {
     std::vector<BedEdge> edges;

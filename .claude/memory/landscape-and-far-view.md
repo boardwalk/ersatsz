@@ -67,3 +67,5 @@ Discussion started 2026-12-12 after the enclosed dungeon was committed. The goal
 **Mine, proposed, not confirmed when written:** an octree of cubes on the sector grid in place of the quadtree, where a cube holds a stand-in surface only if the surface passes through it; the far view built against one question, "how solid is this point at this scale"; the curve applied only in the picture, with the world flat in data and simulation; the open choice between ground made of placed pieces and ground as its own flowing surface with pieces set into it (I leaned to the second). Earlier the user said "we do plan on having a real flowing landscape mesh". Check the conversation for their answers before building.
 
 **How to apply:** do not propose heightfield terrain. Keep [[geometry-constraints]] in mind: nothing pairwise, nothing tied to the cell size. Collision at the finest level must stay bit-exact across machines ([[sim-architecture]]).
+
+2026-12-29: the made-up (trial) land, `Shape::Ground` and its mesh maker were removed. All land is a map's now, whose hills stay wanted ([[game-first]]).

@@ -20,18 +20,13 @@ class MapLand;
 namespace world {
 
 struct Land {
-    // If the land has a map, this is only where the level starts.
+    // The middle of the land at the start.
     Cell center;
-    // Null for generated land.
     std::shared_ptr<const land::MapLand> map;
-    // The level's own ground goes this many cells from the center, in blocks
-    // of `block_size` cells.
+    // The smallest blocks go this many cells from the viewer, and have `block_size` cells.
     std::int32_t reach = 0;
     std::int32_t block_size = 0;
     std::int32_t levels = 0; // the number of block sizes that it is drawn in
-    // The first pieces of the level are its ground, down to `bottom`.
-    std::size_t ground_piece_count = 0;
-    std::int32_t bottom = 0;
     // The surface is left out inside these, so that ways underground can be cut.
     std::vector<Area> holes;
 };

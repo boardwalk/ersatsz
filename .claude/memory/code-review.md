@@ -40,3 +40,7 @@ Of the 309 tidy-ups, the user wanted only the dead code deleted (2026-12-29), th
 **The user's view of who to protect (2026-12-29):** wary of complexity that only protects the game from itself. Open which modes ship: local play, an official server, servers run by players. Fixes that protect a server are wanted in any case. Those that only protect a client from its server (CLIENT-1, not ticked) wait until players may run servers, which would need a review of its own.
 
 **Rejected by the user:** SIM-19 (2026-12-29), taken out of the document; see [[keep-physics-open]]. It is still in `items.json`, so do not bring it back from there.
+
+Later on 2026-12-29 the user asked for whatever in the review makes the code smaller, "appropriately shared code", and it was built: HOST-33, 37, 41, VIEW-6, 8 (walls and squares), 10, DRAW-24, 25, LAND-3, 14, BUILD-28, 30, CLIENT-54, 55, 56 (without moving the replay), CHECK-25, UI-27, BASE-12. Left out: VIEW-9, since only two mesh makers remain. LAND-15 (rivers and lakes) and HOST-38 (only the outside of distant places) were offered as separate decisions and not chosen.
+
+**How to apply:** the user likes changes that end up as net less code; say how many lines a cleanup really saved.

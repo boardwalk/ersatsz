@@ -32,7 +32,6 @@ struct Recipe {
 };
 
 [[nodiscard]] Recipe make_generated_dungeon_recipe(std::string kind, std::uint64_t seed);
-[[nodiscard]] Recipe make_trial_land_recipe(int levels);
 [[nodiscard]] Recipe make_world_recipe(bool level, world::Cell start, int block, int levels);
 
 // Returns nothing if the recipe is invalid or the map cannot be read.

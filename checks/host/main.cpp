@@ -1130,10 +1130,8 @@ void check_recipes() {
         return recipe;
     };
     expect(made(game::make_generated_dungeon_recipe("hall", 3)) &&
-               !made(game::make_generated_dungeon_recipe("palace", 3)) &&
-               !made(game::make_trial_land_recipe(0)) &&
-               !made(game::make_trial_land_recipe(100'000)),
-           "an unknown kind of dungeon, or land of an unsupported size, is refused");
+               !made(game::make_generated_dungeon_recipe("palace", 3)),
+           "an unknown kind of dungeon is refused");
     expect(!made(world(0, 0, 11)) && !made(world(0, -4, 11)) && !made(world(0, 1'000'000, 11)) &&
                !made(world(0, 4, 0)) && !made(world(1'099'511'627'776, 4, 11)),
            "land with blocks of size zero, or with an impossible position, is refused");

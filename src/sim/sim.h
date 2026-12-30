@@ -37,14 +37,9 @@ constexpr float kFallDepth = 12.0F;
 // Ground is made this many 16 m chunks each way around a character.
 constexpr std::int32_t kGroundChunks = 2;
 
-struct ChunkGround {
-    std::vector<world::Piece> pieces;
-    land::LandFaces faces;
-};
-
 // Makes the ground of a chunk, given its lowest cell. Must always return the
 // same ground for the same chunk.
-using GroundSource = std::function<ChunkGround(world::Cell chunk)>;
+using GroundSource = std::function<land::LandFaces(world::Cell chunk)>;
 
 // Group ids are unique, and a group's pieces never change.
 struct PlacedPieces {

@@ -836,14 +836,6 @@ private:
 
 } // namespace
 
-std::int64_t compute_bed_rise(const MapLand::Ground& west, const MapLand::Ground& east,
-                              const MapLand::Ground& north, const MapLand::Ground& south) {
-    const std::int64_t along = std::abs(east.bed_smooth - west.bed_smooth);
-    const std::int64_t across = std::abs(south.bed_smooth - north.bed_smooth);
-    // Close enough to the length of the slope.
-    return std::max(along, across) + ((3 * std::min(along, across)) / 8);
-}
-
 bool should_cut(const LandSquare& square, bool hollows) {
     const MapLand::Ground& first = *square.corners[0];
     if (!first.has_beds) {
@@ -926,6 +918,31 @@ std::optional<CutHeights> find_heights(const CutPart& part, float x, float z) {
     return std::nullopt;
 }
 
+WallOutline make_wall_outline(const CutWall& wall) {
+    WallOutline outline;
+    std::vector<WallCorner>& corners = outline.corners;
+    const auto add_split = [&](std::size_t end) {
+        if (wall.split.at(end) != wall.low.at(end)) {
+            outline.from = corners.size();
+            corners.emplace_back(end, wall.split.at(end), false);
+        }
+    };
+    corners.emplace_back(0, wall.low[0], false);
+    corners.emplace_back(1, wall.low[1], false);
+    add_split(1);
+    corners.emplace_back(1, wall.high[1], true);
+    corners.emplace_back(0, wall.high[0], true);
+    add_split(0);
+    // As built it faces right of the line from its first end to its second.
+    if ((static_cast<float>(wall.z[0] - wall.z[1]) * wall.out_x) +
+            (static_cast<float>(wall.x[1] - wall.x[0]) * wall.out_z) <
+        0.0F) {
+        std::ranges::reverse(corners);
+        outline.from = corners.size() - 1 - outline.from;
+    }
+    return outline;
+}
+
 LandSquares::LandSquares(const MapLand& land, std::int32_t x, std::int32_t z, std::int32_t wide,
                          std::int32_t deep, std::int32_t block)
     : deep_(deep), block_(block) {
@@ -949,9 +966,12 @@ LandSquare LandSquares::make_square(std::int32_t i, std::int32_t j, bool hollows
         const std::int32_t at_j = j + static_cast<std::int32_t>(corner / 2);
         square.corners.at(corner) = &get_ground(at_i, at_j);
         if (hollows) {
-            square.rise.at(corner) =
-                compute_bed_rise(get_ground(at_i - 1, at_j), get_ground(at_i + 1, at_j),
-                                 get_ground(at_i, at_j - 1), get_ground(at_i, at_j + 1));
+            const std::int64_t along = std::abs(get_ground(at_i + 1, at_j).bed_smooth -
+                                                get_ground(at_i - 1, at_j).bed_smooth);
+            const std::int64_t across = std::abs(get_ground(at_i, at_j + 1).bed_smooth -
+                                                 get_ground(at_i, at_j - 1).bed_smooth);
+            // Close enough to the length of the slope.
+            square.rise.at(corner) = std::max(along, across) + ((3 * std::min(along, across)) / 8);
         }
     }
     return square;

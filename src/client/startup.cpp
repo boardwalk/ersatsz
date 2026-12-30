@@ -69,7 +69,7 @@ bool parse_size(const std::string& text, render::Extent& size) {
 bool parse_scene(std::string_view value, Options& options) {
     const std::size_t colon = value.find(':');
     options.scene = value.substr(0, colon);
-    constexpr std::array<std::string_view, 4> kScenes = {"world", "menu", "made", "land"};
+    constexpr std::array<std::string_view, 3> kScenes = {"world", "menu", "made"};
     if (!std::ranges::contains(kScenes, options.scene)) {
         return false;
     }
@@ -302,20 +302,17 @@ JoinSetup make_join_setup(const Options& options) {
 std::unique_ptr<session::Server>
 create_host(const Options& options, const std::optional<std::filesystem::path>& save_folder,
             bool* already_open) {
-    const int levels = static_cast<int>(std::lround(kLandLevels.get()));
     std::unique_ptr<session::Server> host;
     if (options.scene == "made") {
         host = create_level_host(
             game::make_generated_dungeon_recipe(get_dungeon_kind(options), options.seed),
             has_bot(options));
-    } else if (options.scene == "land") {
-        host = create_level_host(game::make_trial_land_recipe(levels), false);
     } else {
         host = create_world_host(
             {
                 .map = get_map_path(),
                 .save_folder = save_folder,
-                .levels = levels,
+                .levels = static_cast<int>(std::lround(kLandLevels.get())),
                 .start = get_world_start(options),
                 .flat = !options.map_land,
             },
