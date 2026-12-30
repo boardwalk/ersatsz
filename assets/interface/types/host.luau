@@ -18,6 +18,7 @@ export type LocalPlayer = {
     top: number,
     width: number,
     height: number,
+    has_device: boolean,
 }
 export type Menu = {
     told: string,

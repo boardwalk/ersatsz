@@ -21,6 +21,8 @@ local current: host.Joining = {
 local said = false
 -- True on a new page until something on it can be selected.
 local wants_focus = false
+-- True once a login has failed.
+local retries_password = false
 local name = ""
 local password = ""
 local shows_password = false
@@ -136,6 +138,7 @@ local function make_login_page(): { ui.Node }
                 on_edit = function(text: string)
                     password = text
                 end,
+                on_enter = send_login,
             })
         ),
         ui.checkbox({
@@ -230,6 +233,7 @@ local function make_name_page(): { ui.Node }
                 on_edit = function(text: string)
                     called = text
                 end,
+                on_enter = create_character,
             })
         ),
         ui.row({
@@ -303,6 +307,9 @@ function panel.update(joining: host.Joining?)
     if not said or not ui.is_equal(joining, current) then
         said = true
         turned = current.page ~= joining.page
+        if current.busy and not joining.busy and not turned and joining.page == "login" then
+            retries_password = true
+        end
         if turned and joining.page == "login" then
             name = joining.name
             password = ""
@@ -329,7 +336,11 @@ function panel.update(joining: host.Joining?)
     if wants_focus and not current.busy then
         wants_focus = false
         window:focus_first()
+    elseif retries_password then
+        -- The login was refused, and the password is what most people got wrong.
+        window:focus_first("password")
     end
+    retries_password = false
 end
 
 return panel

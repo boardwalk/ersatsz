@@ -44,6 +44,11 @@ public:
         return std::nullopt;
     }
 
+    // For the player, or empty while there is a connection.
+    [[nodiscard]] virtual std::string get_loss_reason() const {
+        return {};
+    }
+
     // Other machines need the host to keep time.
     [[nodiscard]] virtual bool can_slow_down() const {
         return false;

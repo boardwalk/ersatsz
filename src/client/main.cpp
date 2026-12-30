@@ -321,8 +321,8 @@ timing::Duration wait_for_frame_rate(SDL_Window* window, timing::Time& began) {
     const timing::Time start = timing::get_time();
     const float max_rate = client::kMaxFrameRate.get();
     double period = max_rate > 0.0F ? 1000.0 / static_cast<double>(max_rate) : 0.0;
-    // Nothing is drawn while minimised, so the screen does not hold frames back.
-    if (client::is_minimised(window)) {
+    // Nothing is drawn while it cannot be seen, so the screen does not hold frames back.
+    if (client::is_hidden(window)) {
         constexpr double kUsualPeriod = 1000.0 / 60.0;
         period = std::max({period, client::get_display_period(window), kUsualPeriod});
     }
@@ -652,14 +652,15 @@ struct PlayContext {
     Uint64& frame;
 };
 
-// Shows the menu until a choice works out. Returns nothing if the player
+// Shows the menu until a choice works out, at first with a message. Returns nothing if the player
 // quits. `good` is false if drawing failed.
 std::unique_ptr<client::Stage>
 choose_stage_from_menu(const PlayContext& context,
                        const std::optional<std::filesystem::path>& save_folder,
-                       const Session& session, bool& good) {
+                       const Session& session, const std::string& message, bool& good) {
     const std::unique_ptr<client::MenuStage> menu =
         client::make_menu_stage(context.renderer, client::make_join_setup(context.options));
+    menu->show_error(message);
     std::unique_ptr<client::Stage> stage;
     while (!stage) {
         // The menu is not recorded.
@@ -687,12 +688,13 @@ bool play_from_menu(const PlayContext& context,
     session.from_menu = true;
     bool good = true;
     bool return_to_menu = true;
+    std::string message;
     while (good && return_to_menu) {
         session.recorder = nullptr;
         // No stage is left that has any.
         context.renderer.remove_all_meshes();
         const std::unique_ptr<client::Stage> stage =
-            choose_stage_from_menu(context, save_folder, session, good);
+            choose_stage_from_menu(context, save_folder, session, message, good);
         if (!stage) {
             break;
         }
@@ -701,6 +703,7 @@ bool play_from_menu(const PlayContext& context,
         good = play_stage(context.options, context.renderer, *stage, context.window, context.timer,
                           context.frame, session, requests);
         return_to_menu = !requests.quit && (requests.leave || stage->is_finished());
+        message = stage->get_end_reason();
     }
     return good;
 }
@@ -735,6 +738,9 @@ std::optional<std::filesystem::path> start_log(const client::Options& options) {
 int run(const client::Options& options) {
     std::optional<client::Recording> replay;
     if (!read_replay(options, replay)) {
+        return 1;
+    }
+    if (client::is_save_folder_missing(options)) {
         return 1;
     }
     settings::load(client::get_config_path(options, options.settings, "settings.luau"));
@@ -795,6 +801,10 @@ int run(const client::Options& options) {
         start_recording(options, *stage, recorder, session);
         client::WindowRequests requests;
         good = play_stage(options, *renderer, *stage, window, timer, frame, session, requests);
+        if (const std::string reason = stage->get_end_reason(); !reason.empty()) {
+            logging::log_error(kLog, "{}", reason);
+            good = false;
+        }
         if (good && stage->has_diverged()) {
             logging::log_error(kLog,
                                "the replay differs from the recording: it was made by another "

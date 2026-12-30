@@ -79,6 +79,10 @@ public:
     [[nodiscard]] virtual bool is_finished() const {
         return false;
     }
+    // For the player, or empty if they ended it themselves.
+    [[nodiscard]] virtual std::string get_end_reason() const {
+        return {};
+    }
 
     // Returns what was recorded since the last call.
     [[nodiscard]] virtual std::optional<std::string> take_tape() {

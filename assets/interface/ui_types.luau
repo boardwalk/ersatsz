@@ -258,6 +258,8 @@ export type FieldProps = {
     color: Color?,
     on_commit: ((string) -> ())?,
     on_edit: ((string) -> ())?,
+    -- Runs on Return, after the text is committed. Without it, Return goes on to the next.
+    on_enter: (() -> ())?,
     secret: boolean?,
     select_all: boolean?,
     label: string?,

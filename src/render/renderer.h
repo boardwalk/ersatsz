@@ -43,6 +43,8 @@ struct Window {
     // Returns null on failure.
     std::function<VkSurfaceKHR_T*(VkInstance_T*)> create_surface;
     std::function<Extent()> get_size;
+    // While this is true, nothing is drawn after the first picture.
+    std::function<bool()> is_hidden;
     // Called every frame. Optional: without it there is no HDR.
     std::function<Hdr()> get_hdr;
 };

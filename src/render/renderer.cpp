@@ -536,7 +536,7 @@ public:
         if (options_.window) {
             const SwapchainState fit = update_swapchain(*options_.window);
             if (fit != SwapchainState::Ready) {
-                return fit == SwapchainState::Minimised;
+                return fit == SwapchainState::Hidden;
             }
         }
         if (!update_panes(picture.panes, picture.render_scale) || !upload_meshes()) {
@@ -2097,14 +2097,16 @@ private:
         return true;
     }
 
-    // Nothing can be drawn while the window is minimised. If this failed,
+    // Nothing is drawn while the window cannot be seen. If this failed,
     // get_error() has the reason.
-    enum class SwapchainState : std::uint8_t { Ready, Minimised, Failed };
+    enum class SwapchainState : std::uint8_t { Ready, Hidden, Failed };
 
     SwapchainState update_swapchain(const Window& window) {
         const Extent size = window.get_size();
-        if (size.width == 0 || size.height == 0) {
-            return SwapchainState::Minimised;
+        // Some systems only show a window once it has a picture.
+        const bool is_hidden = has_presented_ && window.is_hidden();
+        if (is_hidden || size.width == 0 || size.height == 0) {
+            return SwapchainState::Hidden;
         }
         if (window.get_hdr) {
             update_hdr(window.get_hdr());
@@ -2115,7 +2117,7 @@ private:
         }
         // The window may have been minimised since the events were read.
         if (is_surface_empty()) {
-            return SwapchainState::Minimised;
+            return SwapchainState::Hidden;
         }
         return resize(size) ? SwapchainState::Ready : SwapchainState::Failed;
     }
@@ -2720,6 +2722,7 @@ private:
         } else if (presented != VK_SUCCESS) {
             return fail("vkQueuePresentKHR", presented);
         }
+        has_presented_ = true;
         return true;
     }
 
@@ -2812,6 +2815,7 @@ private:
 
     bool has_frame_ = false;
     bool needs_swapchain_ = false;
+    bool has_presented_ = false;
     float sharpening_ = 0.0F;
     WaitTimes wait_times_;
 };

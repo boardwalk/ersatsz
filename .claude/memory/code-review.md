@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: The review of all code on 2026-12-28, its checklist in a private Claude Doc with ticks, how its items are numbered, and where the evidence lies
+description: Closed 2026-12-29. The review of all code on 2026-12-28, its checklist in a private Claude Doc with ticks, how its items are numbered, and where the evidence lies
 metadata:
   type: project
 ---
@@ -30,6 +30,10 @@ Later the same day NET-29, by compressing a large message as a whole before it i
 2026-12-29, the simulation half of the Simulation and scripts tab: SIM-4 to SIM-14, SIM-16, SIM-18, SIM-21 to SIM-23, and SCRIPT-6 (the user: "standing on the head of a baddie is fine"). SIM-6 as written made characters in exactly the same place slide off together at 44 m/s, so those now ignore each other until one steps away. Not ticked: SIM-15, SIM-17, SIM-20, SCRIPT-3, SCRIPT-9.
 
 2026-12-29, the scripts half of that tab: SCRIPT-2, 4, 5, 7, 8, 10 to 13, 16 and 17. Asked by the user in comments, one scheduling mechanism for kinds that wait (SCRIPT-12), and no cost for finding scripts that never end (SCRIPT-14: "I don't really want to pay anything for this"). SCRIPT-14 is built as they proposed, as a watchdog on a thread (`src/script/watchdog.h`), with no measurable cost. For scheduling, a waiting object costs 0.1 to 0.3 microseconds a tick (measured 2026-12-29), so the user agreed to small shared Luau functions and nothing in the engine: `made.is_next_due` (SCRIPT-15) and `timing.is_time_for`, built the same day. An engine mechanism would pay off only with thousands of waiting objects near players.
+
+2026-12-29, the last fixes: the Host items that the user ticked (HOST-2 to 6, 9, 11 to 14, 19, 21 to 29), then CLIENT-3, 5, 7, 8, 10, 13, UI-1 to 4, UI-6 and BUILD-6. The user on saving: once a minute is enough, not at every place someone enters.
+
+**Closed 2026-12-29, agreed with the user:** there was too much of it, and a new review would always find more. All that is not done was dropped on purpose and not moved to issues.md. Do not bring items back from the document or `items.json` unless the user asks.
 
 **The user's view of who to protect (2026-12-29):** wary of complexity that only protects the game from itself. Open which modes ship: local play, an official server, servers run by players. Fixes that protect a server are wanted in any case. Those that only protect a client from its server (CLIENT-1, not ticked) wait until players may run servers, which would need a review of its own.
 

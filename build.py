@@ -98,6 +98,7 @@ from tools.library_builds import (
     build_sdl,
     make_password_words,
 )
+from tools.package_check import check_package
 from tools.toolchain import (
     MACOS_OLDEST,
     Toolchain,
@@ -924,6 +925,8 @@ def run_package_command(args: argparse.Namespace) -> None:
                     entry.size = len(what)
                     tar.addfile(entry, io.BytesIO(what))
     print(f"wrote {archive.relative_to(ROOT)}")
+    if target == get_host_target():
+        check_package(archive)
 
 
 def make_mac_app(files: dict[str, Path | bytes], archive: Path) -> None:

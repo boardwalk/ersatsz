@@ -335,6 +335,28 @@ local function check_widgets()
     ui.handle_event({ kind = "text", text = ".8" })
     ui.handle_event({ kind = "key_down", name = "return" })
     expect(said.number == "3.8", "typing replaces the text of a field that selects all of it")
+
+    local entered = 0
+    local form = ui.window({ x = 0, y = 400, title = "Form", view = function()
+        return ui.column({
+            ui.field({ key = "first" }),
+            ui.field({ key = "second", on_enter = function()
+                entered += 1
+            end }),
+        })
+    end })
+    form:open()
+    form:focus_first("first")
+    ui.handle_event({ kind = "key_down", name = "return" })
+    expect(entered == 0 and ui.get_typed() == form.tree.children[2], "Return goes on to the next field")
+    ui.handle_event({ kind = "key_down", name = "return", repeated = true })
+    expect(entered == 0, "a key that repeats does not count as Return")
+    ui.handle_event({ kind = "key_down", name = "return" })
+    expect(entered == 1 and ui.get_typed() == nil, "Return in the last field sends the form")
+    form:move(5000, 5000)
+    local left, top = form:get_box()
+    expect(left < 5000 and top < 5000, "a window stays in reach")
+    form:close()
     number:close()
 
     local off = get_child(5)

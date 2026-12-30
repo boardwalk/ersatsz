@@ -139,10 +139,6 @@ public:
         if (seat == nullptr) {
             return;
         }
-        if (event.type == SDL_EVENT_GAMEPAD_REMOVED && seats_.size() > 1) {
-            ask_to_leave(*seat);
-            return;
-        }
         seat->handle_event(event);
         if (event.type == SDL_EVENT_GAMEPAD_REMOVED && seat->get_device() == device) {
             seat->set_device(std::nullopt);
@@ -170,6 +166,7 @@ public:
                     .top = static_cast<double>(pane.top),
                     .width = static_cast<double>(pane.width),
                     .height = static_cast<double>(pane.height),
+                    .has_device = seats_.size() == 1 || seat->get_device().has_value(),
                 });
             }
         }
@@ -240,7 +237,10 @@ public:
     }
 
     [[nodiscard]] bool is_finished() const override {
-        return joining_.is_finished();
+        return joining_.is_finished() || !get_end_reason().empty();
+    }
+    [[nodiscard]] std::string get_end_reason() const override {
+        return state_.connection->get_loss_reason();
     }
 
     [[nodiscard]] std::optional<std::string> take_tape() override {

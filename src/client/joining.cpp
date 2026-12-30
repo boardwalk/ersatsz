@@ -281,7 +281,8 @@ template <typename Done> bool Joining::run_ticks_until(Done done) {
     constexpr double kMaxSeconds = 10.0;
     const std::uint64_t most = state_.connection->get_tick_rate().convert_to_ticks(kMaxSeconds);
     process_messages_(false);
-    for (std::uint64_t tick = 0; tick < most && !done(); ++tick) {
+    for (std::uint64_t tick = 0;
+         tick < most && !done() && state_.connection->get_loss_reason().empty(); ++tick) {
         state_.connection->run_tick({}, {});
         state_.connection->wait_for_tick();
         process_messages_(false);

@@ -127,4 +127,4 @@ In menus, the D-pad or the left stick moves, the bottom face button selects and 
 
 Screenshots are saved to `screenshots` in the user's folder.
 
-Several people can play on one screen. The first can use the keyboard and every gamepad. To add another, choose Add a player in the menu and press something on the device they will use. Unplugging a player's gamepad makes them leave.
+Several people can play on one screen. The first can use the keyboard and every gamepad. To add another, choose Add a player in the menu and press something on the device they will use. A player whose gamepad goes away stays in the game, and gets the next gamepad on which somebody presses a button.

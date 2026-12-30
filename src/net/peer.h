@@ -133,6 +133,9 @@ public:
         return host_key_;
     }
     // The server left, or was silent for too long.
+    [[nodiscard]] bool has_server_left() const {
+        return connection_ && connection_->has_peer_left();
+    }
     [[nodiscard]] bool is_gone() const {
         return gone_;
     }

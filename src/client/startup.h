@@ -63,6 +63,8 @@ struct Options {
 [[nodiscard]] std::string get_map_path();
 
 // Returns nothing if the world is not to be saved.
+// Logs the reason if the world should be saved and there is no folder for it.
+[[nodiscard]] bool is_save_folder_missing(const Options& options);
 [[nodiscard]] std::optional<std::filesystem::path> get_save_folder(const Options& options);
 
 // `path` is the one given at startup, if any. A headless run uses none by

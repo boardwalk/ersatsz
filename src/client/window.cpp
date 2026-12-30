@@ -88,7 +88,7 @@ render::Window describe_window(SDL_Window* window) {
     };
     described.get_size = [window] -> render::Extent {
         // Windows keeps telling the last size.
-        if (is_minimised(window)) {
+        if ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0) {
             return {.width = 0, .height = 0};
         }
         int width = 0;
@@ -99,6 +99,7 @@ render::Window describe_window(SDL_Window* window) {
             .height = static_cast<std::uint32_t>(height),
         };
     };
+    described.is_hidden = [window] { return is_hidden(window); };
     described.get_hdr = [window] -> render::Hdr {
         const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
         if (!kHdr.get() ||
@@ -122,8 +123,12 @@ bool WindowControls::handle_event(interface::Host* host, const Stage& stage, con
     }
     DeviceState& state = devices_[*from];
     state.last_event = event;
+    // No menu uses Alt, and Alt with Return must not count as Return.
+    const bool is_with_alt =
+        event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_ALT) != 0;
     const bool taken =
-        handle_presses(host, stage, state, state.menu_player.handle(event), requests) ||
+        (!is_with_alt &&
+         handle_presses(host, stage, state, state.menu_player.handle(event), requests)) ||
         handle_presses(host, stage, state, state.player.handle(event), requests);
     if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
         devices_.erase(*from);
@@ -251,8 +256,10 @@ double get_display_period(SDL_Window* window) {
                : 0.0;
 }
 
-bool is_minimised(SDL_Window* window) {
-    return window != nullptr && (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0;
+bool is_hidden(SDL_Window* window) {
+    constexpr SDL_WindowFlags kHidden =
+        SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED;
+    return window != nullptr && (SDL_GetWindowFlags(window) & kHidden) != 0;
 }
 
 bool is_fullscreen(SDL_Window* window) {

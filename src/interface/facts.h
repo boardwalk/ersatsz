@@ -222,6 +222,8 @@ struct LocalPlayer {
     double top = 0.0;
     double width = 1.0;
     double height = 1.0;
+    // False once their gamepad has gone. The next one that is used is theirs.
+    bool has_device = true;
 };
 template <typename Fields> void describe(Fields& fields, LocalPlayer& player) {
     fields("character", player.character);
@@ -229,6 +231,7 @@ template <typename Fields> void describe(Fields& fields, LocalPlayer& player) {
     fields("top", player.top);
     fields("width", player.width);
     fields("height", player.height);
+    fields("has_device", player.has_device);
 }
 
 // Optional parts are only there while they are being shown. `frame` is the

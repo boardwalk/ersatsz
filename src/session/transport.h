@@ -81,6 +81,10 @@ public:
     [[nodiscard]] net::Refusal get_refusal() const {
         return client_.get_refusal();
     }
+    // True if it said goodbye, as when it stops.
+    [[nodiscard]] bool has_server_left() const {
+        return client_.has_server_left();
+    }
     [[nodiscard]] bool has_timed_out() const {
         return client_.is_gone();
     }

@@ -117,6 +117,11 @@ void check_names() {
                is_button("key:keypad_plus", SDL_SCANCODE_KP_PLUS) &&
                is_button("key:f12", SDL_SCANCODE_F12),
            "keys have SDL's names, except for signs that have names of their own");
+    // SDL renames these on some systems once a window is open.
+    expect(is_button("key:left_alt", SDL_SCANCODE_LALT) &&
+               is_button("key:right_gui", SDL_SCANCODE_RGUI) &&
+               is_button("key:application", SDL_SCANCODE_APPLICATION),
+           "keys that SDL renames keep their names");
     expect(
         is_button("pad:south", bindings::get_pad_button(SDL_GAMEPAD_BUTTON_SOUTH)) &&
             is_button("pad:l3", bindings::get_pad_button(SDL_GAMEPAD_BUTTON_LEFT_STICK)) &&
@@ -223,6 +228,31 @@ void check_devices() {
     expect(presses.size() == 1 && presses.front().count == 2 && presses.front().amount == 2.0F &&
                player.handle(make_wheel_event(-1.0F, -1)).empty(),
            "a wheel is a press for each notch, and each direction is separate");
+    expect(player.is_held(kNear), "a notch of the wheel holds its action until the next tick");
+    player.finish_tick();
+    expect(!player.is_held(kNear), "a notch of the wheel is over after the tick");
+}
+
+// A player who is alone gets the events of every gamepad.
+void check_two_gamepads() {
+    bindings::Player player;
+    player.set_layers({&kPlaying});
+    const auto send = [&](SDL_Event event, SDL_JoystickID pad) {
+        event.gdevice.which = pad;
+        player.handle(event);
+    };
+    send(make_axis_event(SDL_GAMEPAD_AXIS_LEFTX, 1.0F), 1);
+    send(make_button_event(SDL_GAMEPAD_BUTTON_SOUTH, true), 1);
+    send(make_axis_event(SDL_GAMEPAD_AXIS_LEFTX, 0.004F), 2);
+    expect(player.get_push(kMove).x > 0.99F, "a gamepad that trembles does not stop another");
+    send(make_button_event(SDL_GAMEPAD_BUTTON_SOUTH, false), 2);
+    send(SDL_Event{.type = SDL_EVENT_GAMEPAD_REMOVED}, 2);
+    player.finish_tick();
+    expect(player.is_held(kJump) && player.get_push(kMove).x > 0.99F,
+           "a gamepad that goes away takes nothing from another");
+    send(SDL_Event{.type = SDL_EVENT_GAMEPAD_REMOVED}, 1);
+    expect(!player.is_held(kJump) && player.get_push(kMove).x == 0.0F,
+           "a gamepad that goes away lets go of its own buttons and sticks");
 }
 
 void check_layers() {
@@ -390,6 +420,7 @@ int run() {
     }
     check_names();
     check_devices();
+    check_two_gamepads();
     check_layers();
     check_combined_bindings();
     check_menu_pad();

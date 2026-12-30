@@ -111,6 +111,10 @@ local function make_choices_page(): { ui.Node }
     }
 end
 
+local function start_server()
+    host.request({ what = "host_server", address = where })
+end
+
 local function make_host_page(): { ui.Node }
     return {
         make_field_row(
@@ -121,6 +125,7 @@ local function make_host_page(): { ui.Node }
                 on_edit = function(text: string)
                     where = text
                 end,
+                on_enter = start_server,
             })
         ),
         ui.row({
@@ -129,9 +134,7 @@ local function make_host_page(): { ui.Node }
             ui.button({
                 "Host",
                 key = "go",
-                on_click = function()
-                    host.request({ what = "host_server", address = where })
-                end,
+                on_click = start_server,
             }),
             make_back_button(),
         }),
@@ -159,6 +162,7 @@ local function make_connect_page(): { ui.Node }
                 on_edit = function(text: string)
                     address = text
                 end,
+                on_enter = connect,
             })
         ),
         ui.row({

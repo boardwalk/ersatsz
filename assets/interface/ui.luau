@@ -743,6 +743,7 @@ function ui.field(props: FieldProps?): Node
     node.secret = if props then props.secret else nil
     local on_commit = if props then props.on_commit else nil
     local on_edit = if props then props.on_edit else nil
+    local on_enter = if props then props.on_enter else nil
     -- Runs while the field is typed in.
     local function set_text(text: string, cursor: number)
         node.state.edit, node.state.cursor = text, cursor
@@ -806,8 +807,13 @@ function ui.field(props: FieldProps?): Node
             state.cursor = #text
         elseif e.name == "tab" then
             focus_next(node, if e.shift then -1 else 1)
-        elseif e.name == "return" or e.name == "keypad_enter" then
-            set_focus(nil)
+        elseif (e.name == "return" or e.name == "keypad_enter") and not e.repeated then
+            if on_enter then
+                set_focus(nil)
+                on_enter()
+            else
+                focus_next(node, 1)
+            end
         end
         return true
     end
@@ -912,6 +918,11 @@ local function update_layout(self: Window)
         local margin = self.margin or theme.margin
         x = margin + (picture_width - 2 * margin - w) * anchor[1]
         y = margin + (picture_height - 2 * margin - h) * anchor[2]
+    end
+    -- One that was dragged must stay in reach when the picture gets smaller.
+    if given_x ~= nil and self.title then
+        x = math.clamp(x, math.min(40 - w, 0), math.max(picture_width - 40, 0))
+        y = math.clamp(y, 0, math.max(0, picture_height - title))
     end
     self.box_x, self.box_y = math.round(x), math.round(y)
     self.box_w, self.box_h = math.round(w), math.round(h)
@@ -1281,7 +1292,9 @@ end
 
 focus_next = function(node: Node, step: number)
     for _, win in open do
-        if table.find(collect_inputs(win.tree), node) then
+        local inputs = collect_inputs(win.tree)
+        -- With nowhere to go, the field is left, so that its text is committed.
+        if #inputs > 1 and table.find(inputs, node) then
             move_focus(win, step)
             return
         end
@@ -1425,10 +1438,7 @@ end
 local function handle_drag(holding: Held, e: host.MouseMove)
     local node = holding.node
     if holding.drag then
-        local win = holding.win
-        local x = math.clamp(e.x - holding.dx, 40 - win.box_w, picture_width - 40)
-        local y = math.clamp(e.y - holding.dy, 0, math.max(0, picture_height - win:get_title_height()))
-        win:move(x, y)
+        holding.win:move(e.x - holding.dx, e.y - holding.dy)
     elseif node and holding.bar then
         scroll_to_thumb(holding.win, node, e.y - holding.dy)
     elseif node then

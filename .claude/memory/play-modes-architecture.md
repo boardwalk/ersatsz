@@ -277,7 +277,8 @@ devices and the character select.**
   gives the stage as `Stage::request` and records in the frame
   (`RecordedFrame::requests`): `join N` (0 a new character) and
   `stay_out`. Holding Backspace or a gamepad's back button a second, or
-  unplugging the gamepad, leaves; the last player cannot.
+  (until 2026-12-29) unplugging the gamepad, leaves; the last player cannot.
+  Now a player without a gamepad stays, and gets the next one that is used.
 - `assets/interface/join_panel.luau` is the window; `main.luau` runs it.
   The start button still opens the settings.
 - Mesh sharing (found by a 4.9 GB allocation with four seats): one seat's

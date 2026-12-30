@@ -355,6 +355,13 @@ public:
                                         : "the server did not send its world";
     }
 
+    [[nodiscard]] std::string get_loss_reason() const override {
+        if (joining_.has_server_left()) {
+            return "The server closed the connection.";
+        }
+        return joining_.has_timed_out() ? "The connection to the server was lost." : "";
+    }
+
     void ask(const session::ClientMessage& asked) override {
         joining_.get_link()->to_host.push_back(asked);
     }
@@ -407,9 +414,6 @@ public:
                       static_cast<unsigned long long>(stats.predicted - stats.confirmed),
                       static_cast<unsigned long long>(stats.wrong_guesses));
         std::vector<std::string> status = {line.data()};
-        if (joining_.has_timed_out()) {
-            status.emplace_back("host: not responding");
-        }
         if (stats.mismatches > 0) {
             status.push_back("host: " + std::to_string(stats.mismatches) +
                              " ticks differ from the server's, which is a bug");

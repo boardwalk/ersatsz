@@ -258,6 +258,17 @@ std::string get_map_path() {
     return assets::find("world.map").string();
 }
 
+bool is_save_folder_missing(const Options& options) {
+    if (options.save_folder || options.headless || options.replay || user::get_user_folder()) {
+        return false;
+    }
+    logging::log_error(kLog,
+                       "could not find or make the user's folder, where the world is saved: {}; "
+                       "give another one with --keep DIR, or --keep - to save nothing",
+                       SDL_GetError());
+    return true;
+}
+
 std::optional<std::filesystem::path> get_save_folder(const Options& options) {
     if (options.save_folder) {
         if (*options.save_folder == "-") {

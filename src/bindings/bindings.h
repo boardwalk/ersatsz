@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <initializer_list>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -224,16 +225,26 @@ private:
         bool is_new = false;
         bool is_done = false;
     };
+    // `pad` is the gamepad that it is on, or 0.
+    struct PadButton {
+        Button button = 0;
+        SDL_JoystickID pad = 0;
+    };
     // Also released buttons, until the next tick. `should_wait` means that its
     // own action only starts on release.
     struct HeldButton {
         Button button = 0;
+        SDL_JoystickID pad = 0;
         bool is_down = true;
         timing::Time since;
         float mouse_pixels = 0.0F;
         bool should_wait = false;
         bool was_used = false;
         std::vector<HeldAction> actions;
+
+        [[nodiscard]] bool is_same(const PadButton& other) const {
+            return button == other.button && pad == other.pad;
+        }
     };
 
     using Input = decltype(Binding::input);
@@ -244,14 +255,18 @@ private:
     std::vector<Press> process(const SDL_Event& event);
     std::vector<Press> handle_axis(const SDL_GamepadAxisEvent& event, timing::Time when);
     void handle_mouse_motion(const SDL_MouseMotionEvent& event);
-    std::vector<Press> handle_button(Button button, bool is_down, bool repeated, timing::Time when);
-    std::vector<Press> begin_press(Button button, bool repeated, timing::Time when);
-    std::vector<Press> end_press(Button button, timing::Time when);
+    std::vector<Press> handle_button(PadButton button, bool is_down, bool repeated,
+                                     timing::Time when);
+    std::vector<Press> begin_press(PadButton button, bool repeated, timing::Time when);
+    std::vector<Press> end_press(PadButton button, timing::Time when);
+    void add_wheel_step(Button way, const std::vector<ActiveBinding>& turned, timing::Time when);
+    // Of several gamepads, the one whose stick is pushed furthest counts.
+    [[nodiscard]] Push find_furthest_push(Stick stick) const;
     [[nodiscard]] bool is_direction_held(Button button, const Action& action) const;
 
     std::vector<const Layer*> layers_;
     std::vector<HeldButton> held_buttons_;
-    std::array<float, SDL_GAMEPAD_AXIS_COUNT> axes_{};
+    std::map<SDL_JoystickID, std::array<float, SDL_GAMEPAD_AXIS_COUNT>> axes_;
     std::vector<std::pair<const Action*, MouseMovement>> mouse_movements_;
 };
 

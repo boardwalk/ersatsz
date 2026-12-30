@@ -57,7 +57,7 @@ Every widget takes these:
 | `ui.slider` | `value`, `min = 0`, `max = 1`, `step = 0`, `key_step = step`, `on_change(value)`, `on_release(value)` | `on_change` runs while it moves and `on_release` when it is released. Values are multiples of `step`, or of `key_step` with the arrow keys and the D-pad. A step of 0 moves freely. |
 | `ui.menu` | `choices`, `selected`, `click_only`, `on_change(index, choice)` | One of several, stepped through with its arrows, or with left and right. With `click_only`, left and right go to the widgets beside it, and only a click or the action `select` steps. |
 | `ui.picker` | `choices`, `selected`, `on_change(index, choice)`, `on_enter()`, `on_end(step)` | One of several, all shown under one another. Up and down choose, and `on_enter` runs for right and the button that selects. `on_end` runs for up on the first choice (-1) and down on the last (1). |
-| `ui.field` | `text`, `secret`, `select_all`, `on_edit(text)`, `on_commit(text)` | A line to type in. Return, Tab or a click elsewhere commits it. Going back undoes it if it has an `on_commit` that has not heard it. `label` is the title of the keyboard on the screen. `secret` shows stars. With `select_all`, typing replaces the text that was there. |
+| `ui.field` | `text`, `secret`, `select_all`, `on_edit(text)`, `on_commit(text)`, `on_enter()` | A line to type in. Return, Tab or a click elsewhere commits it. Return then runs `on_enter`, or goes on to the next widget if there is none. Going back undoes it if it has an `on_commit` that has not heard it. `label` is the title of the keyboard on the screen. `secret` shows stars. With `select_all`, typing replaces the text that was there. |
 
 `pad` is room inside the edges.
 

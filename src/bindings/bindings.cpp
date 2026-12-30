@@ -100,6 +100,22 @@ constexpr std::array<std::string_view, 7> kMouseNames = {
 
 // SDL's name in lower case. Commas and pluses have a meaning in the file.
 std::string make_key_name(SDL_Scancode code) {
+    // SDL gives these other names on some systems once a window is open, but the file is
+    // read before that.
+    switch (code) {
+    case SDL_SCANCODE_LALT:
+        return "left_alt";
+    case SDL_SCANCODE_RALT:
+        return "right_alt";
+    case SDL_SCANCODE_LGUI:
+        return "left_gui";
+    case SDL_SCANCODE_RGUI:
+        return "right_gui";
+    case SDL_SCANCODE_APPLICATION:
+        return "application";
+    default:
+        break;
+    }
     std::string name;
     for (const char c : std::string_view(SDL_GetScancodeName(code))) {
         if (c == ',') {
@@ -493,14 +509,14 @@ std::vector<Press> Player::process(const SDL_Event& event) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
         if (event.key.scancode < SDL_SCANCODE_COUNT) {
-            return handle_button(static_cast<Button>(event.key.scancode), event.key.down,
-                                 event.key.repeat, when);
+            return handle_button({.button = static_cast<Button>(event.key.scancode)},
+                                 event.key.down, event.key.repeat, when);
         }
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (event.button.button <= SDL_BUTTON_X2) {
-            return handle_button(static_cast<Button>(kFirstMouse + event.button.button),
+            return handle_button({.button = static_cast<Button>(kFirstMouse + event.button.button)},
                                  event.button.down, false, when);
         }
         break;
@@ -510,9 +526,12 @@ std::vector<Press> Player::process(const SDL_Event& event) {
     case SDL_EVENT_MOUSE_WHEEL:
         if (event.wheel.y != 0.0F) {
             std::vector<Press> presses;
-            const std::vector<ActiveBinding> turned =
-                find_active_bindings(event.wheel.y > 0.0F ? kWheelUp : kWheelDown);
+            const Button way = event.wheel.y > 0.0F ? kWheelUp : kWheelDown;
+            const std::vector<ActiveBinding> turned = find_active_bindings(way);
             use_modifiers(turned);
+            if (event.wheel.integer_y != 0) {
+                add_wheel_step(way, turned, when);
+            }
             presses.reserve(turned.size());
             for (const ActiveBinding& active : turned) {
                 presses.push_back({
@@ -525,16 +544,21 @@ std::vector<Press> Player::process(const SDL_Event& event) {
         }
         break;
     case SDL_EVENT_GAMEPAD_REMOVED:
-        std::erase_if(held_buttons_, [](const HeldButton& held) {
-            return held.button >= kFirstPad && held.button < kFirstMouse;
+        std::erase_if(held_buttons_, [&](const HeldButton& held) {
+            return held.button >= kFirstPad && held.button < kFirstMouse &&
+                   held.pad == event.gdevice.which;
         });
-        axes_ = {};
+        axes_.erase(event.gdevice.which);
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
         if (event.gbutton.button < SDL_GAMEPAD_BUTTON_COUNT) {
-            return handle_button(static_cast<Button>(kFirstPad + event.gbutton.button),
-                                 event.gbutton.down, false, when);
+            return handle_button(
+                {
+                    .button = static_cast<Button>(kFirstPad + event.gbutton.button),
+                    .pad = event.gbutton.which,
+                },
+                event.gbutton.down, false, when);
         }
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
@@ -545,12 +569,23 @@ std::vector<Press> Player::process(const SDL_Event& event) {
     return {};
 }
 
+// A step is over at once. It counts as held until the next tick, like a short tap.
+void Player::add_wheel_step(Button way, const std::vector<ActiveBinding>& turned,
+                            timing::Time when) {
+    std::erase_if(held_buttons_, [&](const HeldButton& held) { return held.button == way; });
+    HeldButton& step = held_buttons_.emplace_back(
+        HeldButton{.button = way, .is_down = false, .since = when, .actions = {}});
+    for (const ActiveBinding& active : turned) {
+        step.actions.push_back({.action = active.action, .is_new = true, .is_done = true});
+    }
+}
+
 std::vector<Press> Player::handle_axis(const SDL_GamepadAxisEvent& event, timing::Time when) {
     if (event.axis >= SDL_GAMEPAD_AXIS_COUNT) {
         return {};
     }
     const float position = static_cast<float>(event.value) / 32767.0F;
-    axes_.at(event.axis) = position;
+    axes_[event.which].at(event.axis) = position;
     if (event.axis < SDL_GAMEPAD_AXIS_LEFT_TRIGGER) {
         if (std::abs(position) >= kStickDeadZone) {
             use_modifiers(find_active_bindings(
@@ -558,9 +593,13 @@ std::vector<Press> Player::handle_axis(const SDL_GamepadAxisEvent& event, timing
         }
         return {};
     }
-    const auto trigger =
-        static_cast<Button>(kFirstTrigger + event.axis - SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
-    const bool was_down = has_buttons_down({trigger});
+    const PadButton trigger{
+        .button = static_cast<Button>(kFirstTrigger + event.axis - SDL_GAMEPAD_AXIS_LEFT_TRIGGER),
+        .pad = event.which,
+    };
+    const bool was_down = std::ranges::any_of(held_buttons_, [&](const HeldButton& held) {
+        return held.is_down && held.is_same(trigger);
+    });
     const bool is_down = position > (was_down ? kTriggerUp : kTriggerDown);
     return is_down != was_down ? handle_button(trigger, is_down, false, when)
                                : std::vector<Press>();
@@ -588,25 +627,25 @@ void Player::handle_mouse_motion(const SDL_MouseMotionEvent& event) {
     }
 }
 
-std::vector<Press> Player::handle_button(Button button, bool is_down, bool repeated,
+std::vector<Press> Player::handle_button(PadButton button, bool is_down, bool repeated,
                                          timing::Time when) {
     return is_down ? begin_press(button, repeated, when) : end_press(button, when);
 }
 
 // The first event of a key can be a repeat if it was pressed elsewhere. Then
 // the key is held, but does nothing.
-std::vector<Press> Player::begin_press(Button button, bool repeated, timing::Time when) {
-    if (repeated && has_buttons_down({button})) {
+std::vector<Press> Player::begin_press(PadButton button, bool repeated, timing::Time when) {
+    if (repeated && has_buttons_down({button.button})) {
         return {};
     }
-    const std::vector<ActiveBinding> active_bindings = find_active_bindings(button);
+    const std::vector<ActiveBinding> active_bindings = find_active_bindings(button.button);
     use_modifiers(active_bindings);
-    std::erase_if(held_buttons_, [&](const HeldButton& held) { return held.button == button; });
-    HeldButton& held =
-        held_buttons_.emplace_back(HeldButton{.button = button, .since = when, .actions = {}});
+    std::erase_if(held_buttons_, [&](const HeldButton& held) { return held.is_same(button); });
+    HeldButton& held = held_buttons_.emplace_back(
+        HeldButton{.button = button.button, .pad = button.pad, .since = when, .actions = {}});
     held.was_used = repeated;
     held.should_wait =
-        !repeated && (is_modifier(button) ||
+        !repeated && (is_modifier(button.button) ||
                       std::ranges::any_of(active_bindings, [](const ActiveBinding& active) {
                           return active.binding->press_kind == PressKind::Hold;
                       }));
@@ -654,8 +693,9 @@ std::vector<Press> Player::update_holds(timing::Time now) {
     return presses;
 }
 
-std::vector<Press> Player::end_press(Button button, timing::Time when) {
-    const auto held = std::ranges::find(held_buttons_, button, &HeldButton::button);
+std::vector<Press> Player::end_press(PadButton button, timing::Time when) {
+    const auto held = std::ranges::find_if(
+        held_buttons_, [&](const HeldButton& each) { return each.is_same(button); });
     if (held == held_buttons_.end() || !held->is_down) {
         return {};
     }
@@ -714,14 +754,25 @@ MouseMovement Player::take_mouse_movement(const Action& action) {
                                            : std::exchange(found->second, MouseMovement{});
 }
 
+Push Player::find_furthest_push(Stick stick) const {
+    const bool left = stick == Stick::Left;
+    Push furthest;
+    for (const auto& [pad, axes] : axes_) {
+        const Push pushed{
+            .x = axes.at(left ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX),
+            .y = -axes.at(left ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY),
+        };
+        if (std::hypot(pushed.x, pushed.y) > std::hypot(furthest.x, furthest.y)) {
+            furthest = pushed;
+        }
+    }
+    return furthest;
+}
+
 Push Player::get_push(const Action& action) const {
     Push push;
     for (const Stick stick : {Stick::Left, Stick::Right}) {
-        const bool left = stick == Stick::Left;
-        const Push by{
-            .x = axes_.at(left ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX),
-            .y = -axes_.at(left ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY),
-        };
+        const Push by = find_furthest_push(stick);
         if (std::hypot(by.x, by.y) >= kStickDeadZone &&
             std::ranges::any_of(find_active_bindings(stick), [&](const ActiveBinding& active) {
                 return active.action == &action;
