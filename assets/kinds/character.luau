@@ -13,6 +13,8 @@ local movement = require("@game/kinds/shared/movement")
 local ranged_attack = require("@game/kinds/shared/ranged_attack")
 
 type Character = movement.Moving & melee_attack.Attacking & ranged_attack.Attacking & health.Living & {
+    -- The name that its player gave it. The host sets it. Without accounts, there is none.
+    name: string?,
     -- The object that `use` would use now, for the client to show.
     usable: types.Object?,
     -- The world time when health comes back, while some is missing.

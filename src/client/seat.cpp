@@ -547,6 +547,18 @@ Seat::ViewPoint Seat::get_view_point() const {
     };
 }
 
+std::optional<Seat::Sight> Seat::get_sight() const {
+    if (is_showing_map() || !connection_->get_simulation().has_character(character_id_)) {
+        return std::nullopt;
+    }
+    return Sight{
+        .camera = get_view_point(),
+        .feet = crossed_portal_ ? world::get_entry_position(*crossed_portal_, drawn_.feet)
+                                : drawn_.feet,
+        .is_crossing = crossed_portal_.has_value(),
+    };
+}
+
 Look Seat::take_look() {
     constexpr float kWider = 10000.0F;
     const ViewPoint shot = get_view_point();

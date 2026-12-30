@@ -18,7 +18,7 @@ return {
 - `frame` is called for every frame and draws the interface. `facts` has the information from the game (`src/interface/facts.h`).
 - `event` is called with each event before the game sees it. It returns true to keep the event from the game.
 
-When a script changes, all of them start again and nothing is kept. If a script fails or takes too long, the error is logged and shown in place of the interface until it is fixed.
+Every client reads the scripts from its own files, and never gets them from a server, because they see what is typed, such as passwords. They are read when a session or the main menu starts, and again when the world changes to new scripts ([running.md](running.md)). All of them then start again and nothing is kept. If a script fails or takes too long, the error is logged and shown in place of the interface.
 
 ## Functions
 
@@ -33,8 +33,11 @@ When a script changes, all of them start again and nothing is kept. If a script 
 | `clip(left, top, right, bottom)` | Limits drawing to a box, inside the current one. |
 | `unclip()` | Goes back to the box before. |
 | `set_text_input(wanted)` | Turns typing on or off. |
-| `get_value(object, name)` | Returns a value of any object in the simulation by its id, such as `health` of a player's character (`facts.players`). It is a number, a string, a boolean, the id of another object, or nil if there is no such object or value, or if it is a vector or a place. It only works in `frame`. |
+| `get_object(id)` | Returns the object with an id, such as a player's character (`facts.players`). |
+| `get_objects_in_view(character, reach)` | Returns the objects that the player of a character has on the screen within `reach` metres of it. What is furthest from the camera comes first. Each has `object`, `x` and `y` (the top of the object, which can be just outside the player's part of the window), `distance` from the character in metres, and `hidden`, which is true behind a wall or another solid thing. Objects without a look are left out, and so is what is only seen through a portal. It is empty while the player looks at the map. |
 | `request({ what = NAME, ... })` | Asks the game to do something (`src/interface/requests.h`). |
+
+Objects read as they do in the scripts of kinds: `object.kind`, `object.owner`, `object.velocity` and the values that their kind gives them, such as `object.health`. A value is nil if there is no such object or value, or if it is a position. Scripts can only read them in `frame`, and cannot change them. The same object is equal each time, so it can be a key of a table.
 
 Positions and sizes are in points from the top left. The game chooses how many pixels a point has. A colour is `{r, g, b, a}` with values from 0 to 1, in sRGB. `a` is 1 if it is left out. Later drawing covers earlier drawing.
 
@@ -49,6 +52,10 @@ Text can have effects under it. Each is optional, and the sizes shown are the de
 ```
 
 They can reach a quarter of the text size, or an eighth for text of 40 pixels and more.
+
+## Labels
+
+`labels.luau` draws a label over characters and baddies: a name, a stripe whose colour says what the object is to the player, and its health. `make_label` decides which objects have one and what it says. A player's own label only shows with less than 90% of their health. Labels fade when something is in the way, and from 25 to 30 m.
 
 ## Settings
 
@@ -77,4 +84,4 @@ They can reach a quarter of the text size, or an eighth for text of 40 pixels an
 
 ## Modules
 
-`require("@game/interface/name")` runs `assets/interface/name.luau` once and returns its result. `@game` stands for `assets`, or for the folder of another game. The scripts run in a sandbox: they cannot change the libraries or use files, and each has its own globals.
+`require("@game/interface/name")` runs `assets/interface/name.luau` once and returns its result. `@game` stands for `assets`, or for the folder of another game. The interface can use the scripts that kinds share too, such as `@game/kinds/shared/health`, so that a rule is only written once. It runs its own copy of them. `@sim` only has types. The scripts run in a sandbox: they cannot change the libraries or use files, and each has its own globals.

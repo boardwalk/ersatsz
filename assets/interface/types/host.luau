@@ -3,6 +3,14 @@
 -- `ersatsz-luaucheck --write` generates this file from src/interface.
 -- docs/interface.md explains the functions.
 
+local types = require("@sim")
+
+-- An object in the world, as the scripts of kinds see others. It can only be read in `frame`.
+export type Object = types.Object
+-- `x` and `y` are in points, at the top of the object. `distance` is from the
+-- character, in metres. It is `hidden` behind something solid.
+export type InView = { object: Object, x: number, y: number, distance: number, hidden: boolean }
+
 -- {r, g, b, a} from 0 to 1, in sRGB. `a` is 1 if it is left out.
 export type Color = { number }
 -- Effects under text. Sizes are in points.
@@ -99,6 +107,7 @@ export type Timing = {
 }
 export type Facts = {
     frame: number,
+    seconds: number,
     status: { string },
     players: { LocalPlayer },
     menu: Menu?,
@@ -180,7 +189,8 @@ export type Host = {
     clip: (left: number, top: number, right: number, bottom: number) -> (),
     unclip: () -> (),
     set_text_input: (wanted: boolean) -> (),
-    get_value: (object: number, name: string) -> any,
+    get_object: (id: number) -> Object,
+    get_objects_in_view: (character: Object, reach: number) -> { InView },
     request: (asked: Request) -> (),
 }
 

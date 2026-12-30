@@ -210,6 +210,7 @@ public:
     void apply_travel(ObjectId id, float turn);
 
     [[nodiscard]] std::vector<ObjectInfo> collect_infos() const;
+    [[nodiscard]] std::optional<ObjectInfo> find_info(ObjectId id) const;
     [[nodiscard]] std::vector<ObjectInfo> get_held_objects(ObjectId holder) const;
     [[nodiscard]] const Value* get_value(ObjectId id, std::string_view name) const;
     [[nodiscard]] const Values* get_values(ObjectId id) const;

@@ -44,7 +44,7 @@ Lines reach the file a little later, except errors, which are written at once. A
 
 ## Changing scripts while a world runs
 
-Change the scripts of kinds, dungeons or the planner in `assets`, and when all of them are in place:
+Change the scripts in `assets`, and when all of them are in place:
 
 ```
 ersatsz-command localhost NAME '["reload_scripts", {}]'
@@ -54,7 +54,7 @@ The server reads all of its scripts at once. A second later it and everyone who 
 
 - A mistake in a script ends the program, as it always does.
 - The scripts that make ground are part of this. A place that they now make differently gets new objects, and whoever is now inside something solid is put at the nearest free spot. The log names each one.
-- Those of the interface are not part of this. Each game reloads its own when they change.
+- Those of the interface are not sent, but each client reads its own files again when it changes to the new scripts. A mistake in one of them only shows an error in place of the interface.
 
 ## Recordings
 

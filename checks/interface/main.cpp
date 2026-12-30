@@ -85,20 +85,16 @@ interface::Facts make_empty_facts() {
     return {};
 }
 
-record::Value read_nothing(std::uint64_t /*object*/, std::string_view /*name*/) {
-    return {};
-}
-
 // Null unless there is exactly one request and it is a One.
 template <typename One> const One* get_only_request(const std::vector<interface::Request>& asked) {
     return asked.size() == 1 ? std::get_if<One>(&asked.front()) : nullptr;
 }
 
 std::vector<render::Quad> draw_frame(interface::Host& host,
-                                     const interface::Facts& facts = make_empty_facts()) {
-    host.reload_if_changed();
+                                     const interface::Facts& facts = make_empty_facts(),
+                                     const interface::ObjectSource& objects = {}) {
     std::vector<render::Quad> drawn;
-    host.draw(facts, read_nothing, 640.0F, 360.0F, 1.0F, drawn);
+    host.draw(facts, objects, 640.0F, 360.0F, 1.0F, drawn);
     return drawn;
 }
 
@@ -144,11 +140,13 @@ return {
     end,
 }
 )");
+    host.reload();
     drawn = draw_frame(host, facts);
     expect(host.get_error().empty() && count(drawn, render::Quad::Kind::Fill) == 2,
            "a changed script is loaded again");
 
     write(folder / "shapes.luau", "return { box = function() error(\"no box\") end }\n");
+    host.reload();
     drawn = draw_frame(host, facts);
     expect(has_text(host.get_error(), "shapes.luau:1: no box") &&
                count(drawn, render::Quad::Kind::Glyph) > 0 &&
@@ -156,15 +154,18 @@ return {
            "an error in a frame is reported, and drawn on the screen");
 
     write(folder / "shapes.luau", "return { box = function() error({ code = 1 }) end }\n");
+    host.reload();
     drawn = draw_frame(host, facts);
     expect(has_text(host.get_error(), "raised a table"),
            "an error that is not text is reported with its type");
     write(folder / "shapes.luau", "error()\nreturn {}\n");
+    host.reload();
     drawn = draw_frame(host, facts);
     expect(has_text(host.get_error(), "raised a nil"),
            "a nil error is reported, also while the scripts load");
 
     write(folder / "shapes.luau", "return { box = function() while true do end end }\n");
+    host.reload();
     drawn = draw_frame(host, facts);
     expect(has_text(host.get_error(), "ran too long"), "a script that runs too long is stopped");
     write(folder / "shapes.luau", R"(
@@ -176,16 +177,19 @@ return {
     end,
 }
 )");
+    host.reload();
     drawn = draw_frame(host, facts);
     expect(has_text(host.get_error(), "ran too long"),
            "a script that runs too long is stopped even if it catches the error");
 
     write(folder / "shapes.luau", "return require(\"@game/interface/main\")\n");
+    host.reload();
     drawn = draw_frame(host, facts);
     expect(has_text(host.get_error(), "main.luau requires itself"),
            "a script that requires itself is an error");
 
     write(folder / "shapes.luau", "this is not Luau\n");
+    host.reload();
     drawn = draw_frame(host, facts);
     expect(has_text(host.get_error(), "shapes.luau:1:"), "a script that is not Luau is an error");
 
@@ -203,12 +207,13 @@ return {
     end,
 }
 )");
+    host.reload();
     drawn = draw_frame(host, facts);
     expect(host.get_error().empty() && drawn.empty(),
            "scripts do not share globals, and cannot change the libraries");
 
     write(folder / "main.luau", "assert(os == nil)\nreturn { frame = function() end }\n");
-    host.reload_if_changed();
+    host.reload();
     expect(host.get_error().empty(), "a script cannot read the clock");
 
     write(folder / "main.luau", R"(
@@ -225,14 +230,14 @@ return {
     end,
 }
 )");
-    host.reload_if_changed();
+    host.reload();
     interface::Event given{.kind = "key_down", .name = "a", .text = "", .repeated = true};
     expect(host.handle_event(given), "an event that the entry script takes is taken");
     given.name = "b";
     expect(!host.handle_event(given),
            "an event that the entry script does not take is left for the game");
     std::vector<render::Quad> scaled;
-    host.draw(make_empty_facts(), read_nothing, 640.0F, 360.0F, 2.0F, scaled);
+    host.draw(make_empty_facts(), interface::ObjectSource(), 640.0F, 360.0F, 2.0F, scaled);
     expect(host.get_error().empty() && !scaled.empty() && scaled[0].left == 1.0F &&
                scaled[0].right == 640.0F && scaled[0].bottom == 360.0F,
            "at twice the scale the scripts see half the size, and rectangles lie on whole pixels");
@@ -261,6 +266,7 @@ return {
     end,
 }
 )");
+    host.reload();
     drawn = draw_frame(host);
     const auto box_is = [&](std::size_t i, float left, float top, float right, float bottom) {
         return i < drawn.size() && drawn[i].left == left && drawn[i].top == top &&
@@ -290,6 +296,7 @@ return {
     end,
 }
 )");
+    host.reload();
     drawn = draw_frame(host);
     expect(host.get_error().empty() && drawn.size() == 10,
            "text effects are drawn first: a glow, a shadow and an outline, and then the glyphs");
@@ -323,9 +330,9 @@ return {
     end,
 }
 )");
-    host.reload_if_changed();
+    host.reload();
     drawn.clear();
-    host.draw(make_empty_facts(), read_nothing, 1280.0F, 720.0F, 2.0F, drawn);
+    host.draw(make_empty_facts(), interface::ObjectSource(), 1280.0F, 720.0F, 2.0F, drawn);
     expect(host.get_error().empty() && drawn.size() == 6 &&
                drawn[2].weight == drawn[0].weight + 2.0F,
            "an effect has a default size, given in points");
@@ -334,6 +341,7 @@ return {
 local host = require("@host")
 return { frame = function() host.draw_text(0, 30, "Hi", 12, { 1, 1, 1 }, { outline = { width = 1 } }) end }
 )");
+    host.reload();
     drawn = draw_frame(host);
     expect(has_text(host.get_error(), "an effect needs a color"),
            "an effect without a colour is an error");
@@ -349,7 +357,7 @@ return {
     end,
 }
 )");
-    host.reload_if_changed();
+    host.reload();
     interface::Facts told = make_empty_facts();
     told.joining.emplace();
     told.joining->busy = true;
@@ -366,6 +374,7 @@ return {
 local host = require("@host")
 return { frame = function() host.request({ what = "jion", character = 4 }) end }
 )");
+    host.reload();
     drawn = draw_frame(host);
     expect(has_text(host.get_error(), "unknown request") && host.take_requests().empty(),
            "a request that does not exist is an error");
@@ -373,6 +382,7 @@ return { frame = function() host.request({ what = "jion", character = 4 }) end }
 local host = require("@host")
 return { frame = function() host.request({ what = "join", character = "four" }) end }
 )");
+    host.reload();
     drawn = draw_frame(host);
     expect(has_text(host.get_error(), "unknown request") && host.take_requests().empty(),
            "a request with a field of the wrong type is an error");
@@ -381,11 +391,13 @@ return { frame = function() host.request({ what = "join", character = "four" }) 
 local host = require("@host")
 return { frame = function() host.unclip() end }
 )");
+    host.reload();
     drawn = draw_frame(host);
     expect(has_text(host.get_error(), "no clip to remove"),
            "removing a clip that was not set is an error");
 
     write(folder / "main.luau", "return {}\n");
+    host.reload();
     drawn = draw_frame(host, facts);
     expect(has_text(host.get_error(), "without a frame function"),
            "an entry script without a frame function is an error");
@@ -776,8 +788,65 @@ void check_inventory(text::Fonts& fonts, text::FaceId face) {
            "a closed inventory leaves that button to the game");
 }
 
+// Two balls: the first holds the second, which is in view.
+class Balls : public interface::ObjectSource {
+public:
+    [[nodiscard]] interface::ObjectValue read_object(interface::ObjectId object,
+                                                     std::string_view name) const override {
+        if (name == "size") {
+            return static_cast<double>(object.value) * 2.0;
+        }
+        return name == "owner" && object.value == 8 ? interface::ObjectValue(interface::ObjectId{7})
+                                                    : interface::ObjectValue();
+    }
+    [[nodiscard]] std::vector<interface::ObjectInView>
+    find_objects_in_view(interface::ObjectId character, float reach,
+                         float /*aspect*/) const override {
+        return {{.object = {character.value + 1}, .x = 0.5F, .y = 0.25F, .distance = reach}};
+    }
+};
+
+// The scripts are in a folder of the game, beside those that they share with others.
+void check_objects(const std::filesystem::path& game, text::Fonts& fonts, text::FaceId face) {
+    std::error_code failed;
+    std::filesystem::create_directories(game / "screen", failed);
+    std::filesystem::create_directories(game / "kinds" / "shared", failed);
+    const auto write_shared = [&](const char* times) {
+        write(game / "kinds" / "shared" / "sizes.luau", std::string(R"(
+local types = require("@sim")
+return { measure = function(object: types.Object) return object.size * )") +
+                                                            times + " end }");
+    };
+    write_shared("1");
+    write(game / "screen" / "main.luau", R"(
+local host = require("@host")
+local sizes = require("@game/kinds/shared/sizes")
+return {
+    frame = function()
+        local first = host.get_object(7)
+        local seen = host.get_objects_in_view(first, 30)[1]
+        assert(seen.object ~= first and seen.object.owner == first, "an object is the same each time")
+        assert(seen.object.colour == nil and not seen.hidden, "a value that is not there is nil")
+        host.fill(seen.x, seen.y, seen.x + seen.distance, seen.y + sizes.measure(seen.object), { 1, 1, 1 })
+    end,
+}
+)");
+    interface::Host host(game / "screen", "main", fonts, face);
+    std::vector<render::Quad> drawn = draw_frame(host, {}, Balls());
+    if (!host.get_error().empty()) {
+        std::println("FAILED: {}", host.get_error());
+    }
+    expect(drawn.size() == 1 && drawn[0].left == 320.0F && drawn[0].top == 90.0F &&
+               drawn[0].right == 350.0F && drawn[0].bottom == 106.0F,
+           "scripts read objects and where they are, also through a script of another folder");
+    write_shared("10");
+    host.reload();
+    drawn = draw_frame(host, {}, Balls());
+    expect(drawn.size() == 1 && drawn[0].bottom == 250.0F,
+           "reloading also reads the shared scripts again");
+}
+
 void check_settings(const std::filesystem::path& folder, text::Fonts& fonts, text::FaceId face) {
-    // Outside the scripts' folder, which is watched for changes.
     const std::filesystem::path kept = folder / "kept";
     std::error_code failed;
     std::filesystem::create_directories(kept, failed);
@@ -861,6 +930,8 @@ int run() {
     check_toolkit(folder.get_path(), fonts, *face);
     folder.clear();
     check_settings(folder.get_path(), fonts, *face);
+    folder.clear();
+    check_objects(folder.get_path(), fonts, *face);
     check_own(fonts, *face);
     check_menus(fonts, *face);
     check_inventory(fonts, *face);

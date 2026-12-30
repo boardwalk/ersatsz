@@ -1,4 +1,4 @@
--- The game's interface: the readout at the top left, the health, and the menus and
+-- The game's interface: the readout at the top left, the labels over objects, and the menus and
 -- windows, which each have a file. host.Facts, from src/interface/facts.h, is
 -- what the game tells it each frame.
 
@@ -7,16 +7,17 @@ local settings = require("@settings")
 local ui = require("@game/interface/ui")
 local controls_panel = require("@game/interface/controls_panel")
 local game_menu = require("@game/interface/game_menu")
-local health_bars = require("@game/interface/health_bars")
+local device_notes = require("@game/interface/device_notes")
 local inventory_panel = require("@game/interface/inventory_panel")
 local join_panel = require("@game/interface/join_panel")
 local keyboard = require("@game/interface/keyboard")
+local labels = require("@game/interface/labels")
 local main_menu = require("@game/interface/main_menu")
 local settings_panel = require("@game/interface/settings_panel")
 
 local SIZE = 13
 
-local facts: host.Facts = { frame = 0, status = {}, players = {}, may_add_player = false, may_leave = false }
+local facts: host.Facts = { frame = 0, seconds = 0, status = {}, players = {}, may_add_player = false, may_leave = false }
 
 local function make_readout_lines(): { string }
     local lines: { string } = {}
@@ -113,7 +114,7 @@ local entry: host.Entry = {
         facts = given
         update_readout()
         readout:refresh()
-        health_bars.update(given.players, width, height)
+        device_notes.update(given.players, width, height)
         settings_panel.update()
         controls_panel.update(given.controls)
         local away = settings_panel.is_open() or controls_panel.is_open()
@@ -122,6 +123,7 @@ local entry: host.Entry = {
         join_panel.update(given.joining)
         main_menu.update(given.menu, away)
         keyboard.update()
+        labels.draw(given.players, given.seconds, width, height)
         ui.draw(width, height)
     end,
     event = function(e: host.Event): boolean

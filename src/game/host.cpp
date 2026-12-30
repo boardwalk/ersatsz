@@ -822,6 +822,10 @@ void Host::handle(session::ClientId client, const Join& request) {
         player = std::move(saved->player);
         arriving = std::move(saved->character);
     }
+    // So that everyone can see it.
+    if (!player.name.empty()) {
+        sim::set_value(arriving.character.values, sim::kName, player.name);
+    }
     // A saved character goes back to where it was.
     world::Position& at = arriving.character.position;
     if (!world_) {

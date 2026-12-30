@@ -781,6 +781,11 @@ std::vector<ObjectInfo> Objects::collect_infos() const {
     return infos;
 }
 
+std::optional<ObjectInfo> Objects::find_info(ObjectId id) const {
+    const Object* found = find_object(id);
+    return found != nullptr ? std::optional(make_info(*found)) : std::nullopt;
+}
+
 std::vector<ObjectInfo> Objects::collect_infos_over(world::Sector column) const {
     const auto found = columns_.find(column);
     if (found == columns_.end()) {

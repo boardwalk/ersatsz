@@ -30,7 +30,7 @@ interface toolkit, for debugging and for polished game interfaces alike.
    - `src/text` and the field check `textcheck`.
    - Overlay quads in `Scene::overlay`, drawn by `overlay.slang`.
    - `--text-sample` and the `text` picture check.
-2. A Luau interface host, live reload. **Built and committed 2026-12-17.**
+2. A Luau interface host, live reload. **Built and committed 2026-12-17.** (Since 2026-12-29 it reloads only with `reload_scripts`, see [[live-scripts]].)
    - `src/interface/host.*`: scripts in `assets/interface`, entry `main.luau`,
      `require("host")`.
    - The readout that was in the window title is now `main.luau`'s panel.

@@ -90,4 +90,5 @@
 - [Unused includes](unused-includes.md) — 2026-12-28: lint reports unused includes in .cpp files, not missing ones; headers cleaned once, not linted because of the time
 - [Code review](code-review.md) — closed 2026-12-29, the rest dropped on purpose; a review of everything on 2026-12-28; the checklist with ticks is a private Claude Doc, items numbered NET-1, CLIENT-12 and so on; where the evidence lies
 - [Keep physics open](keep-physics-open.md) — 2026-12-29: never suggest removing Jolt's `Update` or shrinking its limits because all bodies are static today; dynamic bodies may come
+- [Labels over objects](labels-over-objects.md) — 2026-12-29: game scripts (kinds) and the interface work together, no wall between them; the engine only gives generic access (`get_object`, `get_objects_in_view`), never a function per feature; labels built after bzr's
 - [Review without the backlog](review-without-the-backlog.md) — 2026-12-29: reviewers do not read issues.md, and nothing from it goes into a review's checklist; compare only afterwards

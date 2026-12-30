@@ -108,12 +108,25 @@ public:
     [[nodiscard]] std::vector<render::Instance>
     create_instances_for_others(const world::Position& view) const;
 
-private:
     struct ViewPoint {
         world::Position eye;
         world::Position aim;
         float extra_fov = 0.0F;
     };
+    // `feet` are the character's, as seen from the camera. `is_crossing` is set while only
+    // the character has gone through a portal.
+    struct Sight {
+        ViewPoint camera;
+        world::Position feet;
+        bool is_crossing = false;
+    };
+    // Returns nothing for the map, or without a character.
+    [[nodiscard]] std::optional<Sight> get_sight() const;
+    [[nodiscard]] const world::Position& get_drawn_feet() const {
+        return drawn_.feet;
+    }
+
+private:
     [[nodiscard]] bool is_showing_map() const;
     [[nodiscard]] bool is_roofed(const world::Position& feet) const;
     [[nodiscard]] std::optional<world::Portal>

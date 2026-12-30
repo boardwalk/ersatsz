@@ -4,6 +4,7 @@
     "aliases": {
         "game": "../",
         "host": "./types/host",
-        "settings": "./types/settings"
+        "settings": "./types/settings",
+        "sim": "../types/sim"
     }
 }

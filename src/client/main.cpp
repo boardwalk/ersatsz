@@ -65,6 +65,8 @@ constexpr std::size_t kMaxLogs = 20;
 struct Interface {
     client::ClientFonts fonts;
     std::optional<interface::Host> host;
+    // The set of the world's scripts when the interface's were last read.
+    script::Version scripts_version;
     interface::Facts facts;
     // Pixels per window unit.
     float density = 1.0F;
@@ -298,12 +300,8 @@ bool draw_frame(render::Renderer& renderer, const client::Stage& stage, Interfac
     picture.sharpening = client::kSharpening.get();
     if (interface.host) {
         ZoneScopedN("interface");
-        interface.host->poll();
         const render::Extent size = renderer.get_picture_size();
-        const auto read_object = [&](std::uint64_t object, std::string_view name) {
-            return stage.read_object_value(object, name);
-        };
-        interface.host->draw(interface.facts, read_object, static_cast<float>(size.width),
+        interface.host->draw(interface.facts, stage, static_cast<float>(size.width),
                              static_cast<float>(size.height),
                              interface.density * client::kInterfaceScale.get(), picture.overlay);
     }
@@ -493,11 +491,13 @@ std::vector<interface::Request> take_stage_requests(Interface& interface, bindin
 }
 
 // A headless run draws no interface unless one was asked for.
-bool start_interface(const client::Options& options, Interface& interface) {
+bool start_interface(const client::Options& options, const client::Stage& stage,
+                     Interface& interface) {
     if (!client::load_fonts(interface.fonts)) {
         logging::log_error(kLog, "could not read the interface's font");
         return false;
     }
+    interface.scripts_version = stage.get_scripts_version();
     if (!options.headless || options.interface) {
         interface.host.emplace(assets::find("interface"), options.interface.value_or("main"),
                                interface.fonts.fonts, interface.fonts.sans);
@@ -506,13 +506,18 @@ bool start_interface(const client::Options& options, Interface& interface) {
 }
 
 void update_facts(const client::Options& options, const client::Stage& stage, timing::Time now,
-                  Uint64 frame, FrameTimer& frames, std::optional<Readout>& readout,
+                  Uint64 frame, float seconds, FrameTimer& frames, std::optional<Readout>& readout,
                   const bindings::Editor& editor, const Session& session, Interface& interface) {
     ZoneScopedN("updating the interface");
     if (!options.headless) {
         update_readout(now, frames, readout);
     }
+    const script::Version version = stage.get_scripts_version();
+    if (version != std::exchange(interface.scripts_version, version) && interface.host) {
+        interface.host->reload();
+    }
     interface.facts = gather_facts(stage, readout, frame);
+    interface.facts.seconds = static_cast<double>(seconds);
     interface.facts.may_leave = session.from_menu;
     interface.facts.controls = editor.describe_controls(now);
 }
@@ -523,7 +528,7 @@ bool play_stage(const client::Options& options, render::Renderer& renderer, clie
                 SDL_Window* window, TickTimer& timer, Uint64& frame, const Session& session,
                 client::WindowRequests& window_requests) {
     Interface interface;
-    if (!start_interface(options, interface)) {
+    if (!start_interface(options, stage, interface)) {
         return false;
     }
     interface::Host* const host = interface.host ? &*interface.host : nullptr;
@@ -571,7 +576,8 @@ bool play_stage(const client::Options& options, render::Renderer& renderer, clie
                             std::move(events), std::move(requests));
         timer.add(ticks);
         frames.ticks.add(ticks);
-        update_facts(options, stage, now, frame, frames, readout, editor, session, interface);
+        update_facts(options, stage, now, frame, played ? played->elapsed.real : 0.0F, frames,
+                     readout, editor, session, interface);
         if (replay_over && options.headless) {
             return draw_frame(renderer, stage, interface);
         }

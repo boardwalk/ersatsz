@@ -223,6 +223,8 @@ public:
 
 // The size in metres of a solid box, whose lowest corner is the object's position.
 inline constexpr std::string_view kBox = "box";
+// The name that a player gave their character. The host sets it when the character joins.
+inline constexpr std::string_view kName = "name";
 
 // The world time in seconds when a lying object disappears.
 inline constexpr std::string_view kDecaysAt = "decays_at";

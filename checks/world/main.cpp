@@ -1329,8 +1329,7 @@ void check_found_place() {
     bool has_rock_below = true;
     for (const std::int32_t x : {0, rooms.x / 2, rooms.x - 1}) {
         for (const std::int32_t z : {0, rooms.z / 2, rooms.z - 1}) {
-            const world::Position below =
-                world::make_position(outside.inside.low + Cell(x, -1, z));
+            const world::Position below = world::make_position(outside.inside.low + Cell(x, -1, z));
             has_rock_below =
                 has_rock_below &&
                 std::ranges::any_of(made.dungeon.pieces, [&](const world::Piece& piece) {

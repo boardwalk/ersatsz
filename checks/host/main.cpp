@@ -865,6 +865,9 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
             return;
         }
         anns = joined.welcomes.front().number;
+        const auto* called = std::get_if<std::string>(
+            host.get_simulation().get_objects().get_value(anns, sim::kName));
+        expect(called != nullptr && *called == "Ann", "everyone can see the character's name");
         const Answered other =
             ask(host, *two, {game::Login{.seat = {1}, .name = "bob", .proof = bob}});
         const Answered kept_out = ask(host, *two,

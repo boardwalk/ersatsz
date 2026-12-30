@@ -4,6 +4,7 @@
 #include "client/collision_view.h"
 #include "client/host_connection.h"
 #include "client/joining.h"
+#include "client/objects_in_view.h"
 #include "client/seat.h"
 #include "client/shown_places.h"
 #include "client/stage_state.h"
@@ -176,26 +177,22 @@ public:
         joining_.fill_facts(facts);
     }
 
-    [[nodiscard]] record::Value read_object_value(std::uint64_t object,
-                                                  std::string_view name) const override {
-        const sim::Value* value =
-            state_.connection->get_simulation().get_objects().get_value({object}, name);
-        if (value == nullptr) {
-            return {};
+    [[nodiscard]] script::Version get_scripts_version() const override {
+        return state_.connection->get_simulation().get_kinds()->version;
+    }
+
+    [[nodiscard]] interface::ObjectValue read_object(interface::ObjectId object,
+                                                     std::string_view name) const override {
+        return client::read_object(state_.connection->get_simulation(), {object.value}, name);
+    }
+
+    [[nodiscard]] std::vector<interface::ObjectInView>
+    find_objects_in_view(interface::ObjectId character, float reach, float aspect) const override {
+        for (const auto& [pane, seat] : std::views::zip(create_panes(seats_.size()), seats_)) {
+            if (seat->get_character_id().value == character.value) {
+                return client::find_objects_in_view(state_, *seat, pane, reach, aspect);
+            }
         }
-        if (const bool* boolean = std::get_if<bool>(value)) {
-            return record::Value(*boolean);
-        }
-        if (const double* number = std::get_if<double>(value)) {
-            return record::Value(*number);
-        }
-        if (const auto* text = std::get_if<std::string>(value)) {
-            return record::Value(*text);
-        }
-        if (const auto* other = std::get_if<sim::ObjectId>(value)) {
-            return record::Value(other->value);
-        }
-        // Nothing needs the other types yet.
         return {};
     }
 
@@ -278,7 +275,7 @@ public:
         update_other_characters();
         state_.looks.update(state_.connection->get_simulation());
         state_.lying_objects.update_tick(state_.connection->get_simulation(), state_.looks);
-        places_.use_scripts(state_.connection->get_simulation().get_kinds()->version);
+        places_.use_scripts(get_scripts_version());
         process_messages(true);
         update_collisions();
     }

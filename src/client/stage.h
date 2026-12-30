@@ -3,11 +3,12 @@
 #include "client/client_settings.h"
 #include "client/elapsed.h"
 #include "interface/facts.h"
+#include "interface/objects.h"
 #include "interface/requests.h"
 #include "land/land.h"
-#include "record/value.h"
 #include "render/renderer.h"
 #include "render/scene.h"
+#include "script/scripts.h"
 #include "timing/tick_rate.h"
 #include "timing/timing.h"
 #include "user/servers.h"
@@ -32,10 +33,10 @@ namespace client {
 
 // Something the client can run and show, such as a world or the menu. Each
 // frame calls handle_event, run_tick as often as due, then update_frame.
-class Stage {
+class Stage : public interface::ObjectSource {
 public:
     Stage() = default;
-    virtual ~Stage() = default;
+    ~Stage() override = default;
     Stage(const Stage&) = delete;
     Stage& operator=(const Stage&) = delete;
 
@@ -72,9 +73,8 @@ public:
 
     virtual void fill_facts(interface::Facts& /*facts*/) const {}
 
-    // Returns null if there is no such object or value.
-    [[nodiscard]] virtual record::Value read_object_value(std::uint64_t /*object*/,
-                                                          std::string_view /*name*/) const {
+    // The interface's scripts are read again when this changes.
+    [[nodiscard]] virtual script::Version get_scripts_version() const {
         return {};
     }
 

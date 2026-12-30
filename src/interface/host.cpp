@@ -22,9 +22,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
+#include <ranges>
 #include <string_view>
-#include <system_error>
-#include <tuple>
 #include <utility>
 #include <variant>
 
@@ -52,8 +51,6 @@ int print(lua_State* L) {
 constexpr auto kMaxStartTime = std::chrono::milliseconds(500);
 constexpr auto kMaxFrameTime = std::chrono::milliseconds(100);
 
-constexpr auto kCheckInterval = std::chrono::milliseconds(500);
-
 // In pixels per em.
 constexpr float kMinTextSize = 1.0F;
 constexpr float kMaxTextSize = 512.0F;
@@ -66,35 +63,9 @@ constexpr const char* kRunningScripts = "interface.running";
 constexpr float kErrorSize = 14.0F;
 constexpr std::size_t kMaxErrorLines = 12;
 
-// The name, time and size of each file.
-using Stamp = std::vector<std::tuple<std::string, std::filesystem::file_time_type, std::uintmax_t>>;
-
-Stamp get_stamp(const std::filesystem::path& folder) {
-    Stamp stamp;
-    std::error_code failed;
-    for (const auto& entry : std::filesystem::directory_iterator(folder, failed)) {
-        if (entry.path().extension() != ".luau") {
-            continue;
-        }
-        std::error_code missing;
-        stamp.emplace_back(entry.path().filename().string(), entry.last_write_time(missing),
-                           entry.file_size(missing));
-    }
-    std::ranges::sort(stamp);
-    return stamp;
-}
-
-// The start of the path of every script, which stands for the host's folder.
-constexpr std::string_view kScripts = "@game/interface/";
-
-// Keeps scripts from loading files outside the folder.
-bool is_plain_name(std::string_view name) {
-    if (name.empty() || name.front() < 'a' || name.front() > 'z') {
-        return false;
-    }
-    return std::ranges::all_of(
-        name, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
-}
+// The start of the path of every script, and of those in the host's own folder.
+constexpr std::string_view kGame = "@game/";
+constexpr std::string_view kInterface = "@game/interface/";
 
 std::vector<std::string> split_lines(const std::string& text) {
     std::vector<std::string> lines;
@@ -303,14 +274,14 @@ struct Host::Scripts {
     // Only set while a script runs.
     std::optional<timing::Deadline> deadline;
     std::vector<render::Quad> quads;
+    // The window in pixels, and the size of a point.
+    float width = 1.0F;
+    float height = 1.0F;
     float scale = 1.0F;
     std::vector<Box> clips;
     bool wants_text = false;
     std::vector<Request> requests;
-    const ObjectReader* object_reader = nullptr; // only set in a frame
 
-    Stamp stamp;
-    timing::Deadline next_check;
     std::string error;
     std::string reported;
 
@@ -335,7 +306,6 @@ struct Host::Scripts {
         state.reset();
         entry_ref = LUA_NOREF;
         wants_text = false;
-        stamp = get_stamp(folder);
         error.clear();
         state.reset(luaL_newstate());
         lua_State* L = state.get();
@@ -350,6 +320,7 @@ struct Host::Scripts {
         lua_newtable(L);
         lua_setfield(L, LUA_REGISTRYINDEX, kRunningScripts);
         add_modules(L);
+        add_object_fields(L);
         lua_pushcfunction(L, require, "require");
         lua_setglobal(L, "require");
         lua_pushcfunction(L, print, "print");
@@ -358,7 +329,7 @@ struct Host::Scripts {
 
         deadline.emplace(kMaxStartTime);
         lua_pushcfunction(L, require, "require");
-        const std::string path = std::string(kScripts) + entry;
+        const std::string path = std::string(kInterface) + entry;
         lua_pushlstring(L, path.data(), path.size());
         const int status = lua_pcall(L, 1, 1, 0);
         deadline.reset();
@@ -386,10 +357,12 @@ struct Host::Scripts {
         logging::log_info(kLog, "started from {}", (folder / (entry + ".luau")).string());
     }
 
-    void draw(const Facts& facts, const ObjectReader& read_object, float width, float height,
+    void draw(const Facts& facts, const ObjectSource& objects, float width_, float height_,
               float scale_, std::vector<render::Quad>& overlay) {
         quads.clear();
         clips.clear();
+        width = width_;
+        height = height_;
         scale = scale_;
         if (lua_State* L = state.get(); L != nullptr) {
             lua_getref(L, entry_ref);
@@ -399,9 +372,9 @@ struct Host::Scripts {
             lua_pushnumber(L, static_cast<double>(width / scale));
             lua_pushnumber(L, static_cast<double>(height / scale));
             deadline.emplace(kMaxFrameTime);
-            object_reader = &read_object;
+            set_object_source(L, &objects);
             const int status = lua_pcall(L, 3, 0, 0);
-            object_reader = nullptr;
+            set_object_source(L, nullptr);
             deadline.reset();
             if (status == LUA_OK) {
                 error.clear();
@@ -540,21 +513,22 @@ struct Host::Scripts {
             return 1;
         }
         lua_pop(L, 1);
-        const std::string name = path.substr(std::min(path.size(), kScripts.size()));
-        if (!path.starts_with(kScripts) || !is_plain_name(name)) {
-            luaL_error(L, "require: \"%s\" must be @game/interface/NAME, @host or @settings",
-                       path.c_str());
+        const bool is_own = path.starts_with(kInterface);
+        const std::string name =
+            path.substr(std::min(path.size(), is_own ? kInterface.size() : kGame.size()));
+        if (!path.starts_with(kGame)) {
+            luaL_error(L, "require: \"%s\" must be @game/PATH, @host or @settings", path.c_str());
         }
         if (is_running(L, name)) {
             luaL_error(L, "require: %s.luau requires itself", name.c_str());
         }
-
-        const Scripts& running = get_scripts(L);
         const std::string file = name + ".luau";
-        const std::optional<std::string> source = files::read(running.folder / file);
+        // The rest of the game is beside the host's folder.
+        const std::filesystem::path& folder = get_scripts(L).folder;
+        const std::filesystem::path place = (is_own ? folder : folder.parent_path()) / file;
+        const std::optional<std::string> source = files::read(place);
         if (!source) {
-            luaL_error(L, "require: %s does not exist in %s", file.c_str(),
-                       running.folder.string().c_str());
+            luaL_error(L, "require: %s does not exist", place.string().c_str());
         }
         std::size_t size = 0;
         const std::unique_ptr<char, decltype(&std::free)> bytecode(
@@ -869,13 +843,31 @@ struct Host::Scripts {
         return 2;
     }
 
-    static int get_value(lua_State* L) {
-        const ObjectReader* reader = get_scripts(L).object_reader;
-        if (reader == nullptr) {
-            luaL_error(L, "get_value only works in the frame function");
+    static int find_object(lua_State* L) {
+        push_object(L, {static_cast<std::uint64_t>(luaL_checknumber(L, 1))});
+        return 1;
+    }
+
+    static int get_objects_in_view(lua_State* L) {
+        const Scripts& running = get_scripts(L);
+        const std::vector<ObjectInView> found = get_object_source(L).find_objects_in_view(
+            get_object(L, 1), read_number(L, 2), running.width / running.height);
+        lua_createtable(L, static_cast<int>(found.size()), 0);
+        for (const auto& [index, each] : std::views::enumerate(found)) {
+            lua_createtable(L, 0, 5);
+            const auto number = [&](const char* key, float value) {
+                lua_pushnumber(L, static_cast<double>(value));
+                lua_setfield(L, -2, key);
+            };
+            push_object(L, each.object);
+            lua_setfield(L, -2, "object");
+            number("x", each.x * running.width / running.scale);
+            number("y", each.y * running.height / running.scale);
+            number("distance", each.distance);
+            lua_pushboolean(L, each.hidden ? 1 : 0);
+            lua_setfield(L, -2, "hidden");
+            lua_rawseti(L, -2, static_cast<int>(index) + 1);
         }
-        const auto object = static_cast<std::uint64_t>(luaL_checknumber(L, 1));
-        push_value(L, (*reader)(object, read_text(L, 2)));
         return 1;
     }
 
@@ -890,6 +882,9 @@ struct Host::Scripts {
         lua_setfield(L, -2, "@host");
         push_settings(L);
         lua_setfield(L, -2, "@settings");
+        // It only has types.
+        lua_pushboolean(L, 1);
+        lua_setfield(L, -2, "@sim");
         lua_pop(L, 1);
     }
 
@@ -899,7 +894,7 @@ struct Host::Scripts {
         lua_CFunction function;
         const char* type;
     };
-    static constexpr std::array<HostFunction, 9> kFunctions = {
+    static constexpr std::array<HostFunction, 10> kFunctions = {
         HostFunction{
             .name = "fill",
             .function = fill,
@@ -934,9 +929,14 @@ struct Host::Scripts {
             .type = "(wanted: boolean) -> ()",
         },
         HostFunction{
-            .name = "get_value",
-            .function = get_value,
-            .type = "(object: number, name: string) -> any",
+            .name = "get_object",
+            .function = find_object,
+            .type = "(id: number) -> Object",
+        },
+        HostFunction{
+            .name = "get_objects_in_view",
+            .function = get_objects_in_view,
+            .type = "(character: Object, reach: number) -> { InView }",
         },
         HostFunction{
             .name = "request",
@@ -951,6 +951,14 @@ std::string write_host_types() {
 -- The types of require("@host"), for the type checker and for editors.
 -- `ersatsz-luaucheck --write` generates this file from src/interface.
 -- docs/interface.md explains the functions.
+
+local types = require("@sim")
+
+-- An object in the world, as the scripts of kinds see others. It can only be read in `frame`.
+export type Object = types.Object
+-- `x` and `y` are in points, at the top of the object. `distance` is from the
+-- character, in metres. It is `hidden` behind something solid.
+export type InView = { object: Object, x: number, y: number, distance: number, hidden: boolean }
 
 -- {r, g, b, a} from 0 to 1, in sRGB. `a` is 1 if it is left out.
 export type Color = { number }
@@ -1022,28 +1030,17 @@ export type Host = {
 Host::Host(std::filesystem::path folder, std::string entry, text::Fonts& fonts, text::FaceId face)
     : scripts_(std::make_unique<Scripts>(std::move(folder), std::move(entry), fonts, face)) {
     scripts_->start();
-    scripts_->next_check = timing::Deadline(kCheckInterval);
 }
 
 Host::~Host() = default;
 
-void Host::poll() {
-    if (!scripts_->next_check.has_passed()) {
-        return;
-    }
-    scripts_->next_check = timing::Deadline(kCheckInterval);
-    reload_if_changed();
+void Host::reload() {
+    scripts_->start();
 }
 
-void Host::reload_if_changed() {
-    if (get_stamp(scripts_->folder) != scripts_->stamp) {
-        scripts_->start();
-    }
-}
-
-void Host::draw(const Facts& facts, const ObjectReader& read_object, float width, float height,
+void Host::draw(const Facts& facts, const ObjectSource& objects, float width, float height,
                 float scale, std::vector<render::Quad>& overlay) {
-    scripts_->draw(facts, read_object, width, height, std::max(scale, 0.01F), overlay);
+    scripts_->draw(facts, objects, width, height, std::max(scale, 0.01F), overlay);
 }
 
 bool Host::handle_event(const Event& event) {

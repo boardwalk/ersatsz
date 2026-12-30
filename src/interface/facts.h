@@ -213,7 +213,7 @@ template <typename Fields> void describe(Fields& fields, Timing& timing) {
     fields("tick_ms", timing.tick_ms);
 }
 
-// A player here who is in the world. `character` is an id for `get_value`. The
+// A player here who is in the world. `character` is an id for `get_object`. The
 // rest is their part of the window, which is 1 wide and 1 high.
 struct LocalPlayer {
     static constexpr std::string_view kType = "LocalPlayer";
@@ -235,10 +235,11 @@ template <typename Fields> void describe(Fields& fields, LocalPlayer& player) {
 }
 
 // Optional parts are only there while they are being shown. `frame` is the
-// number that --frames uses.
+// number that --frames uses, and `seconds` the time since the last one.
 struct Facts {
     static constexpr std::string_view kType = "Facts";
     std::uint64_t frame = 0;
+    double seconds = 0.0;
     std::vector<std::string> status;
     std::vector<LocalPlayer> players;
     std::optional<Menu> menu;
@@ -251,6 +252,7 @@ struct Facts {
 };
 template <typename Fields> void describe(Fields& fields, Facts& facts) {
     fields("frame", facts.frame);
+    fields("seconds", facts.seconds);
     fields("status", facts.status);
     fields("players", facts.players);
     fields("menu", facts.menu);

@@ -1,15 +1,14 @@
 #pragma once
 
 #include "interface/facts.h"
+#include "interface/objects.h"
 #include "interface/requests.h"
-#include "record/value.h"
 #include "render/scene.h"
 #include "text/fonts.h"
 #include "text/layout.h"
 
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -35,9 +34,6 @@ struct Event {
     bool pad = false; // from a gamepad
 };
 
-// Returns null if the object does not have the value.
-using ObjectReader = std::function<record::Value(std::uint64_t object, std::string_view name)>;
-
 class Host {
 public:
     // Starts `entry`.luau in `folder`.
@@ -48,15 +44,12 @@ public:
     Host(Host&&) = delete;
     Host& operator=(Host&&) = delete;
 
-    // Call every frame. Restarts the scripts if a file has changed, checking
-    // twice a second.
-    void poll();
-
-    void reload_if_changed();
+    // Reads all scripts again and starts them. Nothing is kept.
+    void reload();
 
     // Adds to `overlay`. If the scripts fail, shows the error instead. `scale`
     // is the size of a point in pixels.
-    void draw(const Facts& facts, const ObjectReader& read_object, float width, float height,
+    void draw(const Facts& facts, const ObjectSource& objects, float width, float height,
               float scale, std::vector<render::Quad>& overlay);
 
     // Returns true if the interface used the event, so the game should not see
