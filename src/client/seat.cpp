@@ -283,31 +283,29 @@ std::optional<sim::Input> Seat::begin_tick() {
     return bot_ ? std::nullopt : std::optional(read_player_input());
 }
 
-void Seat::finish_tick(bool ticked) {
-    if (ticked) {
-        const bool waited = requested_feet_.has_value();
-        const sim::Simulation& simulation = connection_->get_simulation();
-        if (!has_arrived()) {
-            // Still to come.
-        } else if (waited) {
-            if (std::exchange(awaiting_character_, false)) {
-                snap_to_simulation();
-                camera_.snap_behind(latest_.facing);
-            }
-            reset_camera();
-        } else {
-            latest_ = simulation.get_character(character_id_);
-            if (simulation.count_travels(character_id_) != travels_before_) {
-                handle_travel(feet_before_);
-            }
+void Seat::finish_tick() {
+    const bool waited = requested_feet_.has_value();
+    const sim::Simulation& simulation = connection_->get_simulation();
+    if (!has_arrived()) {
+        // Still to come.
+    } else if (waited) {
+        if (std::exchange(awaiting_character_, false)) {
+            snap_to_simulation();
+            camera_.snap_behind(latest_.facing);
         }
-        // In a replay, take the look from the recording.
-        if (const std::optional<Look> look = connection_->find_look(character_id_)) {
-            const bool jumped = look->jumped && look != latest_look_;
-            previous_look_ = jumped || !latest_look_ ? look : latest_look_;
-            latest_look_ = look;
-            replay_jumped_ = replay_jumped_ || jumped;
+        reset_camera();
+    } else {
+        latest_ = simulation.get_character(character_id_);
+        if (simulation.count_travels(character_id_) != travels_before_) {
+            handle_travel(feet_before_);
         }
+    }
+    // In a replay, take the look from the recording.
+    if (const std::optional<Look> look = connection_->find_look(character_id_)) {
+        const bool jumped = look->jumped && look != latest_look_;
+        previous_look_ = jumped || !latest_look_ ? look : latest_look_;
+        latest_look_ = look;
+        replay_jumped_ = replay_jumped_ || jumped;
     }
     controls_.finish_tick();
 }

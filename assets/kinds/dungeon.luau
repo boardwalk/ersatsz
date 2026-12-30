@@ -73,7 +73,6 @@ local dungeon: types.Kind<Dungeon> & grounds.Ground = {
         local made = (outside :: any) :: outsides.Outside
         local inside = made.inside :: grounds.Box
         local level = find_plan(place.plan).generate({
-            kind = place.plan,
             size = inside.size,
             entrance = made.entrance_cell,
             make_chance = place.make_chance :: any,

@@ -35,6 +35,8 @@ Later the same day NET-29, by compressing a large message as a whole before it i
 
 **Closed 2026-12-29, agreed with the user:** there was too much of it, and a new review would always find more. All that is not done was dropped on purpose and not moved to issues.md. Do not bring items back from the document or `items.json` unless the user asks.
 
+Of the 309 tidy-ups, the user wanted only the dead code deleted (2026-12-29), though I also offered small bugs filed there and wrong entries in issues.md.
+
 **The user's view of who to protect (2026-12-29):** wary of complexity that only protects the game from itself. Open which modes ship: local play, an official server, servers run by players. Fixes that protect a server are wanted in any case. Those that only protect a client from its server (CLIENT-1, not ticked) wait until players may run servers, which would need a review of its own.
 
 **Rejected by the user:** SIM-19 (2026-12-29), taken out of the document; see [[keep-physics-open]]. It is still in `items.json`, so do not bring it back from there.

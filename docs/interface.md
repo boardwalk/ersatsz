@@ -29,7 +29,7 @@ When a script changes, all of them start again and nothing is kept. If a script 
 | `fill(left, top, right, bottom, color)` | Draws a rectangle, with its edges on whole pixels. |
 | `draw_text(x, baseline, words, size, color, effects)` | Draws a line of text and returns its width. |
 | `measure(words, size)` | Returns the width of a line of text. |
-| `get_metrics(size)` | Returns the height above the baseline, the depth below it, and the gap between lines. |
+| `get_metrics(size)` | Returns the height above the baseline and the depth below it. |
 | `clip(left, top, right, bottom)` | Limits drawing to a box, inside the current one. |
 | `unclip()` | Goes back to the box before. |
 | `set_text_input(wanted)` | Turns typing on or off. |

@@ -171,7 +171,6 @@ void Server::handle_hello(const Address& from, std::string_view datagram) {
         .connection = Connection(id, kLimitsForClients),
         .handshake = std::nullopt,
         .welcome = make_welcome(hello_id, id, handshake.write()),
-        .key = {},
     });
     client->connection.set_tick_rate(tick_rate_);
     client->handshake = std::move(handshake);
@@ -198,7 +197,6 @@ void Server::handle_finish(const Address& from, std::string_view datagram) {
     }
     client.connection.set_keys(handshake->make_keys());
     client.connection.set_compressor(compressor_);
-    client.key = handshake->get_their_key();
     client.handshake.reset();
     client.welcome.clear();
     // Others may have taken the last places since its hello.
@@ -309,13 +307,6 @@ Connection* Server::find_connection(std::uint64_t id) {
     const auto client = clients_.find(id);
     return client == clients_.end() || !client->second->connected ? nullptr
                                                                   : &client->second->connection;
-}
-
-std::optional<Key> Server::find_key(std::uint64_t id) const {
-    const auto client = clients_.find(id);
-    return client == clients_.end() || !client->second->connected
-               ? std::nullopt
-               : std::optional(client->second->key);
 }
 
 Client::Client(std::unique_ptr<Datagrams> datagrams, const Address& server, std::uint64_t build,

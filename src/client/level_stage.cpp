@@ -272,7 +272,7 @@ public:
         }
         state_.connection->run_tick(inputs, looks);
         for (const std::unique_ptr<Seat>& seat : seats_) {
-            seat->finish_tick(true);
+            seat->finish_tick();
         }
         // After the seats, which look for the portal that a character has just
         // gone through. It may be gone by now.

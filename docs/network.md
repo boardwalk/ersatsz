@@ -33,7 +33,6 @@ The handshake is the Noise framework's XX pattern (`Noise_XX_25519_ChaChaPoly_BL
 
 Each end has a permanent key pair, and its public key is its identity. The ends learn each other's public keys during the handshake, and get two shared keys, one for each direction. Someone who listens in or changes the messages cannot get those keys.
 
-- The server recognizes a returning client by its public key.
 - A client that has met the server before expects the same public key, and refuses any other. On the first visit it has nothing to compare with, so someone in between could pose as the server.
 - Both ends must agree on the protocol and the build, or the handshake fails.
 

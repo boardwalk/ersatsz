@@ -123,8 +123,6 @@ public:
     // Also resets pitch and zoom.
     void snap_behind(world::Vec3 facing);
 
-    void snap_to_yaw(float yaw);
-
     void move_through(const world::Portal& portal);
 
     // Holds this view until the player rotates the camera.

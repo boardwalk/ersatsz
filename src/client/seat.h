@@ -85,7 +85,7 @@ public:
     // character has not arrived.
     [[nodiscard]] std::optional<sim::Input> begin_tick();
 
-    void finish_tick(bool ticked);
+    void finish_tick();
     void update_frame(const Elapsed& elapsed, float tick_fraction, timing::Time now);
     [[nodiscard]] render::Scene build_scene() const;
 

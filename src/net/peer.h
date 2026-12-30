@@ -63,7 +63,6 @@ public:
     // Takes no more from a client, which hears nothing and times out.
     void disconnect(std::uint64_t id);
     [[nodiscard]] Connection* find_connection(std::uint64_t id);
-    [[nodiscard]] std::optional<Key> find_key(std::uint64_t id) const;
 
 private:
     struct Client {
@@ -77,7 +76,6 @@ private:
         std::optional<Handshake> handshake;
         // Sent again if the same hello arrives again.
         std::string welcome;
-        Key key{};
     };
 
     [[nodiscard]] std::size_t count_connected() const;

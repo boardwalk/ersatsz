@@ -1,12 +1,9 @@
 #include "view/piece_mesh.h"
 
 #include <algorithm>
-#include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <map>
 #include <utility>
 #include <vector>
 
@@ -91,26 +88,6 @@ void add_face(render::MeshData& mesh, std::vector<render::Vec3> corners, render:
     }
 }
 
-void smooth(render::MeshData& mesh, const std::vector<std::size_t>& vertices) {
-    const auto place = [&mesh](std::size_t vertex) {
-        const render::Vec3 at = mesh.vertices[vertex].position;
-        const auto steps = static_cast<float>(world::kStepsPerMetre);
-        return std::array<std::int64_t, 3>{
-            std::llround(at.x * steps),
-            std::llround(at.y * steps),
-            std::llround(at.z * steps),
-        };
-    };
-    std::map<std::array<std::int64_t, 3>, render::Vec3> normals;
-    for (const std::size_t vertex : vertices) {
-        render::Vec3& sum = normals[place(vertex)];
-        sum = sum + mesh.vertices[vertex].normal;
-    }
-    for (const std::size_t vertex : vertices) {
-        mesh.vertices[vertex].normal = render::normalize(normals[place(vertex)]);
-    }
-}
-
 using Polygon = std::vector<render::Vec3>;
 
 class Mesher {
@@ -180,10 +157,6 @@ render::Color get_ground_color(world::Surface surface, bool is_light) {
 
 render::Color get_wall_color(world::Surface surface) {
     return get_side_color(surface);
-}
-
-void smooth_normals(render::MeshData& mesh, const std::vector<std::size_t>& vertices) {
-    smooth(mesh, vertices);
 }
 
 std::vector<render::MeshData> make_piece_meshes(const std::vector<world::Piece>& pieces,

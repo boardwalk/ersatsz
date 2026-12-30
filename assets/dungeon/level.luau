@@ -388,7 +388,7 @@ end
 
 -- Makes a level of a single room, with a walk along all its paths.
 function levels.make_sample(design: Design): types.Level
-    local level = make_empty(0)
+    local level = make_empty()
     add_room(level, design, vector.zero)
     level.room_names = { design.name }
     local circuit = level.circuit

@@ -40,8 +40,6 @@ Logins read_logins(const std::filesystem::path& user_folder) {
         }
         if (const std::optional<account::Proof> read = net::parse_key(proof)) {
             kept[{realm, name}] = *read;
-        } else {
-            kept.erase({realm, name});
         }
     }
     return kept;

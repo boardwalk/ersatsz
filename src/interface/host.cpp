@@ -866,8 +866,7 @@ struct Host::Scripts {
         const float size = read_size(L, 1);
         lua_pushnumber(L, static_cast<double>(shape.get_ascent() * size));
         lua_pushnumber(L, static_cast<double>(-shape.get_descent() * size));
-        lua_pushnumber(L, static_cast<double>(shape.get_line_gap() * size));
-        return 3;
+        return 2;
     }
 
     static int get_value(lua_State* L) {
@@ -921,7 +920,7 @@ struct Host::Scripts {
         HostFunction{
             .name = "get_metrics",
             .function = get_metrics,
-            .type = "(size: number) -> (number, number, number)",
+            .type = "(size: number) -> (number, number)",
         },
         HostFunction{
             .name = "clip",

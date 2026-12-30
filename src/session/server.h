@@ -220,7 +220,6 @@ private:
     struct RecordedChange {
         game::Change change;
         std::optional<std::vector<game::PartId>> touched_parts;
-        bool during_tick = false;
     };
     std::vector<RecordedChange> changes_;
     // From the last tick. Every client was told those in the parts that it held.
@@ -229,7 +228,6 @@ private:
         game::Input input;
     };
     std::map<game::Entity, ToldInput> told_inputs_;
-    bool stepping_ = false;
 };
 
 } // namespace session

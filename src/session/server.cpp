@@ -120,7 +120,6 @@ void Server::add_change(game::Change change, std::optional<std::vector<game::Par
     changes_.push_back({
         .change = std::move(change),
         .touched_parts = std::move(touched),
-        .during_tick = stepping_,
     });
 }
 
@@ -269,9 +268,7 @@ void Server::run_tick() {
     }
     game_->add_inputs(inputs);
     Updates updates = begin_updates(inputs);
-    stepping_ = true;
     simulation.step(inputs);
-    stepping_ = false;
     send_updates(std::move(updates));
     game_->finish_tick();
 }

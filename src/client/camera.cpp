@@ -551,11 +551,6 @@ void FollowCamera::snap_behind(world::Vec3 facing) {
     zoom_ = 1.0F;
 }
 
-void FollowCamera::snap_to_yaw(float yaw) {
-    swinging_ = false;
-    rotate_to(yaw);
-}
-
 void FollowCamera::pin_to(float yaw, float pitch, float distance) {
     swinging_ = false;
     rotate_to(yaw);

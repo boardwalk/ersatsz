@@ -176,7 +176,7 @@ export type Host = {
     fill: (left: number, top: number, right: number, bottom: number, color: Color) -> (),
     draw_text: (x: number, baseline: number, words: string, size: number, color: Color, effects: Effects?) -> number,
     measure: (words: string, size: number) -> number,
-    get_metrics: (size: number) -> (number, number, number),
+    get_metrics: (size: number) -> (number, number),
     clip: (left: number, top: number, right: number, bottom: number) -> (),
     unclip: () -> (),
     set_text_input: (wanted: boolean) -> (),

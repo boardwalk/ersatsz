@@ -67,14 +67,6 @@ float Face::get_descent() const {
     return static_cast<float>(descent) / font_->units_per_em;
 }
 
-float Face::get_line_gap() const {
-    int ascent = 0;
-    int descent = 0;
-    int gap = 0;
-    stbtt_GetFontVMetrics(&font_->info, &ascent, &descent, &gap);
-    return static_cast<float>(gap) / font_->units_per_em;
-}
-
 std::optional<Outline> Face::make_outline(std::uint32_t glyph, float per_em) const {
     const float scale = per_em / font_->units_per_em;
     const auto index = static_cast<int>(glyph);

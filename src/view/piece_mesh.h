@@ -24,7 +24,4 @@ void add_mesh_face(render::MeshData& mesh, std::vector<render::Vec3> corners, re
 [[nodiscard]] render::Color get_ground_color(world::Surface surface, bool light);
 [[nodiscard]] render::Color get_wall_color(world::Surface surface);
 
-// Gives vertices in the same place the same normal.
-void smooth_normals(render::MeshData& mesh, const std::vector<std::size_t>& vertices);
-
 } // namespace view

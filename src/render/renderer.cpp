@@ -354,10 +354,6 @@ public:
                update_panes({Pane{}}, 1.0F);
     }
 
-    MeshId add_mesh(const MeshData& mesh) {
-        return add_mesh(pack_mesh(mesh));
-    }
-
     MeshId add_mesh(PackedMesh mesh) {
         meshes_.emplace_back();
         const MeshId id{static_cast<std::uint32_t>(meshes_.size() - 1)};

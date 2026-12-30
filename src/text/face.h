@@ -47,7 +47,6 @@ public:
 
     [[nodiscard]] float get_ascent() const;
     [[nodiscard]] float get_descent() const;
-    [[nodiscard]] float get_line_gap() const;
 
     // Returns nothing for empty glyphs, such as a space.
     [[nodiscard]] std::optional<Outline> make_outline(std::uint32_t glyph, float per_em) const;

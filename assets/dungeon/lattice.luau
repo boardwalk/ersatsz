@@ -8,8 +8,6 @@ type Side = types.Side
 
 -- The request that the scripts for the rooms get.
 export type Request = {
-    -- The name of the plan.
-    read kind: string,
     -- The size of the box that the rooms are cut out of. Positions are from its
     -- lowest corner.
     read size: vector,
