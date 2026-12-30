@@ -9,6 +9,7 @@
 #include "client/controls.h"
 #include "client/dated.h"
 #include "client/elapsed.h"
+#include "client/game_actions.h"
 #include "client/hosts.h"
 #include "client/interface_events.h"
 #include "client/recording.h"
@@ -748,6 +749,8 @@ int run(const client::Options& options) {
     if (client::is_save_folder_missing(options)) {
         return 1;
     }
+    // The files of the player would lose what they say about actions that nobody has yet.
+    client::load_game_actions();
     settings::load(client::get_config_path(options, options.settings, "settings.luau"));
     settings::load(client::get_config_path(options, options.bindings, "bindings.luau"),
                    bindings::kBindings);

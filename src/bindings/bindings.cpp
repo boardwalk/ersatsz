@@ -396,14 +396,25 @@ std::optional<Device> get_device(const SDL_Event& event) {
 // NOLINTNEXTLINE(bugprone-exception-escape)
 Action::Action(const Layer& layer, const char* name, Kind kind,
                std::initializer_list<const char*> default_value, const char* help) noexcept
+    : Action(layer, name, kind,
+             std::vector<std::string>(default_value.begin(), default_value.end()), help) {}
+
+// NOLINTNEXTLINE(bugprone-exception-escape)
+Action::Action(const Layer& layer, const char* name, Kind kind,
+               std::vector<std::string> default_value, const char* help) noexcept
     : StoredSetting(layer, name, {}, help, settings::Reload::Live), layer_(layer), kind_(kind) {
-    std::optional<BoundTexts> bound = parse_texts({default_value.begin(), default_value.end()});
+    std::optional<BoundTexts> bound = parse_texts(std::move(default_value));
     if (!bound) {
         logging::log_error(kLog, "the action \"{}\" has an invalid default binding", name);
         std::abort();
     }
     set_default(*std::move(bound));
     layer.actions_.push_back(this);
+}
+
+bool can_bind(Kind kind, std::string_view text) {
+    const std::optional<Binding> binding = parse_binding(text);
+    return binding && is_suitable(*binding, kind);
 }
 
 std::string Action::describe_expected() const {

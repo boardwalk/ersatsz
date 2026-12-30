@@ -25,7 +25,9 @@ Agreed 2026-12-21: C++ matches bindings, the bindings are plain data in a Luau f
 
 **Why:** the user rejected keeping it in the settings file or wholly in scripts; bzr's keymap refused a whole file for one unknown name, and saved keymaps never got new defaults.
 
-**How to apply:** a new control is an `Action` in `controls.h`, never a key tested where it is used. See [[luau-typing]], [[camera-rework]], [[bzr-camera-source]].
+**Step 3, built 2026-12-30:** the game's actions are a list in `assets/actions.luau`, read by the client from its own files at startup (`src/client/game_actions.*`), before `bindings.luau`, or saved keys would be dropped as unknown. One rule: a press goes to the interface first, and to the character's script if nobody uses it. The names went from the sample that trains the wire's compression: 7 to 18 bytes more in a packet while a button is held, 3 to 5 fewer while walking.
+
+**How to apply:** a new control of the game is a line in `assets/actions.luau`; only what the client carries out itself is an `Action` in `controls.h`. Never test a key where it is used. See [[luau-typing]], [[camera-rework]], [[bzr-camera-source]].
 
 **Escape, 2026-12-24:** `toggle_menu` is bound to Escape as well as Start by default, since the user could not find a way out of the game without a gamepad (F1 was built in, but nothing said so). Going back is an action too, `go_back` in the layer `menus` (Escape and the pad's east), after the user asked why it was not "treated as a normal event": each device's `menu_player` in `WindowControls` offers it to the interface first, and if no window uses it, the press goes on to the other bindings, so Escape opens the menu. No state about open windows is kept. The last gamepad button for `go_back` cannot be removed, like that of `toggle_menu`. Arrows, the D-pad and Tab stay fixed in the toolkit. The editor can bind Escape too (the user's idea): to cancel, wait 5 s, or go back with the other kind of device.
 

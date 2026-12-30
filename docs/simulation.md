@@ -22,7 +22,7 @@ The camera and the interface are outside the simulation, and run on each client 
 ## Input
 
 - A player's input for a tick is the state of their controls: the name of each one that is not at rest, with a value of up to three parts from -1 to 1 (`sim/input.h`). A held button is 1, and a stick is its push to the right and forward.
-- The names are those of the client's bound actions, such as `move`, `jump`, `use` and `slot_1`. The simulation gives them no meaning. The script of the character reads them (`sim:get_control`, `sim:is_held`, `sim:is_pressed`).
+- The names are those of the game's actions (`assets/actions.luau`), such as `move`, `jump`, `use` and `slot_1`. The simulation gives them no meaning. The script of the character reads them (`sim:get_control`, `sim:is_held`, `sim:is_pressed`).
 - Of the tick before, only the names of the controls that were held are kept, which is all that `sim:is_pressed` needs. The old values must not become part of the state, or every turn of a camera would look like a wrong prediction.
 - `camera` says where the player looks: the camera's yaw and pitch, and the turning that was the player's own, in half turns, because a control goes from -1 to 1. The character's script changes them to radians, and uses the yaw to turn the stick's push into a direction on the ground.
 - The input has no objects or other arguments. A choice that a player makes in a panel, such as using or dropping a held object, goes to the host as a request (`game::AskCharacter`). The host checks it and passes it to the character, whose script reads it in its next turn.

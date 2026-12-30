@@ -71,6 +71,8 @@ constexpr float kTriggerUp = 0.4F;
 // The format is explained in the text of kBindings.
 std::optional<Binding> parse_binding(std::string_view text);
 std::string write_binding(const Binding& binding);
+// Returns true for the text of a binding that this kind of action can have.
+[[nodiscard]] bool can_bind(Kind kind, std::string_view text);
 std::string get_button_name(Button button);
 
 class Action;
@@ -104,6 +106,9 @@ class Action final : public settings::StoredSetting<BoundTexts> {
 public:
     Action(const Layer& layer, const char* name, Kind kind,
            std::initializer_list<const char*> default_value, const char* help) noexcept;
+    // `name` and `help` must last as long as the action.
+    Action(const Layer& layer, const char* name, Kind kind, std::vector<std::string> default_value,
+           const char* help) noexcept;
 
     [[nodiscard]] const Layer& get_layer() const {
         return layer_;

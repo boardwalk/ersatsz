@@ -3,6 +3,7 @@
 #include "bindings/event_time.h"
 #include "client/client_settings.h"
 #include "client/controls.h"
+#include "client/game_actions.h"
 #include "logging/logging.h"
 #include "settings/settings.h"
 #include "tracy/Tracy.hpp"
@@ -165,7 +166,8 @@ bool WindowControls::handle_presses(Interfaces* interfaces, const Stage& stage,
             requests.toggle_fullscreen = true;
             used = true;
         } else if ((press.action == &kSelect || press.action == &kGoBack ||
-                    press.action == &kToggleMenu || press.action == &kToggleInventory) &&
+                    press.action == &kToggleMenu ||
+                    std::ranges::contains(get_game_actions(), press.action)) &&
                    interfaces != nullptr) {
             used = interfaces->handle_event(
                        stage, device.last_event,

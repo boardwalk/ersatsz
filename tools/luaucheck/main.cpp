@@ -45,6 +45,7 @@ constexpr const char* kGame = "assets";
 constexpr std::array kSameEverywhere = {
     "assets/kinds/",
     "assets/dungeon/",
+    "assets/actions.luau",
     "assets/planner.luau",
     "checks/small_game/kinds/",
     "checks/small_game/dungeon/",

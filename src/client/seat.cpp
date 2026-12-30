@@ -1,6 +1,7 @@
 #include "client/seat.h"
 
 #include "client/controls.h"
+#include "client/game_actions.h"
 #include "client/markers.h"
 #include "ease/ease.h"
 #include "logging/logging.h"
@@ -967,11 +968,12 @@ sim::Input Seat::read_player_input() {
         return {};
     }
     sim::Input input;
-    const bindings::Push push = controls_.get_push(kMove);
-    sim::set_control(input, kMove.get_key(), {push.x, push.y, 0.0F});
-    for (const bindings::Action* button : kCharacterButtons) {
-        if (controls_.is_held(*button)) {
-            sim::push_control(input, button->get_key());
+    for (const bindings::Action* action : get_game_actions()) {
+        if (action->get_kind() == bindings::Kind::Direction) {
+            const bindings::Push push = controls_.get_push(*action);
+            sim::set_control(input, action->get_key(), {push.x, push.y, 0.0F});
+        } else if (controls_.is_held(*action)) {
+            sim::push_control(input, action->get_key());
         }
     }
     // The camera's yaw, pitch and the player's own turning of it, in half

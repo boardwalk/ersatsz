@@ -49,11 +49,18 @@ return {
 
 The comment at the top of the file explains the names. Keys are named by their place on a US keyboard, so a binding is in the same place on every keyboard.
 
-```cpp
-const bindings::Layer kWorld("world", "Playing in the world.");
-const bindings::Action kJump(kWorld, "jump", bindings::Kind::Button,
-                             {"pad:south", "key:space"}, "jump");
+The game's actions are listed in `assets/actions.luau`, and the engine knows nothing of what they do:
+
+```lua
+{ name = "jump", keys = { "pad:south", "key:space" }, help = "jump, or fly up" },
+{ name = "move", kind = "direction", keys = { "pad:left_stick", "keys:w,a,s,d" }, help = "run" },
 ```
+
+- The client reads the list from its own files when it starts, before `bindings.luau`. It never comes from a server. If the scripts of a server ask for a button that a client does not have, it counts as not pressed.
+- A press goes to the interface first, as an `action` event ([interface.md](interface.md)). If no script there uses it, the character's script gets it as one of its controls ([simulation.md](simulation.md)). So an action never says who it is for.
+- A mistake in the list ends the program when it starts, and the log says which entry is wrong.
+
+The actions that the client carries out itself, such as those of the camera, the map and the menus, are in `src/client/controls.h`. Both kinds are in the same sections of `bindings.luau`.
 
 ## Which action a button does
 

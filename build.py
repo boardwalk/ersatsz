@@ -160,7 +160,7 @@ RENDER_CHECK_REFERENCES = ROOT / "checks" / "pictures"
 # The game's own files in a package, as patterns under assets/. They get the same places
 # next to the program (src/assets). Large files are not included: the game downloads
 # them, as listed in the manifest (see build.py publish).
-SHIPPED_ASSETS = ("interface/*.luau", "kinds/**/*.luau", "dungeon/*.luau", "planner.luau", "fetched.txt")
+SHIPPED_ASSETS = ("interface/*.luau", "kinds/**/*.luau", "dungeon/*.luau", "planner.luau", "actions.luau", "fetched.txt")
 # The files under assets/ that the game downloads, the folder where publish puts them in
 # sealed form, the address where the game gets them, and the number of days that an
 # unused file stays there for older releases.
@@ -304,7 +304,7 @@ MODULES = [
             "animation",
             "view",
         ),
-        libraries=("tracy",),
+        libraries=("tracy", "Luau"),
         built=("SDL",),
     ),
     # --- The checks. `build.py check` runs all of them except land.

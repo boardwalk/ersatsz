@@ -100,18 +100,10 @@ inline constexpr std::string_view kUseControl = "use";
     return input;
 }
 
-// An input with every control that the game's client sends, so that the wire
-// can be trained to compress their names.
+// An input like most, for training the wire's compression.
 [[nodiscard]] inline Input make_sample_input() {
     Input input = make_push_input(0.5F, 0.5F);
     set_control(input, "camera", {0.5F, 0.5F, 0.5F});
-    constexpr std::array<std::string_view, 13> kButtons = {
-        "sprint", "fly_down", "toggle_flying", "jump",   "use",    "slot_1", "slot_2",
-        "slot_3", "slot_4",   "slot_5",        "slot_6", "slot_7", "slot_8",
-    };
-    for (const std::string_view name : kButtons) {
-        push_control(input, name);
-    }
     return input;
 }
 
