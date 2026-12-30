@@ -39,8 +39,8 @@ local partition: types.Kind = {
                 for name, value in message do
                     values[name] = value
                 end
-                values.what, values.from, values.kind, values.at = nil, nil, nil, nil
-                local made = sim:make(message.kind, message.at, values)
+                values.what, values.from, values.kind, values.at, values.orientation = nil, nil, nil, nil, nil
+                local made = sim:make(message.kind, message.at, values, message.orientation)
                 if place and made then
                     there[message.index] = { making = message.making }
                     places[place] = there

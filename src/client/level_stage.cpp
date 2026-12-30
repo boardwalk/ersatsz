@@ -67,7 +67,8 @@ sim::BodyView interpolate_other_character(const sim::BodyView& previous,
     sim::BodyView drawn = latest;
     if (!is_jump(previous.feet, latest.feet, tick_rate)) {
         drawn.feet = interpolate_position(previous.feet, latest.feet, tick_fraction, tick_rate);
-        drawn.facing = interpolate_facing(previous.facing, latest.facing, tick_fraction);
+        drawn.orientation =
+            interpolate_orientation(previous.orientation, latest.orientation, tick_fraction);
     }
     return drawn;
 }

@@ -59,15 +59,15 @@ public:
         for (const sim::Message& message : turn.get_messages()) {
             const sim::Value* at = sim::find_value(message.values, "at");
             if (const auto* place = at != nullptr ? std::get_if<world::Position>(at) : nullptr) {
-                static_cast<void>(turn.make("pile", *place, {{"coins", 5.0}}));
-                static_cast<void>(turn.make("grabber", *place, {}));
-                static_cast<void>(turn.make("grabber", *place, {}));
+                static_cast<void>(turn.make("pile", *place, {{"coins", 5.0}}, {}));
+                static_cast<void>(turn.make("grabber", *place, {}, {}));
+                static_cast<void>(turn.make("grabber", *place, {}, {}));
             }
         }
     }
 };
 
-// Remembers the way a character near it faces, and tries to destroy it.
+// Remembers that a character near it faces south, and tries to destroy it.
 class Meddler final : public sim::Kind {
 public:
     void step(sim::Turn& turn) const override {
@@ -76,9 +76,9 @@ public:
             if (!seen || seen->kind != sim::kCharacterKind) {
                 continue;
             }
-            if (const sim::Value* facing = turn.get_value(other, sim::kFacing);
-                facing != nullptr && turn.get_value(turn.get_self(), "seen") == nullptr) {
-                turn.set_value("seen", *facing);
+            const world::Vec3 forward = world::get_forward(seen->orientation);
+            if (forward.z > 0.5F && turn.get_value(turn.get_self(), "seen") == nullptr) {
+                turn.set_value("seen", forward);
             } else {
                 turn.destroy(other);
             }
@@ -128,6 +128,7 @@ bool check_character_object(const std::vector<world::Piece>& floor, const world:
         .position = beside,
         .values = {},
         .velocity = {},
+        .orientation = {},
     };
     simulation.load_column({
         .column = {beside.sector.x, 0, beside.sector.z},
@@ -160,14 +161,14 @@ bool check_character_object(const std::vector<world::Piece>& floor, const world:
                        faces_south(simulation.get_objects().get_value(meddler.id, "seen"));
     sim::CharacterObjects left = simulation.remove_character(kWho);
     const bool leaves = left.character.id == kWho &&
-                        faces_south(sim::find_value(left.character.values, sim::kFacing)) &&
+                        world::get_forward(left.character.orientation).z > 0.99F &&
                         std::ranges::none_of(simulation.get_objects().collect_infos(),
                                              sim::is_character, &sim::ObjectInfo::id);
     left.character.position = world::add_offset(at, {20.0F, 0.0F, 0.0F});
     simulation.add_character(std::move(left));
     steps(2);
     sim::Simulation again(floor, {}, {}, check::load_kinds());
-    const bool returns = faces_south(simulation.get_objects().get_value(kWho, sim::kFacing)) &&
+    const bool returns = world::get_forward(simulation.get_body(kWho).orientation).z > 0.99F &&
                          again.restore(simulation.save()) && again.hash() == simulation.hash();
     if (!is_object || !stays || !leaves || !returns) {
         std::println(stderr,
@@ -242,7 +243,7 @@ bool check_moving_objects() {
     sim::Simulation simulation = make_simulation();
     // It stands in the walker's way, and an arrow's.
     simulation.add_character(kWho, world::make_position(base + world::Cell(60, 0, 6)));
-    add(simulation, "walker", {8, 0, 6}, {{"walks", true}});
+    add(simulation, "walker", {8, 0, 6}, {});
     for (const std::int32_t south : {6, 14}) {
         add(simulation, "arrow", {16, 2, south},
             {{"motion", world::Vec3(6.0F, 0.0F, 0.0F)}, {"needs_ground", true}});

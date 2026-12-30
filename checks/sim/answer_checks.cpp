@@ -79,10 +79,10 @@ bool check_answers() {
     const sim::Kinds kinds = check::load_kinds();
     const world::Vec3 box(1.0F, 3.0F, 2.0F);
     const sim::Answer<std::optional<sim::Look>> gate =
-        kinds.by_name.find("gate")->second->get_look({{"box", box}, {"other", 1.0}});
+        kinds.by_name.find("gate")->second->get_look({{"other", 1.0}, {"size", box}});
     expect(gate.result && gate.result->parts.front().size == box &&
-               sim::is_current(gate.read_values, {{"box", box}, {"other", 2.0}}) &&
-               !sim::is_current(gate.read_values, {{"box", box * 2.0F}}),
+               sim::is_current(gate.read_values, {{"other", 2.0}, {"size", box}}) &&
+               !sim::is_current(gate.read_values, {{"size", box * 2.0F}}),
            "the look of an object does not depend on just what its script read");
     return expect.is_good();
 }

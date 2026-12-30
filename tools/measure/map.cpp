@@ -172,10 +172,9 @@ private:
                 baddies_.push_back(place);
             } else if (object.kind == "portal") {
                 exit_ = place;
-                const auto* facing = find_value<world::Vec3>(object, "facing");
-                map_.exit_facing = facing != nullptr ? *facing : world::Vec3();
+                map_.exit_facing = world::get_level_forward(object.orientation);
             }
-            const auto* box = find_value<world::Vec3>(object, "box");
+            const auto* box = find_value<world::Vec3>(object, "size");
             if (box != nullptr) {
                 map_.solids.add_box(place, *box * 2.0F);
             }

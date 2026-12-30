@@ -20,8 +20,8 @@ namespace dungeon {
 
 // The host gives these values to every object of a place (game/object_messages.h), so a
 // script cannot use the names for its own.
-inline constexpr std::array<std::string_view, 5> kEngineValues = {
-    "at", "dungeon", "index", "kind", "making",
+inline constexpr std::array<std::string_view, 6> kEngineValues = {
+    "at", "dungeon", "index", "kind", "making", "orientation",
 };
 
 struct Part {
@@ -37,6 +37,7 @@ struct PlacedObject {
     std::string kind;
     world::Vec3 at;
     ObjectValues values;
+    world::Orientation orientation;
 };
 
 struct Exit {

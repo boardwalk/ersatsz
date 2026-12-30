@@ -1,23 +1,15 @@
 #pragma once
 
 #include "sim/body.h"
-#include "sim/ids.h"
-#include "sim/objects.h"
 
 #include <Jolt/Jolt.h>
 
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 
-#include <optional>
-
 // Capsules that scripts describe, for hit shapes and for bodies.
 namespace sim {
 
 [[nodiscard]] bool is_valid(const Capsule& capsule);
-
-// Reads `kBodyFrom` and the values with it. Returns nothing if one of them is missing or
-// has the wrong type.
-[[nodiscard]] std::optional<Capsule> read_body_capsule(const Objects& objects, ObjectId id);
 
 struct CapsuleShape {
     JPH::Ref<JPH::Shape> shape; // upright, around its middle
@@ -26,5 +18,9 @@ struct CapsuleShape {
 };
 
 [[nodiscard]] CapsuleShape make_capsule_shape(const Capsule& capsule);
+
+// For the physics engine, which measures it from the body's position. One that nothing touches
+// becomes a tiny ball.
+[[nodiscard]] JPH::Ref<JPH::Shape> make_body_shape(const Capsule& capsule);
 
 } // namespace sim

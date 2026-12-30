@@ -46,9 +46,6 @@ constexpr float kFocusHeight = 1.0F;
 
 constexpr render::Color kSky{0.035F, 0.05F, 0.08F};
 
-// From the feet to the middle of the character. A portal moves whoever's
-// middle crosses it.
-constexpr world::Vec3 kMiddle(0.0F, sim::kCharacterHalfHeight + sim::kCharacterRadius, 0.0F);
 // The camera lines up with a doorway the character will reach within this many
 // seconds.
 constexpr float kDoorwayLookahead = 1.5F;
@@ -114,10 +111,14 @@ bool is_in_doorway(const world::Portal& portal, const world::Position& middle) {
                                     world::add_offset(middle, portal.facing * kReach));
 }
 
+Placed get_placed(const sim::BodyView& body) {
+    return {.position = body.feet, .orientation = body.orientation};
+}
+
 sim::BodyView move_through(sim::BodyView character, const world::Portal& portal) {
     character.feet = world::get_exit_position(portal, character.feet);
     character.velocity = world::rotate_around_up(character.velocity, portal.turn);
-    character.facing = world::rotate_around_up(character.facing, portal.turn);
+    character.orientation = world::rotate_around_up(character.orientation, portal.turn);
     character.ground_up = world::rotate_around_up(character.ground_up, portal.turn);
     return character;
 }
@@ -159,7 +160,7 @@ Seat::Seat(StageState& state, const game::Welcome& welcome)
     controls_.set_layers({&kWorldLayer, &kWindowLayer});
     latest_.feet = welcome.feet;
     snap_to_simulation();
-    camera_.snap_behind(latest_.facing);
+    camera_.snap_behind(world::get_level_forward(latest_.orientation));
     reset_camera();
     // Snap the camera behind the character once it arrives.
     awaiting_character_ = requested_feet_.has_value();
@@ -237,7 +238,7 @@ void Seat::finish_tick() {
     } else if (waited) {
         if (std::exchange(awaiting_character_, false)) {
             snap_to_simulation();
-            camera_.snap_behind(latest_.facing);
+            camera_.snap_behind(world::get_level_forward(latest_.orientation));
         }
         reset_camera();
     } else {
@@ -337,12 +338,16 @@ render::Scene Seat::build_scene() const {
         const world::Portal& portal = *crossed_portal_;
         if (is_in_doorway(portal, world::add_offset(world::get_entry_position(
                                                         portal, interpolate_character().feet),
-                                                    kMiddle))) {
+                                                    get_middle_height(latest_.shape)))) {
             character.append_range(
                 create_moving_instances([&](const sim::BodyView& real, Frame frame) {
-                    return create_body_instances(view, world::get_entry_position(portal, real.feet),
-                                                 world::rotate_around_up(real.facing, -portal.turn),
-                                                 frame);
+                    return create_body_instances(
+                        view,
+                        {
+                            .position = world::get_entry_position(portal, real.feet),
+                            .orientation = world::rotate_around_up(real.orientation, -portal.turn),
+                        },
+                        frame);
                 }));
             const render::Vec3 near = convert_to_render(get_way_through(portal, eye) * -1.0F);
             const world::Vec3 middle = world::get_offset(view, portal.position);
@@ -387,7 +392,7 @@ bool Seat::is_showing_map() const {
 }
 
 bool Seat::is_roofed(const world::Position& feet) const {
-    const view::Place place = find_place(world::add_offset(feet, kMiddle));
+    const view::Place place = find_place(world::add_offset(feet, get_middle_height(latest_.shape)));
     return place && !world::is_open_to_sky(level_, *place);
 }
 
@@ -456,10 +461,16 @@ render::DoorwayView Seat::build_doorway_view(const world::Portal& portal,
     // Show the part of the character that already sticks out of the far side.
     std::vector<render::Instance> things;
     if (!crossed_portal_ &&
-        is_in_doorway(portal, world::add_offset(interpolate_character().feet, kMiddle))) {
+        is_in_doorway(portal, world::add_offset(interpolate_character().feet,
+                                                get_middle_height(latest_.shape)))) {
         things.append_range(create_moving_instances([&](const sim::BodyView& real, Frame frame) {
-            return create_body_instances(view, world::get_exit_position(portal, real.feet),
-                                         world::rotate_around_up(real.facing, portal.turn), frame);
+            return create_body_instances(
+                view,
+                {
+                    .position = world::get_exit_position(portal, real.feet),
+                    .orientation = world::rotate_around_up(real.orientation, portal.turn),
+                },
+                frame);
         }));
     }
     apply_styles(things, character_id_);
@@ -585,9 +596,9 @@ std::vector<render::Instance> Seat::create_other_characters(const world::Positio
     }
     for (const StageState::OtherCharacter& other : state_.other_characters) {
         std::vector<render::Instance> parts =
-            create_look_instances(state_, other.id, view, other.drawn.feet, other.drawn.facing);
-        add_motion(parts, create_look_instances(state_, other.id, view, other.previously_drawn.feet,
-                                                other.previously_drawn.facing, Frame::Last));
+            create_look_instances(state_, other.id, view, get_placed(other.drawn));
+        add_motion(parts, create_look_instances(state_, other.id, view,
+                                                get_placed(other.previously_drawn), Frame::Last));
         apply_styles(parts, other.id);
         instances.append_range(std::move(parts));
     }
@@ -640,7 +651,7 @@ sim::BodyView Seat::interpolate_character() const {
     sim::BodyView view = latest_;
     view.feet = world::add_offset(previous_.feet, along);
     view.velocity = (previous_.velocity * (1.0F - t)) + (latest_.velocity * t);
-    view.facing = interpolate_facing(previous_.facing, latest_.facing, t);
+    view.orientation = interpolate_orientation(previous_.orientation, latest_.orientation, t);
     return view;
 }
 
@@ -678,7 +689,7 @@ FollowCamera::Subject Seat::get_camera_subject() const {
         const float back = -crossed_portal_->turn;
         character.feet = world::get_entry_position(*crossed_portal_, character.feet);
         character.velocity = world::rotate_around_up(character.velocity, back);
-        character.facing = world::rotate_around_up(character.facing, back);
+        character.orientation = world::rotate_around_up(character.orientation, back);
         character.ground_up = world::rotate_around_up(character.ground_up, back);
         doorway = FollowCamera::Doorway{
             .foot = crossed_portal_->position,
@@ -693,7 +704,7 @@ FollowCamera::Subject Seat::get_camera_subject() const {
     return {
         .feet = character.feet,
         .velocity = character.velocity,
-        .facing = character.facing,
+        .facing = world::get_level_forward(character.orientation),
         .ground_up = character.on_ground ? std::optional(character.ground_up) : std::nullopt,
         .outdoors = !current_place_,
         .doorway = doorway,
@@ -703,7 +714,8 @@ FollowCamera::Subject Seat::get_camera_subject() const {
 // Returns the portal the character will go through soon at its current
 // speed.
 const world::Portal* Seat::find_doorway_ahead(const sim::BodyView& character) const {
-    const world::Position middle = world::add_offset(character.feet, kMiddle);
+    const world::Position middle =
+        world::add_offset(character.feet, get_middle_height(latest_.shape));
     const world::Position later = world::add_offset(
         middle, world::Vec3(character.velocity.x, 0.0F, character.velocity.z) * kDoorwayLookahead);
     for (const world::Portal& portal : portals_) {
@@ -739,8 +751,9 @@ void Seat::handle_travel(const world::Position& feet_before) {
     const world::Portal* crossed = nullptr;
     for (const world::Portal& portal : portals_) {
         if (world::is_portal_crossed(
-                portal, world::add_offset(feet_before, kMiddle),
-                world::add_offset(world::get_entry_position(portal, feet), kMiddle))) {
+                portal, world::add_offset(feet_before, get_middle_height(latest_.shape)),
+                world::add_offset(world::get_entry_position(portal, feet),
+                                  get_middle_height(latest_.shape)))) {
             crossed = &portal;
             break;
         }
@@ -750,7 +763,8 @@ void Seat::handle_travel(const world::Position& feet_before) {
         return;
     }
     crossed_portal_ = *crossed;
-    crossing_direction_ = get_way_through(*crossed, world::add_offset(feet_before, kMiddle));
+    crossing_direction_ =
+        get_way_through(*crossed, world::add_offset(feet_before, get_middle_height(latest_.shape)));
     previous_ = move_through(previous_, *crossed);
     drawn_ = move_through(drawn_, *crossed);
 }
@@ -859,9 +873,8 @@ std::vector<render::Instance> Seat::create_portal_instances(const world::Positio
 }
 
 std::vector<render::Instance> Seat::create_body_instances(const world::Position& view,
-                                                          const world::Position& feet,
-                                                          world::Vec3 facing, Frame frame) const {
-    return create_look_instances(state_, character_id_, view, feet, facing, frame);
+                                                          const Placed& at, Frame frame) const {
+    return create_look_instances(state_, character_id_, view, at, frame);
 }
 
 // Builds instances with `parts` for this frame and the last, so that they
@@ -880,12 +893,12 @@ float Seat::get_opacity_from(const world::Position& eye) const {
     constexpr float kWhole = 0.5F;
     const world::Vec3 from_feet = world::get_offset(interpolate_character().feet, eye);
     // Measure from the surface of the capsule.
-    const float low = sim::kCharacterRadius;
-    const float high = sim::kCharacterRadius + (2.0F * sim::kCharacterHalfHeight);
+    const sim::Capsule& shape = latest_.shape;
+    const auto [low, high] = std::minmax(shape.from.y, shape.to.y);
     const float up = std::clamp(from_feet.y, low, high);
     const float away = std::sqrt((from_feet.x * from_feet.x) + (from_feet.z * from_feet.z) +
                                  ((from_feet.y - up) * (from_feet.y - up))) -
-                       sim::kCharacterRadius;
+                       shape.radius;
     return ease::ease_in_out(std::clamp((away - kGone) / (kWhole - kGone), 0.0F, 1.0F));
 }
 
@@ -901,7 +914,7 @@ std::vector<render::Instance> Seat::create_character_parts(const world::Position
                                                            Frame frame) const {
     const render::Vec3 feet = convert_to_render(world::get_offset(view, character.feet));
     std::vector<render::Instance> instances =
-        create_body_instances(view, character.feet, character.facing, frame);
+        create_body_instances(view, get_placed(character), frame);
     constexpr float kFrom = 0.3F;
     const world::Position knee = world::add_offset(character.feet, {0.0F, kFrom, 0.0F});
     if (const std::optional<float> drop =
@@ -912,7 +925,7 @@ std::vector<render::Instance> Seat::create_character_parts(const world::Position
             .mesh = sphere_,
             .transform =
                 render::make_transform({feet.x, feet.y + kFrom - *drop + 0.03F, feet.z}, {},
-                                       {sim::kCharacterRadius, 0.012F, sim::kCharacterRadius}),
+                                       {character.shape.radius, 0.012F, character.shape.radius}),
             .color = kShadow,
         });
     }

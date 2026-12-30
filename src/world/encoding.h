@@ -2,6 +2,7 @@
 
 #include "record/fields.h"
 #include "record/value.h"
+#include "world/orientation.h"
 #include "world/position.h"
 
 // Saves and sends positions, boxes and areas. Cells, sectors and vectors are lists of
@@ -18,6 +19,10 @@ namespace world {
 [[nodiscard]] record::Value encode(const Vec3& vector);
 // Refuses a vector that is not usable, as a machine that sends one may want.
 [[nodiscard]] bool decode(const record::Value& value, Vec3& vector);
+
+// Four numbers. A length that is not one is put right.
+[[nodiscard]] record::Value encode(const Orientation& orientation);
+[[nodiscard]] bool decode(const record::Value& value, Orientation& orientation);
 
 template <typename Fields> void describe(Fields& fields, Position& position) {
     fields("sector", position.sector);

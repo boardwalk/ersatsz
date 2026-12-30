@@ -1,6 +1,7 @@
 
 #include "world/encoding.h"
 
+#include <cmath>
 #include <utility>
 
 namespace world {
@@ -55,6 +56,34 @@ record::Value encode(const Vec3& vector) {
 
 bool decode(const record::Value& value, Vec3& vector) {
     return read_triple(value, vector.x, vector.y, vector.z) && is_usable(vector);
+}
+
+record::Value encode(const Orientation& orientation) {
+    record::List list;
+    list.items = {
+        record::make_value(orientation.x),
+        record::make_value(orientation.y),
+        record::make_value(orientation.z),
+        record::make_value(orientation.w),
+    };
+    return record::Value(std::move(list));
+}
+
+bool decode(const record::Value& value, Orientation& orientation) {
+    const auto* list = value.get_if<record::List>();
+    if (list == nullptr || list->items.size() != 4 ||
+        !record::read_value(list->items[0], orientation.x) ||
+        !record::read_value(list->items[1], orientation.y) ||
+        !record::read_value(list->items[2], orientation.z) ||
+        !record::read_value(list->items[3], orientation.w)) {
+        return false;
+    }
+    // One that is right already must not change, or machines would differ.
+    const auto [x, y, z, w] = orientation;
+    if (!(std::abs((x * x) + (y * y) + (z * z) + (w * w) - 1.0F) < 1.0e-4F)) {
+        orientation = normalize(orientation);
+    }
+    return true;
 }
 
 } // namespace world

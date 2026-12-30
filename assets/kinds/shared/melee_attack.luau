@@ -9,7 +9,6 @@ export type Attacking = {
     melee_attack_at: number?,
     -- The ids that this attack has hurt, with a space before and after each.
     melee_attack_hurt: string?,
-    facing: vector?,
 }
 
 export type Style = {
@@ -30,7 +29,6 @@ export type Style = {
 
 local melee_attack = {}
 
-local EAST = vector.create(1, 0, 0)
 -- In metres.
 local HEIGHT = 0.8
 local START = 0.3
@@ -48,7 +46,7 @@ local function send_hurt_at(self: types.Self<Attacking>, sim: types.Sim, style: 
     if not feet then
         return
     end
-    local facing = self.facing or EAST
+    local facing = self.forward
     local cos, sin = math.cos(angle), math.sin(angle)
     local way = vector.create(facing.x * cos - facing.z * sin, 0, facing.x * sin + facing.z * cos)
     local up = sim:get_ground_normal(self)

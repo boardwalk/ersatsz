@@ -142,7 +142,10 @@ template <typename Fields> void describe(Fields& fields, Snapshot::Character& ch
     if (value.get_if<std::string>() != nullptr) {
         return read(std::string());
     }
-    if (value.get_if<record::List>() != nullptr) {
+    if (const auto* list = value.get_if<record::List>()) {
+        if (list->items.size() == 4) {
+            return read(world::Orientation());
+        }
         return read(world::Vec3());
     }
     if (const auto* map = value.get_if<record::Map>()) {
@@ -198,6 +201,7 @@ template <typename Fields> void describe(Fields& fields, Object& object) {
     fields("position", object.position);
     fields("values", object.values);
     fields("velocity", object.velocity);
+    fields("orientation", object.orientation);
 }
 
 template <typename Fields> void describe(Fields& fields, CharacterObjects& character) {

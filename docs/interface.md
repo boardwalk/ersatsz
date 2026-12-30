@@ -52,7 +52,7 @@ Every client reads the scripts from its own files, and never gets them from a se
 
 `get_character`, `get_objects_in_view`, `add_style` and `send_request` only work in the interface of a player.
 
-Objects read as they do in the scripts of kinds: `object.kind`, `object.owner`, `object.velocity` and the values that their kind gives them, such as `object.health`. A value is nil if there is no such object or value, or if it is a position. Scripts can only read them in `frame`, and cannot change them. The same object is equal each time, so it can be a key of a table.
+Objects read as they do in the scripts of kinds: `object.kind`, `object.owner`, `object.velocity`, `object.forward` and the values that their kind gives them, such as `object.health`. A value is nil if there is no such object or value, or if it is a position or an orientation. Scripts can only read them in `frame`, and cannot change them. The same object is equal each time, so it can be a key of a table.
 
 Positions and sizes are in points from the top left. The game chooses how many pixels a point has. A colour is `{r, g, b, a}` with values from 0 to 1, in sRGB. `a` is 1 if it is left out. Later drawing covers earlier drawing.
 

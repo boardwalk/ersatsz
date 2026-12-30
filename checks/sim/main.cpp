@@ -219,12 +219,14 @@ world::Level make_course(world::Cell base) {
     made.objects.push_back({
         .kind = "gate",
         .position = world::make_position(base + world::Cell(90, 0, 0)),
-        .values = {{"box", world::convert_to_metres({2, 6, kCourseWide})}},
+        .values = {{"size", world::convert_to_metres({2, 6, kCourseWide})}},
+        .orientation = {},
     });
     made.objects.push_back({
         .kind = "ball",
         .position = world::make_position(base + world::Cell(70, 0, middle)),
         .values = {},
+        .orientation = {},
     });
     made.objects.push_back(world::make_portal_object({
         .position = world::make_position(base + world::Cell(120, 0, middle)),
@@ -582,8 +584,8 @@ bool check_blocked_walk(const Journal& met) {
     const sim::BodyView stander = simulation.get_body(kWho + 1);
     const float apart = world::get_offset(walker.feet, stander.feet).x;
     const world::Vec3 shoved = world::get_offset(here.others.starts.front(), stander.feet);
-    if (walker.feet.sector == stander.feet.sector || apart < 2.0F * sim::kCharacterRadius ||
-        apart > (2.0F * sim::kCharacterRadius) + 0.1F || std::hypot(shoved.x, shoved.z) > 0.01F) {
+    if (walker.feet.sector == stander.feet.sector || apart < 2.0F * check::kBodyRadius ||
+        apart > (2.0F * check::kBodyRadius) + 0.1F || std::hypot(shoved.x, shoved.z) > 0.01F) {
         std::println(stderr,
                      "ersatsz-simcheck: a character in the next sector did not block another: "
                      "{:.3f} m between them, and it was pushed {:.3f} m",

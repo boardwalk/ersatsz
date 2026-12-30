@@ -50,6 +50,7 @@ sim::Object make_object(std::uint64_t number, std::uint64_t owner, sim::Value de
         .position = {.sector = kColumn, .offset = {}},
         .values = {},
         .velocity = {},
+        .orientation = {},
     };
     sim::set_value(object.values, sim::kDecaysAt, std::move(decays_at));
     return object;

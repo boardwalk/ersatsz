@@ -31,6 +31,13 @@ inline void add_to_hash(sim::Hasher& hasher, const world::Vec3& vector) {
     hasher.add_number(vector.z);
 }
 
+inline void add_to_hash(sim::Hasher& hasher, const world::Orientation& orientation) {
+    hasher.add_number(orientation.x);
+    hasher.add_number(orientation.y);
+    hasher.add_number(orientation.z);
+    hasher.add_number(orientation.w);
+}
+
 inline void add_to_hash(sim::Hasher& hasher, const world::Position& position) {
     hasher.add_number(position.sector.x);
     hasher.add_number(position.sector.y);
@@ -80,6 +87,7 @@ inline void add_to_hash(sim::Hasher& hasher, const decltype(world::LevelObject::
         detail::add_to_hash(hasher, object.kind);
         detail::add_to_hash(hasher, object.position);
         detail::add_to_hash(hasher, object.values);
+        detail::add_to_hash(hasher, object.orientation);
     }
     const dungeon::Outside& outside = place.outside;
     detail::add_to_hash(hasher, outside.inside);

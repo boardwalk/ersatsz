@@ -44,11 +44,7 @@ struct SharedShapes {
                  PlacedSource nearby_);
 
     [[nodiscard]] JPH::Ref<JPH::CharacterVirtualSettings>
-    make_character_settings(ObjectId id) const;
-
-    // For others to collide with. Upright without a capsule.
-    [[nodiscard]] JPH::Ref<JPH::CharacterVirtualSettings>
-    make_character_settings(ObjectId id, const std::optional<Capsule>& capsule) const;
+    make_character_settings(ObjectId id, const JPH::Shape* shape) const;
 
     [[nodiscard]] bool has_sources() const {
         return ground_source || placed_source;

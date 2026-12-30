@@ -1,5 +1,6 @@
 #pragma once
 
+#include "world/orientation.h"
 #include "world/pieces.h"
 #include "world/position.h"
 #include "world/spaces.h"
@@ -68,6 +69,7 @@ struct LevelObject {
     Position position;
     std::vector<std::pair<std::string, std::variant<bool, double, std::string, Vec3, Position>>>
         values;
+    Orientation orientation;
 };
 
 [[nodiscard]] LevelObject make_portal_object(const Portal& portal);

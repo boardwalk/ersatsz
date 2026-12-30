@@ -120,8 +120,8 @@ public:
     };
     // Returns nothing for the map, or without a character.
     [[nodiscard]] std::optional<Sight> get_sight() const;
-    [[nodiscard]] const world::Position& get_drawn_feet() const {
-        return drawn_.feet;
+    [[nodiscard]] Placed get_drawn() const {
+        return {.position = drawn_.feet, .orientation = drawn_.orientation};
     }
 
 private:
@@ -155,10 +155,8 @@ private:
     [[nodiscard]] std::vector<world::Portal> find_doorways() const;
     [[nodiscard]] std::vector<render::Instance>
     create_portal_instances(const world::Position& view) const;
-    [[nodiscard]] std::vector<render::Instance> create_body_instances(const world::Position& view,
-                                                                      const world::Position& feet,
-                                                                      world::Vec3 facing,
-                                                                      Frame frame) const;
+    [[nodiscard]] std::vector<render::Instance>
+    create_body_instances(const world::Position& view, const Placed& at, Frame frame) const;
     template <typename Parts>
     [[nodiscard]] std::vector<render::Instance> create_moving_instances(const Parts& parts) const;
     [[nodiscard]] float get_opacity_from(const world::Position& eye) const;

@@ -2,7 +2,6 @@
 
 #include "client/stage_state.h"
 
-#include <algorithm>
 #include <cmath>
 #include <ranges>
 #include <utility>
@@ -10,13 +9,6 @@
 namespace client {
 
 namespace {
-
-// Turns the x axis to a direction along the ground, using half-angle formulas.
-render::Quat make_turn(world::Vec3 way) {
-    const float half_cos = std::sqrt(std::max(0.0F, (1.0F + way.x) * 0.5F));
-    const float half_sin = std::sqrt(std::max(0.0F, (1.0F - way.x) * 0.5F));
-    return {0.0F, way.z > 0.0F ? -half_sin : half_sin, 0.0F, half_cos};
-}
 
 // Rounded, so that a script is not asked again for each tiny difference.
 float measure_speed(const std::optional<world::Position>& from, const sim::BodyView& body,
@@ -103,17 +95,17 @@ render::Mat4 make_box_transform(const sim::LookPart& box) {
 }
 
 std::vector<render::Instance> create_look_instances(const StageState& state, sim::ObjectId object,
-                                                    const world::Position& view,
-                                                    const world::Position& at, world::Vec3 facing,
+                                                    const world::Position& view, const Placed& at,
                                                     Frame frame) {
     std::vector<render::Instance> instances;
     const sim::Look* const look = state.looks.find_look(object);
     if (look == nullptr) {
         return instances;
     }
-    const world::Vec3 origin = world::get_offset(view, at);
+    const world::Vec3 origin = world::get_offset(view, at.position);
+    const auto [x, y, z, w] = at.orientation;
     const render::Mat4 place = render::make_transform({origin.x, origin.y, origin.z},
-                                                      make_turn(facing), {1.0F, 1.0F, 1.0F});
+                                                      render::Quat(x, y, z, w), {1.0F, 1.0F, 1.0F});
     for (const sim::LookPart& part : look->parts) {
         instances.push_back({
             .mesh = state.cube,

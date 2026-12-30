@@ -6,6 +6,7 @@
 
 local types = require("@sim")
 local animations = require("@game/kinds/shared/animations")
+local bodies = require("@game/kinds/shared/bodies")
 local health = require("@game/kinds/shared/health")
 local looks = require("@game/kinds/shared/looks")
 local melee_attack = require("@game/kinds/shared/melee_attack")
@@ -45,7 +46,6 @@ type Character = movement.Moving & melee_attack.Attacking & ranged_attack.Attack
 }
 type Self = types.Self<Character>
 
-local EAST = vector.create(1, 0, 0)
 local NO_PUSH = vector.create(0, 0, 0)
 
 -- The stick keeps its direction on the ground while the camera turns by
@@ -191,12 +191,12 @@ end
 -- nearest point of an object.
 local function get_reach_offset(self: Self, sim: types.Sim, other: types.Object): vector
     local to = sim:get_offset(self, other) - vector.create(0, USE_FROM, 0)
-    local box = other.box
-    if box then
-        local function get_nearest(low: number, length: number): number
-            return math.clamp(0, low, low + math.max(length, 0))
-        end
-        to = vector.create(get_nearest(to.x, box.x), get_nearest(to.y, box.y), get_nearest(to.z, box.z))
+    -- Whatever has a size is a box, with its lowest corner at its position.
+    local size = other.size
+    if size then
+        local orientation = sim:get_orientation(other)
+        local nearest = vector.clamp(sim:rotate_back(orientation, -to), vector.zero, size)
+        to += sim:rotate(orientation, nearest)
     end
     return to
 end
@@ -218,7 +218,7 @@ local function get_use_score(self: Self, sim: types.Sim, other: types.Object): n
     if along <= AT_FEET then
         return score
     end
-    local facing = self.facing or EAST
+    local facing = self.forward
     local ahead = (offset.x * facing.x + offset.z * facing.z) / along
     return if ahead >= 0 then score * (2 - ahead) else nil
 end
@@ -262,8 +262,7 @@ local function drop(self: Self, sim: types.Sim, held: types.Object?)
         return
     end
     local below = find_ground_below(self, sim, feet)
-    local facing: vector = self.facing or EAST
-    local offset = facing * DROP_BEFORE
+    local offset = self.forward * DROP_BEFORE
     local over = sim:add_offset(feet, vector.create(0, DROP_OVER, 0))
     local clear = sim:measure_clear(self, over, offset, DROP_ROUND)
     local ahead = find_ground_below(self, sim, sim:add_offset(feet, offset * (clear / DROP_BEFORE)))
@@ -335,11 +334,9 @@ local function step_dead(self: Self, sim: types.Sim)
         forget_steering(self)
         melee_attack.stop(self)
         ranged_attack.stop(self)
-        health.set_lying_shape(self)
     elseif now >= returns_at then
         self.returns_at = nil
         self.health = MAX_HEALTH
-        health.remove_lying_shape(self)
         if self.bind_position then
             sim:travel(self, self.bind_position)
         end
@@ -379,7 +376,6 @@ local function update_flying(self: Self, sim: types.Sim)
     local flies = if wants and is_admin(self) then true else nil
     if self.flying ~= flies then
         self.flying = flies
-        self.body_radius = if flies then 0 else nil
     end
 end
 
@@ -433,6 +429,12 @@ local character: types.Kind<Character> = {
         elseif self.ranged_attack_covered and not self.ranged_attack_at then
             self.ranged_attack_covered = nil
         end
+    end,
+    get_body = function(self)
+        if self.flying then
+            return bodies.UNTOUCHABLE
+        end
+        return if self.health == 0 then bodies.LYING else bodies.STANDING
     end,
     get_look = function()
         return looks.make_body(COLOR, WEAPON)

@@ -96,11 +96,13 @@ void put_ball_and_gate(world::Level& level) {
         .kind = "ball",
         .position = world::add_offset(level.start, {-1.5F, 0.0F, 0.0F}),
         .values = {},
+        .orientation = {},
     });
     level.objects.push_back({
         .kind = "gate",
         .position = world::make_position(world::get_cell(level.start) + world::Cell(30, 0, -2)),
-        .values = {{"box", world::convert_to_metres({1, 4, 4})}},
+        .values = {{"size", world::convert_to_metres({1, 4, 4})}},
+        .orientation = {},
     });
 }
 
@@ -274,6 +276,7 @@ Rung use_from_afar(const session::LagOptions& setup) {
         .kind = "bell",
         .position = world::add_offset(level.start, {0.0F, 0.0F, 1.0F}),
         .values = {},
+        .orientation = {},
     });
     session::Server host(
         game::create_host(std::move(level), std::nullopt, check::get_scripts(), false));
@@ -683,7 +686,7 @@ void check_level() {
         host.run_tick();
     }
     const float short_of = world::get_offset(host.get_simulation().get_body(walker).feet, stood).x;
-    expect(short_of > (2.0F * sim::kCharacterRadius) - 0.01F && short_of < 0.9F &&
+    expect(short_of > (2.0F * check::kBodyRadius) - 0.01F && short_of < 0.9F &&
                measure_distance(stood, host.get_simulation().get_body(stander).feet) < 0.01F,
            "each character follows its own player's input, and one blocks another");
     Follower late(host, true);
@@ -1048,6 +1051,7 @@ void keep_held(store::Store& store, sim::CharacterId holder) {
         .position = {},
         .values = {},
         .velocity = {},
+        .orientation = {},
     };
     const std::string name = std::format("player/{:010}", holder);
     const std::optional<std::string> bytes = store.get(name);

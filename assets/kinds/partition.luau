@@ -1,7 +1,7 @@
 -- The rule of each partition of the world. The host may tell it twice of an object that
 -- belongs to a dungeon, which is only made if it is not here. The messages are:
--- * make_object: the object's kind, its position `at`, and its values. One of a dungeon
---   has its `index` there, and `making`, a number for the making of the dungeon it is from.
+-- * make_object: the object's kind, its position `at`, its `orientation` and its values. One
+--   of a dungeon has its `index` there, and `making`, a number for the making of the dungeon it is from.
 -- * place_made: the current making of a `dungeon`. Its objects from another making go,
 --   and the dungeon's own object is told the values that came along. The same making may
 --   come again, so what its objects make must have their `making`.
@@ -10,7 +10,7 @@
 local types = require("@sim")
 
 -- The parts of a make_object message that are not values.
-local NOT_VALUES = { what = true, from = true, kind = true, at = true }
+local NOT_VALUES = { what = true, from = true, kind = true, at = true, orientation = true }
 
 local function is_here(
     self: types.Handle,
@@ -47,19 +47,20 @@ local partition: types.Kind = {
             at: types.Position,
             dungeon: types.Object?,
             index: number?,
-            values: types.Values
+            values: types.Values,
+            orientation: types.Orientation?
         )
             local key = `{dungeon} {index}`
             if index == nil or not made[key] and not is_here(self, sim, dungeon, index, values.making) then
                 made[key] = true
                 values.dungeon, values.index = dungeon, index
-                sim:make(kind, at, values)
+                sim:make(kind, at, values, orientation)
             end
         end
         for _, message in sim:get_messages(self) do
             local dungeon = message.dungeon
             if message.what == "make_object" then
-                make(message.kind, message.at, dungeon, message.index, get_values(message))
+                make(message.kind, message.at, dungeon, message.index, get_values(message), message.orientation)
             elseif message.what == "place_made" then
                 for _, object in sim:find_near(self, 0) do
                     if object == dungeon then

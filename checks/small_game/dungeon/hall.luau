@@ -48,7 +48,7 @@ local function make_level(request: Request, attempt: number): types.Level?
             {
                 kind = "gate",
                 at = get_cell(GATE, 0, -WIDTH / 2),
-                values = { box = vector.create(1, HEIGHT, WIDTH) / 2 },
+                values = { size = vector.create(1, HEIGHT, WIDTH) / 2 },
             },
         },
         exit = { at = get_cell(exit, 0, 0), side = "east" },

@@ -3,6 +3,7 @@
 #include "sim/body.h"
 #include "sim/ids.h"
 #include "sim/input.h"
+#include "world/orientation.h"
 #include "world/position.h"
 
 #include <cstdint>
@@ -18,8 +19,8 @@
 // Objects, and the interface between them and the rules of their kinds (docs/simulation.md).
 namespace sim {
 
-using Value =
-    std::variant<std::monostate, bool, double, std::string, world::Vec3, ObjectId, world::Position>;
+using Value = std::variant<std::monostate, bool, double, std::string, world::Vec3, ObjectId,
+                           world::Position, world::Orientation>;
 
 using Values = std::vector<std::pair<std::string, Value>>;
 [[nodiscard]] const Value* find_value(const Values& values, std::string_view name);
@@ -51,6 +52,7 @@ struct ObjectInfo {
     ObjectId owner;
     world::Position position;
     world::Vec3 velocity;
+    world::Orientation orientation;
 };
 
 // A position to lie at, or a holder.
@@ -99,6 +101,7 @@ public:
 
     // Only an object's own turn sets its values. Others can send it a message.
     virtual void set_value(std::string_view name, Value value) = 0;
+    virtual void set_orientation(world::Orientation orientation) = 0;
 
     virtual void give(ObjectId id, const Destination& destination) = 0;
     // Returns false if the turn so far has destroyed the holder, or put it inside `id`.
@@ -107,14 +110,15 @@ public:
     [[nodiscard]] virtual bool has_kind(std::string_view kind) const = 0;
 
     // It exists from the next tick. Returns zero if there is no such kind.
-    virtual ObjectId make(std::string_view kind, const Destination& destination, Values values) = 0;
+    virtual ObjectId make(std::string_view kind, const Destination& destination, Values values,
+                          world::Orientation orientation) = 0;
 
     virtual void destroy(ObjectId id) = 0;
 
     virtual void send_message(ObjectId to, std::string name, Values values) = 0;
 };
 
-// A box. `middle` is from the object's position. With a body, x is the way it faces.
+// A box. `middle` is from the object's position, in the object's own directions.
 struct LookPart {
     world::Vec3 size;
     world::Vec3 middle;
@@ -202,6 +206,15 @@ public:
         return kDecayTime;
     }
 
+    // Returns nothing for an object without a body, and asks no kind that never has one.
+    [[nodiscard]] virtual bool can_have_body() const {
+        return false;
+    }
+    [[nodiscard]] virtual Answer<std::optional<BodyShape>>
+    get_body(const Values& /*values*/) const {
+        return {};
+    }
+
     // Only for drawing. Returns nothing for a kind that does not say.
     [[nodiscard]] virtual Answer<std::optional<Look>> get_look(const Values& /*values*/) const {
         return {};
@@ -219,8 +232,6 @@ public:
     }
 };
 
-// The size in metres of a solid box, whose lowest corner is the object's position.
-inline constexpr std::string_view kBox = "box";
 // The name that a player gave their character. The host sets it when the character joins.
 inline constexpr std::string_view kName = "name";
 // Of that player's account, separated by commas.
@@ -229,22 +240,15 @@ inline constexpr std::string_view kAccountFlags = "account_flags";
 // The world time in seconds when a lying object disappears.
 inline constexpr std::string_view kDecaysAt = "decays_at";
 
-// Set to true for a body like a character's, or for ground around an object without one.
-inline constexpr std::string_view kWalks = "walks";
+// Set to true for ground around an object without a body.
 inline constexpr std::string_view kNeedsGround = "needs_ground";
 
-// The way a body faces along the ground, which its script sets and portals turn,
-// and the count of times that it used a portal or was sent elsewhere.
-inline constexpr std::string_view kFacing = "facing";
+// The count of times that a body used a portal or was sent elsewhere.
 inline constexpr std::string_view kTravels = "travels";
 
-// A lying object with this place is a portal to there, and kFacing its way through.
+// A lying object with this place is a portal to there. It stands upright, and forward is
+// its way through.
 inline constexpr std::string_view kLeadsTo = "leads_to";
 inline constexpr std::string_view kTurn = "turn";
-
-// The capsule that others collide with in place of a body's upright one. Zero radius: none.
-inline constexpr std::string_view kBodyFrom = "body_from";
-inline constexpr std::string_view kBodyTo = "body_to";
-inline constexpr std::string_view kBodyRadius = "body_radius";
 
 } // namespace sim

@@ -7,6 +7,10 @@
 -- field does not exist, and only keeps other tables from being accepted.
 export type Position = { read __position: true }
 
+-- How something is turned, in all three directions. Scripts can pass it on but not look
+-- inside. `sim:make_orientation` makes one, and `sim:rotate` uses it.
+export type Orientation = { read __orientation: true }
+
 -- Any object or character.
 export type Handle = {
     read kind: string,
@@ -14,6 +18,8 @@ export type Handle = {
     read owner: Object?,
     -- In metres per second.
     read velocity: vector,
+    -- The way it points, one metre long. `sim:set_orientation` changes it.
+    read forward: vector,
 }
 
 -- Another object. Its values can be read by name, and are nil if it does not
@@ -23,6 +29,7 @@ export type Object = {
     read kind: string,
     read owner: Object?,
     read velocity: vector,
+    read forward: vector,
     read [string]: any,
 }
 
@@ -30,7 +37,7 @@ export type Object = {
 export type Self<Carrying = {}> = Handle & Carrying
 
 -- The values that objects and messages can have.
-export type Value = boolean | number | string | vector | Handle | Position
+export type Value = boolean | number | string | vector | Handle | Position | Orientation
 export type Values = { [string]: Value? }
 
 -- A position to lie at, or an object or character to hold it.
@@ -44,15 +51,15 @@ export type RequestValues = {
     [string]: "boolean" | "number" | "string" | "vector" | "object",
 }
 
--- What to draw for an object, as a list of parts.
+-- What to draw for an object, as a list of parts. They are in its own directions: x is
+-- forward, y up and z to the right, and its orientation turns them.
 export type Look = { Part }
 export type Part = Box | Model
 export type Box = {
     shape: "box",
     -- In metres.
     size: vector,
-    -- From the object's position, or zero. If the object has a body, x is the way
-    -- that it faces, and otherwise east.
+    -- From the object's position to the middle of the box, or zero.
     middle: vector?,
     -- Red, green and blue, from 0 to 1.
     color: vector,
@@ -109,6 +116,16 @@ export type Steps = {
     paces: { { clip: string, speed: number } },
 }
 
+-- The shape of a body, in metres. Like a look, it is in the object's own directions, and its
+-- orientation turns it.
+export type Body = BodyCapsule | BodyBox
+-- Can walk and fall (`sim:move`). It goes around the line between two offsets from the
+-- object's position, which is at the feet of whatever stands.
+export type BodyCapsule = { shape: "capsule", from: vector, to: vector, radius: number }
+-- As solid as a wall. It stays where the object is put. `middle` is an offset from the
+-- object's position, or zero.
+export type BodyBox = { shape: "box", size: vector, middle: vector? }
+
 -- How the body of an object moves.
 export type Motion = {
     -- Along the ground, in metres a second. Against a wall it is zero.
@@ -147,8 +164,9 @@ export type Sim = {
     read is_held: (self: Sim, me: Handle, name: string) -> boolean,
     -- Returns true in the first tick that a control is not at rest.
     read is_pressed: (self: Sim, me: Handle, name: string) -> boolean,
-    -- Returns true if this object has a body. The functions below that take `me`
-    -- need one, except `has_ground` and `find_path_hit`.
+    -- Returns true if this object has a capsule for a body by now. The functions
+    -- below that take `me` need one, except `has_ground`, `find_path_hit` and
+    -- `set_orientation`.
     read has_body: (self: Sim, me: Handle) -> boolean,
     -- Returns true if the body stands on something.
     read is_on_ground: (self: Sim, me: Handle) -> boolean,
@@ -179,18 +197,37 @@ export type Sim = {
     -- ground around it while `me.needs_ground` is true, from the tick after it is
     -- set or the object wakes up.
     read has_ground: (self: Sim, me: Handle) -> boolean,
-    -- Finds the first thing that a ball hits along an offset: ground, a wall, a door, a
-    -- portal, a character or a walking object. Returns the distance to it, or nil if
-    -- nothing is in the way, and the character or walking object if it is one. For
-    -- those, the ball has the size `body_radius`, and they are where they were when
-    -- the tick began. The way must stay within 16 m of this object.
+    -- Finds the first thing that a ball hits along an offset: ground, a wall, a portal or
+    -- a body. Returns the distance to it, or nil if nothing is in the way, and the object
+    -- if it is a body. For capsules, the ball has the size `body_radius`. Bodies are
+    -- where they were when the tick began. The way must stay within 16 m of this object.
     read find_path_hit: (self: Sim, me: Handle, from: Position, offset: vector, radius: number, body_radius: number, ignored: Handle?) -> (number?, Object?),
-    -- Returns the characters and walking objects that a hit shape touches, lowest id
-    -- first. The shape is a capsule around the line between two offsets from the feet.
-    -- They are where they were when the tick began, and this body is where it is now.
+    -- Returns the objects whose bodies a hit shape touches, lowest id first. The shape is
+    -- a capsule around the line between two offsets from the feet, in the world's
+    -- directions. The others are where they were when the tick began, and this body is
+    -- where it is now.
     read find_hits: (self: Sim, me: Handle, from: vector, to: vector, radius: number) -> { Object },
     -- Returns the position of an object, at its feet.
     read get_position: (self: Sim, object: Handle) -> Position?,
+    -- Returns how an object is turned. `object.forward` is the way it points.
+    read get_orientation: (self: Sim, object: Handle) -> Orientation,
+    -- Turns this object, with its body and its look. It needs no body. Others see it
+    -- from the next tick, and the body turns when this one ends.
+    read set_orientation: (self: Sim, me: Handle, orientation: Orientation) -> (),
+    -- Returns an orientation from angles in radians. Without any, forward is east.
+    -- Yaw turns to the left, then pitch raises the front, and roll lowers the right
+    -- side.
+    read make_orientation: (self: Sim, yaw: number?, pitch: number?, roll: number?) -> Orientation,
+    -- Returns the orientation that points forward along a direction, without a roll.
+    read make_orientation_along: (self: Sim, way: vector) -> Orientation,
+    -- Returns an orientation turned further by another, along the world's directions.
+    read rotate_orientation: (self: Sim, orientation: Orientation, by: Orientation) -> Orientation,
+    -- Converts a vector from the directions of an object with this orientation
+    -- (forward, up and right) to the world's (east, up and south).
+    read rotate: (self: Sim, orientation: Orientation, vector: vector) -> vector,
+    -- Converts a vector from the world's directions to those of an object with this
+    -- orientation.
+    read rotate_back: (self: Sim, orientation: Orientation, vector: vector) -> vector,
     -- Returns the position at an offset in metres from another.
     read add_offset: (self: Sim, position: Position, offset: vector) -> Position,
     -- Returns the world's time in seconds, which goes on while this object sleeps and
@@ -213,7 +250,7 @@ export type Sim = {
     read send: (self: Sim, to: Handle, what: string, with: Values?) -> (),
     -- Creates an object, which exists from the next tick. Returns nil if the kind
     -- does not exist.
-    read make: (self: Sim, kind: string, where: Where, carrying: Values?) -> Object?,
+    read make: (self: Sim, kind: string, where: Where, carrying: Values?, orientation: Orientation?) -> Object?,
     -- Gives an object to another holder, or puts it down at a position.
     read give: (self: Sim, object: Handle, where: Where) -> (),
     -- Destroys an object and everything it holds.
@@ -242,6 +279,10 @@ export type Kind<Carrying = {}> = {
     -- seconds of world time. With `math.huge` it stays. Without this function,
     -- it is 10 minutes. An object can also set `self.decays_at` itself.
     get_decay_time: ((self: Carrying) -> number)?,
+    -- Returns the shape of the object's body, or nil for none. Others bump into it, and
+    -- attacks can hit it. It stays where it is unless the object's own turn moves it.
+    -- Nothing touches a capsule with a radius of zero.
+    get_body: ((self: Carrying) -> Body?)?,
     -- Returns what the object looks like. Only the program that draws calls it.
     -- Without this function, only a marker shows the object.
     get_look: ((self: Carrying) -> Look)?,

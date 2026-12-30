@@ -143,6 +143,7 @@ public:
             .kind = object.kind,
             .position = get_point(base_ + from, object.at),
             .values = object.values,
+            .orientation = object.orientation,
         });
     }
 

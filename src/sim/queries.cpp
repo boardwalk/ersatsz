@@ -77,18 +77,19 @@ std::optional<float> Queries::find_ray_hit(const world::Position& from, world::V
     return fraction;
 }
 
-std::optional<float> Queries::find_shape_hit(const JPH::Shape* shape, const world::Position& from,
-                                             world::Vec3 offset, Targets targets) const {
+std::optional<Queries::StillHit> Queries::find_still_hit(const JPH::Shape* shape,
+                                                         const world::Position& from,
+                                                         world::Vec3 offset) const {
     JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> hit;
     physics_.GetNarrowPhaseQuery().CastShape(
         make_cast(shape, world::get_offset(origin_, from), offset), JPH::ShapeCastSettings(),
-        JPH::RVec3::sZero(), hit, BroadPhaseTargets(targets), ObjectTargets(targets));
-    std::optional<float> fraction;
+        JPH::RVec3::sZero(), hit, BroadPhaseTargets(Targets::Still), ObjectTargets(Targets::Still));
+    std::optional<StillHit> found;
     if (hit.HadHit()) {
-        fraction = hit.mHit.mFraction;
+        found = {.fraction = hit.mHit.mFraction, .body = hit.mHit.mBodyID2};
     }
-    add_made(shape, from, offset, fraction);
-    return fraction;
+    add_made(shape, from, offset, found ? std::optional(found->fraction) : std::nullopt);
+    return found;
 }
 
 std::optional<Queries::BodyHit>
@@ -110,29 +111,28 @@ Queries::find_body_hit(const JPH::Shape* shape, const world::Position& from, wor
     return first;
 }
 
-std::vector<ObjectId>
-Queries::find_touched(const Capsule& capsule, const world::Position& from,
-                      const std::map<ObjectId, JPH::Ref<JPH::CharacterVirtual>>& bodies,
-                      ObjectId ignored) const {
+std::vector<ObjectId> Queries::find_touched(const Capsule& capsule, const world::Position& from,
+                                            const std::vector<Target>& targets,
+                                            ObjectId ignored) const {
     const CapsuleShape made = make_capsule_shape(capsule);
     const JPH::Mat44 place = JPH::Mat44::sRotationTranslation(
         made.turn, convert_to_jolt(world::get_offset(origin_, from)) + made.middle);
     const JPH::AABox bounds = made.shape->GetWorldSpaceBounds(place, JPH::Vec3::sOne());
     std::vector<ObjectId> touched;
-    for (const auto& [id, body] : bodies) {
-        const JPH::Mat44 other = body->GetCenterOfMassTransform().ToMat44();
-        if (id == ignored ||
-            !bounds.Overlaps(body->GetShape()->GetWorldSpaceBounds(other, JPH::Vec3::sOne()))) {
+    for (const Target& target : targets) {
+        if (target.id == ignored ||
+            !bounds.Overlaps(target.shape->GetWorldSpaceBounds(target.place, JPH::Vec3::sOne()))) {
             continue;
         }
         JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> hit;
         JPH::CollisionDispatch::sCollideShapeVsShape(
-            made.shape, body->GetShape(), JPH::Vec3::sOne(), JPH::Vec3::sOne(), place, other,
+            made.shape, target.shape, JPH::Vec3::sOne(), JPH::Vec3::sOne(), place, target.place,
             JPH::SubShapeIDCreator(), JPH::SubShapeIDCreator(), JPH::CollideShapeSettings(), hit);
         if (hit.HadHit()) {
-            touched.push_back(id);
+            touched.push_back(target.id);
         }
     }
+    std::ranges::sort(touched);
     if (is_in_tick_) {
         hit_shapes_.push_back({
             .kind = CollisionShape::Kind::Hit,

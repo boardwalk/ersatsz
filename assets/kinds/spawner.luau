@@ -1,4 +1,4 @@
--- Makes a baddie, or another walking object, and a new one some time after it
+-- Makes a baddie, or another object, and a new one some time after it
 -- dies. Only a marker shows where the spawner is.
 
 local types = require("@sim")
@@ -39,7 +39,6 @@ local spawner: types.Kind<Spawner> = {
             return
         end
         self.made = sim:make(self.makes, position, {
-            walks = true,
             home = position,
             dungeon = self.dungeon,
             making = self.making,

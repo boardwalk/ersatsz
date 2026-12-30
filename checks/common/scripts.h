@@ -9,6 +9,10 @@
 
 namespace check {
 
+// The size of the small game's character, in metres.
+inline constexpr float kBodyRadius = 0.35F;
+inline constexpr float kBodyHeight = 1.6F;
+
 // Reads the scripts once. Call assets::use_game() before this.
 [[nodiscard]] inline const script::SharedScripts& get_scripts() {
     static const script::SharedScripts scripts = script::read_scripts();

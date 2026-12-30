@@ -374,6 +374,7 @@ Object make_character(ObjectId id, const world::Position& position) {
         .position = world::normalize(position),
         .values = {},
         .velocity = {},
+        .orientation = {},
     };
 }
 
@@ -432,6 +433,7 @@ void Objects::add_held_objects(ObjectId holder, std::vector<Object> objects) {
         if (owners.contains(each.id) && is_held(each.id) && added.insert(each.id).second) {
             each.position = {};
             each.velocity = {};
+            each.orientation = {};
             insert(std::move(each));
         }
     }
@@ -676,6 +678,44 @@ void Objects::end_tick() {
     partition_inboxes_.clear();
     controls_.clear();
     kinds_->use_reaches.forget_unasked();
+    kinds_->bodies.forget_unasked();
+}
+
+std::optional<BodyShape> Objects::find_body_shape(const Object& object) const {
+    const Kind* kind = find_kind(object);
+    return kind != nullptr && kind->can_have_body()
+               ? kinds_->bodies.ask(object.id, *kind, object.values)
+               : std::nullopt;
+}
+
+std::optional<Capsule> Objects::find_capsule(const Object& object) const {
+    const std::optional<BodyShape> shape = find_body_shape(object);
+    if (const Capsule* capsule = shape ? std::get_if<Capsule>(&*shape) : nullptr) {
+        return rotate(object.orientation, *capsule);
+    }
+    return is_character(object.id) ? std::optional(Capsule()) : std::nullopt;
+}
+
+Capsule Objects::get_capsule(ObjectId id) const {
+    const Object* object = find_object(id);
+    return object != nullptr ? find_capsule(*object).value_or(Capsule()) : Capsule();
+}
+
+std::vector<Objects::ObjectBody> Objects::find_bodies() const {
+    std::vector<ObjectBody> bodies;
+    for (const world::Sector column : awake_) {
+        const auto found = columns_.find(column);
+        if (found == columns_.end()) {
+            continue;
+        }
+        for (const Object& object : found->second.objects) {
+            if (const std::optional<Capsule> shape = find_capsule(object)) {
+                bodies.push_back({.id = object.id, .position = object.position, .shape = *shape});
+            }
+        }
+    }
+    std::ranges::sort(bodies, {}, &ObjectBody::id);
+    return bodies;
 }
 
 std::vector<std::pair<ObjectId, world::Position>>
@@ -702,11 +742,7 @@ void Objects::apply_travel(ObjectId id, float turn) {
     if (found == nullptr) {
         return;
     }
-    for (const std::string_view name : {kFacing, kBodyFrom, kBodyTo}) {
-        if (const auto* way = std::get_if<world::Vec3>(find_value(found->values, name))) {
-            sim::set_value(found->values, name, world::rotate_around_up(*way, turn));
-        }
-    }
+    found->orientation = world::rotate_around_up(found->orientation, turn);
     const auto* count = std::get_if<double>(find_value(found->values, kTravels));
     sim::set_value(found->values, kTravels, (count != nullptr ? *count : 0.0) + 1.0);
 }
@@ -739,7 +775,8 @@ Surroundings Objects::find_surroundings(world::Sector column) const {
             nearby.push_back(&object);
         }
     }
-    return find_surroundings_among(std::move(nearby));
+    return find_surroundings_among(
+        std::move(nearby), [this](const Object& object) { return find_body_shape(object); });
 }
 
 std::vector<world::Portal> Objects::get_portals() const {
@@ -764,6 +801,7 @@ ObjectInfo make_info(const Object& object) {
         .owner = object.owner,
         .position = object.position,
         .velocity = object.velocity,
+        .orientation = object.orientation,
     };
 }
 
@@ -811,7 +849,7 @@ std::vector<ObjectInfo> Objects::get_held_objects(ObjectId holder) const {
     return found->second | std::views::transform(make_info) | std::ranges::to<std::vector>();
 }
 
-// As scripts read it: `name` can also be "kind", "owner" or "velocity".
+// As scripts read it: `name` can also be "kind", "owner", "velocity" or "forward".
 Value Objects::read_value(ObjectId id, std::string_view name) const {
     const Object* found = find_object(id);
     if (found == nullptr) {
@@ -825,6 +863,9 @@ Value Objects::read_value(ObjectId id, std::string_view name) const {
     }
     if (name == "velocity") {
         return found->velocity;
+    }
+    if (name == "forward") {
+        return world::get_forward(found->orientation);
     }
     const Value* value = find_value(found->values, name);
     return value != nullptr ? *value : Value();

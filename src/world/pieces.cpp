@@ -74,7 +74,8 @@ Vec3 rotate(Rotation rotation, Vec3 point) {
 }
 
 Vec3 rotate_back(Rotation rotation, Vec3 point) {
-    return rotate({.x = -rotation.x, .y = -rotation.y, .z = -rotation.z, .w = rotation.w}, point);
+    return rotate(Rotation{.x = -rotation.x, .y = -rotation.y, .z = -rotation.z, .w = rotation.w},
+                  point);
 }
 
 Piece make_grid_piece(Shape shape, const Box& cells, Surface surface, Side high_side) {

@@ -22,9 +22,9 @@ local function choose_vector(chance: Chance): vector
 end
 
 local OBJECTS: { { kind: string, values: { [string]: any } } } = {
-    { kind = "baddie", values = { walks = true } },
-    { kind = "bind_point", values = { box = vector.create(0.5, 1.25, 0.5) } },
-    { kind = "chest", values = { box = vector.create(1, 0.75, 1) } },
+    { kind = "baddie", values = {} },
+    { kind = "bind_point", values = { size = vector.create(0.5, 1.25, 0.5) } },
+    { kind = "chest", values = { size = vector.create(1, 0.75, 1) } },
     { kind = "coins", values = { amount = 3 } },
     { kind = "key", values = { lock = 1 } },
     { kind = "key_place", values = { lock = 1, door_offset = vector.create(2, 0, 0) } },

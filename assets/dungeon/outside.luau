@@ -229,7 +229,7 @@ function outside.make(place: types.Place, land: types.Land, shape: vector, has_b
         table.insert(objects, {
             kind = "bind_point",
             at = vector.create(west, land:get_height(west, beside) - BIND_POINT_DEPTH, beside),
-            values = { box = BIND_POINT_SIZE },
+            values = { size = BIND_POINT_SIZE },
         })
     end
 

@@ -6,6 +6,7 @@
 
 local types = require("@sim")
 local animations = require("@game/kinds/shared/animations")
+local bodies = require("@game/kinds/shared/bodies")
 local coins = require("@game/kinds/shared/coins")
 local health = require("@game/kinds/shared/health")
 local looks = require("@game/kinds/shared/looks")
@@ -202,7 +203,6 @@ local function step_dead(self: Self, sim: types.Sim)
     if not self.decays_at then
         self.decays_at = sim:get_world_time() + BODY_STAYS
         melee_attack.stop(self)
-        health.set_lying_shape(self)
     end
     movement.step(self, sim, { push = NO_PUSH, jump = false, jump_pressed = false, down = false })
 end
@@ -269,12 +269,15 @@ local baddie: types.Kind<Baddie> = {
         if target and near and not began_at then
             local distance = get_ground_distance(target)
             if distance > 0 then
-                self.facing = vector.create(target.x / distance, 0, target.z / distance)
+                sim:set_orientation(self, sim:make_orientation_along(vector.create(target.x, 0, target.z)))
             end
             push = NO_PUSH
         end
         movement.step(self, sim, { push = push, jump = false, jump_pressed = false, down = false })
         melee_attack.step(self, sim, STRIKE, near)
+    end,
+    get_body = function(self)
+        return if self.health == 0 then bodies.LYING else bodies.STANDING
     end,
     get_use_reach = function(self)
         return if can_loot(self) then LOOT_REACH else nil

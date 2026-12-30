@@ -4,7 +4,6 @@
 
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 
-#include <set>
 #include <vector>
 
 namespace sim {
@@ -25,13 +24,6 @@ public:
         JPH::AABox bounds; // which stay the same during a tick
     };
     std::vector<Nearby> characters;
-    // These only meet others whose feet are lower than their own. Otherwise two of
-    // them could stand on each other, and rise into the air.
-    std::set<JPH::CharacterID> reshaped;
-
-private:
-    [[nodiscard]] bool can_meet(const JPH::CharacterVirtual& character,
-                                const JPH::CharacterVirtual& other) const;
 };
 
 } // namespace sim

@@ -44,12 +44,17 @@ public:
         return hit_shapes_;
     }
 
-    // These return the share of `offset` before the hit, or nothing.
+    // Returns the share of `offset` before the hit, or nothing.
     [[nodiscard]] std::optional<float> find_ray_hit(const world::Position& from, world::Vec3 offset,
                                                     Targets targets) const;
-    [[nodiscard]] std::optional<float> find_shape_hit(const JPH::Shape* shape,
-                                                      const world::Position& from,
-                                                      world::Vec3 offset, Targets targets) const;
+
+    struct StillHit {
+        float fraction = 1.0F; // the share of `offset` before the hit
+        JPH::BodyID body;
+    };
+    // Finds the first thing that never moves on the way.
+    [[nodiscard]] std::optional<StillHit>
+    find_still_hit(const JPH::Shape* shape, const world::Position& from, world::Vec3 offset) const;
 
     struct BodyHit {
         float fraction = 1.0F;
@@ -61,12 +66,17 @@ public:
                   const std::map<ObjectId, JPH::Ref<JPH::CharacterVirtual>>& bodies,
                   ObjectId ignored) const;
 
-    // Finds all of `bodies` that a capsule at `from` touches, lowest id first, except
+    struct Target {
+        ObjectId id;
+        JPH::RefConst<JPH::Shape> shape;
+        JPH::Mat44 place; // of the shape's centre of mass
+    };
+    // Finds all of `targets` that a capsule at `from` touches, lowest id first, except
     // `ignored`, which is the one that asks.
-    [[nodiscard]] std::vector<ObjectId>
-    find_touched(const Capsule& capsule, const world::Position& from,
-                 const std::map<ObjectId, JPH::Ref<JPH::CharacterVirtual>>& bodies,
-                 ObjectId ignored) const;
+    [[nodiscard]] std::vector<ObjectId> find_touched(const Capsule& capsule,
+                                                     const world::Position& from,
+                                                     const std::vector<Target>& targets,
+                                                     ObjectId ignored) const;
 
 private:
     void add_made(const JPH::Shape* shape, const world::Position& from, world::Vec3 offset,

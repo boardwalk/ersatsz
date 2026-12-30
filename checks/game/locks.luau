@@ -148,7 +148,6 @@ local function check_left_over(check: types.Check)
                 lock = 0,
                 made_at = { position = get_position(distance) },
                 made_by = { object = 2 ^ 40 },
-                walks = true,
             })
             hall.world:step(4)
             check.expect(

@@ -71,8 +71,9 @@ public:
 
     [[nodiscard]] BodyView get_view(ObjectId id) const {
         BodyView view = get_partition_of(id).get_view(get_character(id));
-        const auto* way = std::get_if<world::Vec3>(objects_.get_value(id, kFacing));
-        view.facing = way != nullptr ? *way : world::Vec3(1.0F, 0.0F, 0.0F);
+        if (const std::optional<ObjectInfo> object = objects_.find_info(id)) {
+            view.orientation = object->orientation;
+        }
         return view;
     }
 
@@ -83,6 +84,14 @@ public:
 
     void load_column(ColumnContents contents) {
         objects_.load_column(std::move(contents));
+        update_surroundings();
+    }
+
+    // The new kinds may give other bodies.
+    void use_kinds(SharedKinds kinds) {
+        objects_.use_kinds(std::move(kinds));
+        update_bodies();
+        update_partitions();
         update_surroundings();
     }
 
@@ -104,9 +113,10 @@ public:
         const world::Position at = world::normalize(added.character.position);
         const world::Sector column = get_column(at);
         Partition& partition = open_partition(column);
-        partition.add_character(id, world::get_offset(partition.get_origin(), at));
-        column_of_character_[id] = column;
         objects_.add_character(std::move(added));
+        partition.add_character(id, world::get_offset(partition.get_origin(), at),
+                                objects_.get_capsule(id));
+        column_of_character_[id] = column;
         update_surroundings();
     }
 
@@ -183,7 +193,7 @@ public:
                 objects_.update_motion(character.id, view.feet, view.velocity);
             }
         }
-        update_walkers();
+        update_bodies();
         update_partitions();
         update_surroundings();
         tick_ = tick_ + 1;
@@ -233,7 +243,9 @@ public:
         objects_.restore(snapshot.objects);
         bool restored = true;
         for (const Snapshot::Character& character : snapshot.characters) {
-            restored = open_partition(character.column).restore_character(character) && restored;
+            restored = open_partition(character.column)
+                           .restore_character(character, objects_.get_capsule(character.id)) &&
+                       restored;
             column_of_character_[character.id] = character.column;
         }
         update_partitions();
@@ -318,7 +330,8 @@ public:
         objects_.restore_column(std::move(saved.objects));
         for (Snapshot::Character& character : saved.characters) {
             character.column = column;
-            static_cast<void>(open_partition(column).restore_character(character));
+            static_cast<void>(open_partition(column).restore_character(
+                character, objects_.get_capsule(character.id)));
             column_of_character_[character.id] = column;
         }
         update_partitions();
@@ -406,7 +419,7 @@ private:
         // nearby.
         std::map<world::Sector, std::vector<const CharacterMotion*>> motions_over;
         for (const auto& [column, partition] : partitions_) {
-            partition->collect_motions(motions, objects_);
+            partition->collect_motions(motions);
         }
         for (const CharacterMotion& each : motions) {
             motions_over[get_column(each.feet)].push_back(&each);
@@ -483,30 +496,29 @@ private:
         return *partition;
     }
 
-    // Gives a body to each awake object that walks, and to no other object.
-    void update_walkers() {
-        const std::vector<std::pair<ObjectId, world::Position>> walkers =
-            objects_.find_marked(kWalks);
-        const auto is_walker = [&](ObjectId id) {
-            const auto found = std::ranges::lower_bound(
-                walkers, id, {}, [](const auto& each) { return each.first; });
-            return found != walkers.end() && found->first == id;
-        };
+    // Gives a body to each awake object whose kind says a capsule.
+    void update_bodies() {
+        const std::vector<Objects::ObjectBody> bodies = objects_.find_bodies();
         for (auto each = column_of_character_.begin(); each != column_of_character_.end();) {
-            if (!is_character(each->first) && !is_walker(each->first)) {
+            if (!is_character(each->first) &&
+                !std::ranges::binary_search(bodies, each->first, {}, &Objects::ObjectBody::id)) {
                 partitions_.at(each->second)->remove_character(each->first);
                 each = column_of_character_.erase(each);
             } else {
                 ++each;
             }
         }
-        for (const auto& [id, place] : walkers) {
-            if (!column_of_character_.contains(id)) {
-                const world::Sector column = get_column(place);
-                Partition& partition = open_partition(column);
-                partition.add_character(id, world::get_offset(partition.get_origin(), place));
-                column_of_character_[id] = column;
+        for (const Objects::ObjectBody& body : bodies) {
+            if (const auto column = column_of_character_.find(body.id);
+                column != column_of_character_.end()) {
+                partitions_.at(column->second)->set_shape(body.id, body.shape);
+                continue;
             }
+            const world::Sector column = get_column(body.position);
+            Partition& partition = open_partition(column);
+            partition.add_character(
+                body.id, world::get_offset(partition.get_origin(), body.position), body.shape);
+            column_of_character_[body.id] = column;
         }
     }
 
@@ -666,7 +678,7 @@ float Simulation::measure_clear_distance(ObjectId id, const world::Position& fro
 }
 
 void Simulation::use_kinds(SharedKinds kinds) {
-    state_->get_objects().use_kinds(std::move(kinds));
+    state_->use_kinds(std::move(kinds));
 }
 
 const SharedKinds& Simulation::get_kinds() const {

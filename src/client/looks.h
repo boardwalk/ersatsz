@@ -39,17 +39,23 @@ private:
     std::map<sim::ObjectId, Movement> movements_;
 };
 
+// The position and orientation that an object is drawn with.
+struct Placed {
+    world::Position position;
+    world::Orientation orientation;
+
+    bool operator==(const Placed&) const = default;
+};
+
 // The body of a model is where it was in one of these.
 enum class Frame : std::uint8_t { Current, Last };
 
 [[nodiscard]] render::Mat4 make_box_transform(const sim::LookPart& box);
 
-// `facing` is a direction along the ground, and east for an object without a
-// body. Returns nothing without a look.
+// Returns nothing without a look.
 [[nodiscard]] std::vector<render::Instance>
 create_look_instances(const StageState& state, sim::ObjectId object, const world::Position& view,
-                      const world::Position& at, world::Vec3 facing = {1.0F, 0.0F, 0.0F},
-                      Frame frame = Frame::Current);
+                      const Placed& at, Frame frame = Frame::Current);
 
 // Lets the upscaler know how the same instances have moved since the last frame.
 void add_motion(std::vector<render::Instance>& instances,

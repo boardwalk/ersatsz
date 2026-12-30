@@ -58,6 +58,9 @@ struct Objects::RequestChecker {
     bool operator()(const SetValue& set) const {
         return !set.id || can_change(set.id);
     }
+    bool operator()(const SetOrientation& set) const {
+        return can_change(set.id);
+    }
     bool operator()(const Give& give) const {
         if (!can_move(give.id)) {
             return false;
@@ -133,6 +136,7 @@ void Objects::give(const Give& given) {
         object.owner = std::get<ObjectId>(given.destination);
         object.position = {};
         object.velocity = {};
+        object.orientation = {};
         set_value(object.values, kDecaysAt, {});
     }
     insert(std::move(object));
@@ -148,6 +152,12 @@ struct Objects::RequestApplier {
             set_value(objects.columns_[column].values, set.name, std::move(set.value));
         } else if (Object* found = objects.find_object(set.id)) {
             set_value(found->values, set.name, std::move(set.value));
+            objects.changed_.insert(set.id);
+        }
+    }
+    void operator()(const SetOrientation& set) const {
+        if (Object* found = objects.find_object(set.id)) {
+            found->orientation = set.orientation;
             objects.changed_.insert(set.id);
         }
     }

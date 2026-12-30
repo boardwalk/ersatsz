@@ -60,6 +60,8 @@ export type Object = {
     kind: string,
     at: vector,
     values: { [string]: boolean | number | string | vector },
+    -- How it is turned, in radians, as in `sim:make_orientation`.
+    angles: { yaw: number?, pitch: number?, roll: number? }?,
 }
 
 -- What stands outside, on the ground that the object claims. Making it must be quick.

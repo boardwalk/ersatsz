@@ -4,6 +4,7 @@
 #include "sim/encoding.h"
 #include "sim/hash.h"
 #include "sim/object.h"
+#include "world/orientation.h"
 #include "world/position.h"
 
 #include <cstddef>
@@ -64,6 +65,13 @@ public:
         add(metres.x);
         add(metres.y);
         add(metres.z);
+    }
+
+    void add(const world::Orientation& orientation) {
+        add(orientation.x);
+        add(orientation.y);
+        add(orientation.z);
+        add(orientation.w);
     }
 
     void add(const world::Sector& sector) {

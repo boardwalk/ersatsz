@@ -3,10 +3,11 @@
 #include "sim/convert.h"
 
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 
+#include <algorithm>
 #include <cmath>
-#include <variant>
 
 namespace sim {
 
@@ -21,17 +22,6 @@ bool is_finite(world::Vec3 offset) {
 bool is_valid(const Capsule& capsule) {
     return is_finite(capsule.from) && is_finite(capsule.to) && std::isfinite(capsule.radius) &&
            capsule.radius > 0.0F;
-}
-
-std::optional<Capsule> read_body_capsule(const Objects& objects, ObjectId id) {
-    const auto* start = std::get_if<world::Vec3>(objects.get_value(id, kBodyFrom));
-    const auto* end = std::get_if<world::Vec3>(objects.get_value(id, kBodyTo));
-    const auto* metres = std::get_if<double>(objects.get_value(id, kBodyRadius));
-    if (start == nullptr || end == nullptr || metres == nullptr) {
-        return std::nullopt;
-    }
-    const Capsule capsule{.from = *start, .to = *end, .radius = static_cast<float>(*metres)};
-    return is_valid(capsule) ? std::optional(capsule) : std::nullopt;
 }
 
 CapsuleShape make_capsule_shape(const Capsule& capsule) {
@@ -52,6 +42,17 @@ CapsuleShape make_capsule_shape(const Capsule& capsule) {
         .middle = middle,
         .turn = JPH::Quat::sFromTo(JPH::Vec3::sAxisY(), along / length),
     };
+}
+
+JPH::Ref<JPH::Shape> make_body_shape(const Capsule& capsule) {
+    constexpr float kTiny = 0.01F; // metres
+    Capsule solid = capsule;
+    solid.radius = std::max(capsule.radius, kTiny);
+    if (capsule.radius <= 0.0F) {
+        solid.to = solid.from;
+    }
+    const CapsuleShape made = make_capsule_shape(solid);
+    return JPH::RotatedTranslatedShapeSettings(made.middle, made.turn, made.shape).Create().Get();
 }
 
 } // namespace sim

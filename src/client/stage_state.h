@@ -51,7 +51,7 @@ struct StageState {
     std::uint32_t used_view_bits = 0;
     // Any character without a seat here: remote players and creatures.
     struct OtherCharacter {
-        sim::ObjectId id; // of a character or a walking object
+        sim::ObjectId id; // of an object with a body
         sim::BodyView previous;
         sim::BodyView latest;
         // As drawn this frame and the last.

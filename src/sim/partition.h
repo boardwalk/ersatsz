@@ -41,6 +41,7 @@ inline constexpr JPH::uint kMostBodies = 8192;
 struct Character {
     ObjectId id;
     JPH::Ref<JPH::CharacterVirtual> body;
+    Capsule shape; // of the body
     // The controls that its player held in the tick before.
     std::vector<std::string> held_controls;
     // Its position when the tick began.
@@ -66,6 +67,7 @@ struct CharacterTransfer {
     ObjectId id;
     std::vector<std::string> held_controls;
     record::Bytes body;
+    Capsule shape;
     world::Position position;
     bool travelled = false;
     world::Sector from_column;
@@ -75,7 +77,7 @@ struct CharacterTransfer {
 struct CharacterMotion {
     ObjectId id;
     world::Position feet;
-    std::optional<Capsule> capsule; // in place of the upright one
+    JPH::RefConst<JPH::Shape> shape;
 };
 
 // The characters in one column, and the ground near them and near the objects
@@ -128,25 +130,39 @@ public:
         return chunks;
     }
 
-    Character& add_character(ObjectId id, world::Vec3 feet) {
+    Character& add_character(ObjectId id, world::Vec3 feet, const Capsule& shape) {
         const auto at = std::ranges::lower_bound(characters_, id, {}, &Character::id);
         Character& character = *characters_.insert(at, Character{});
         character.id = id;
         character.body =
-            new JPH::CharacterVirtual(shared_.make_character_settings(id), convert_to_jolt(feet),
-                                      JPH::Quat::sIdentity(), &physics_);
+            new JPH::CharacterVirtual(shared_.make_character_settings(id, make_body_shape(shape)),
+                                      convert_to_jolt(feet), JPH::Quat::sIdentity(), &physics_);
+        use_shape(character, shape);
         return character;
     }
 
+    // It may not fit where the body is. Then the body gets out as it moves.
+    void set_shape(ObjectId id, const Capsule& shape) {
+        Character& character = get_character(id);
+        if (character.shape == shape) {
+            return;
+        }
+        character.body->SetShape(make_body_shape(shape), std::numeric_limits<float>::max(),
+                                 physics_.GetDefaultBroadPhaseLayerFilter(physics::kLayerMoving),
+                                 physics_.GetDefaultLayerFilter(physics::kLayerMoving), {}, {},
+                                 shared_.get_scratch().temp_allocator);
+        use_shape(character, shape);
+    }
+
     // Returns false if the physics engine rejects it.
-    [[nodiscard]] bool restore_character(const Snapshot::Character& saved) {
-        Character& character = add_character(saved.id, {});
+    [[nodiscard]] bool restore_character(const Snapshot::Character& saved, const Capsule& shape) {
+        Character& character = add_character(saved.id, {}, shape);
         character.held_controls = saved.held_controls;
         return restore_body(*character.body, saved.body);
     }
 
     void receive_character(const CharacterTransfer& transfer, const world::Position& old_origin) {
-        Character& character = add_character(transfer.id, {});
+        Character& character = add_character(transfer.id, {}, transfer.shape);
         character.held_controls = transfer.held_controls;
         static_cast<void>(restore_body(*character.body, transfer.body));
         if (transfer.travelled) {
@@ -189,16 +205,17 @@ public:
         return const_cast<Character&>(std::as_const(*this).get_character(id)); // NOLINT
     }
 
-    // Leaves out the facing, which only its object says.
+    // Leaves out the orientation, which only its object says.
     [[nodiscard]] BodyView get_view(const Character& character) const {
         const bool is_standing = is_on_ground(character);
         return {
             .feet = get_feet(character),
             .velocity = convert_from_jolt(character.body->GetLinearVelocity()),
-            .facing = {},
+            .orientation = {},
             .on_ground = is_standing,
             .ground_up = is_standing ? convert_from_jolt(get_ground_normal(character))
                                      : world::Vec3(0.0F, 1.0F, 0.0F),
+            .shape = character.shape,
         };
     }
 
@@ -228,8 +245,8 @@ public:
             return 0.0F;
         }
         const JPH::Ref<JPH::Shape> ball = new JPH::SphereShape(radius);
-        return queries_.find_shape_hit(ball, from, offset, Queries::Targets::Still).value_or(1.0F) *
-               length;
+        const std::optional<Queries::StillHit> hit = queries_.find_still_hit(ball, from, offset);
+        return hit ? hit->fraction * length : length;
     }
 
     // Portals stop it, because only bodies go through them.
@@ -239,6 +256,7 @@ public:
                                                        ObjectId ignored) const override {
         const world::Position end = world::add_offset(from, offset);
         std::optional<float> stop;
+        ObjectId stopped_by;
         for (const world::Portal& each : portals_) {
             if (const std::optional<float> share = world::find_portal_crossing(each, from, end)) {
                 stop = std::min(*share, stop.value_or(1.0F));
@@ -246,9 +264,10 @@ public:
         }
         world::Vec3 way = offset * stop.value_or(1.0F);
         const JPH::Ref<JPH::Shape> ball = new JPH::SphereShape(radius);
-        if (const auto still = queries_.find_shape_hit(ball, from, way, Queries::Targets::Still)) {
-            stop = still;
-            way = way * *still;
+        if (const auto still = queries_.find_still_hit(ball, from, way)) {
+            stop = still->fraction;
+            stopped_by = describe_body(still->body).second;
+            way = way * still->fraction;
         }
         const float length = convert_to_jolt(way).Length();
         const JPH::Ref<JPH::Shape> body_ball = new JPH::SphereShape(body_radius);
@@ -256,7 +275,8 @@ public:
                 queries_.find_body_hit(body_ball, from, way, nearby_bodies_, ignored)) {
             return PathHit{.distance = hit->fraction * length, .object = hit->body};
         }
-        return stop ? std::optional(PathHit{.distance = length, .object = {}}) : std::nullopt;
+        return stop ? std::optional(PathHit{.distance = length, .object = stopped_by})
+                    : std::nullopt;
     }
 
     // Asks the physics engine for every body it has, so that nothing can be
@@ -287,9 +307,7 @@ public:
             if (!nearby_bodies_.contains(character.id)) {
                 continue;
             }
-            const bool is_reshaped = nearby_characters_.reshaped.contains(character.body->GetID());
-            const JPH::CharacterVirtual& body =
-                is_reshaped ? *nearby_bodies_.at(character.id) : *character.body;
+            const JPH::CharacterVirtual& body = *character.body;
             found.shapes.push_back({
                 .kind = CollisionShape::Kind::Character,
                 .id = character.id,
@@ -311,17 +329,16 @@ public:
         found.queries.append_range(queries_.get_made());
     }
 
-    void collect_motions(std::vector<CharacterMotion>& motions, const Objects& objects) const {
+    // Leaves out those that nothing touches.
+    void collect_motions(std::vector<CharacterMotion>& motions) const {
         for (const Character& character : characters_) {
-            const auto* radius = std::get_if<double>(objects.get_value(character.id, kBodyRadius));
-            if (radius != nullptr && *radius == 0.0) {
-                continue;
+            if (character.shape.radius > 0.0F) {
+                motions.push_back({
+                    .id = character.id,
+                    .feet = get_feet(character),
+                    .shape = character.body->GetShape(),
+                });
             }
-            motions.push_back({
-                .id = character.id,
-                .feet = get_feet(character),
-                .capsule = read_body_capsule(objects, character.id),
-            });
         }
     }
 
@@ -329,22 +346,17 @@ public:
     void set_nearby_characters(const std::vector<const CharacterMotion*>& motions) {
         nearby_characters_.characters.clear();
         std::map<ObjectId, JPH::Ref<JPH::CharacterVirtual>> bodies;
-        nearby_characters_.reshaped.clear();
         for (const CharacterMotion* each : motions) {
             const CharacterMotion& other = *each;
             const JPH::Vec3 position = convert_to_jolt(world::get_offset(origin_, other.feet));
             const auto found = nearby_bodies_.find(other.id);
             JPH::Ref<JPH::CharacterVirtual> body;
-            if (found != nearby_bodies_.end() && !other.capsule &&
-                found->second->GetShape() == shared_.character_settings->mShape) {
+            if (found != nearby_bodies_.end() && found->second->GetShape() == other.shape) {
                 body = found->second;
             } else {
                 body = new JPH::CharacterVirtual(
-                    shared_.make_character_settings(other.id, other.capsule), position,
+                    shared_.make_character_settings(other.id, other.shape), position,
                     JPH::Quat::sIdentity(), &physics_);
-            }
-            if (other.capsule) {
-                nearby_characters_.reshaped.insert(body->GetID());
             }
             body->SetPosition(position);
             // They never have a velocity, so that nobody is pushed. Only an overlap moves them
@@ -374,10 +386,13 @@ public:
         remove_bodies(solid_bodies_);
         std::uint32_t id = first_solid_id_;
         for (const SolidBox& box : solid_boxes_) {
-            const JPH::Vec3 half = convert_to_jolt(box.size * 0.5F);
-            const JPH::Ref<JPH::Shape> shape = new JPH::BoxShape(half);
+            const JPH::Vec3 half = convert_to_jolt(box.box.size * 0.5F);
+            // Jolt rounds the edges of a box by this much.
+            const float rounding = std::min(JPH::cDefaultConvexRadius, half.ReduceMin());
+            const JPH::Ref<JPH::Shape> shape = new JPH::BoxShape(half, rounding);
+            const world::Vec3 middle = world::rotate(box.orientation, box.box.middle);
             solid_bodies_.push_back(add_body(
-                shape, world::get_offset(origin_, box.corner) + convert_from_jolt(half), id++));
+                shape, world::get_offset(origin_, box.position) + middle, id++, box.orientation));
         }
         put_bodies_in_order();
     }
@@ -469,7 +484,7 @@ public:
         }
         [[nodiscard]] std::vector<ObjectId> find_hits(const Capsule& shape) const override {
             return partition_.queries_.find_touched(shape, partition_.get_feet(get_character()),
-                                                    partition_.nearby_bodies_, id_);
+                                                    partition_.collect_targets(), id_);
         }
 
     private:
@@ -516,6 +531,7 @@ public:
                     .id = character.id,
                     .held_controls = character.held_controls,
                     .body = save_body(*character.body),
+                    .shape = character.shape,
                     .position = position,
                     .travelled = character.travel_exit.has_value(),
                     .from_column = column_,
@@ -596,6 +612,28 @@ public:
     }
 
 private:
+    // Everything nearby that an attack can hit.
+    [[nodiscard]] std::vector<Queries::Target> collect_targets() const {
+        std::vector<Queries::Target> targets;
+        targets.reserve(nearby_bodies_.size() + solid_boxes_.size());
+        for (const auto& [id, body] : nearby_bodies_) {
+            targets.push_back({
+                .id = id,
+                .shape = body->GetShape(),
+                .place = body->GetCenterOfMassTransform().ToMat44(),
+            });
+        }
+        const JPH::BodyInterface& bodies = physics_.GetBodyInterfaceNoLock();
+        for (const auto& [box, body] : std::views::zip(solid_boxes_, solid_bodies_)) {
+            targets.push_back({
+                .id = box.id,
+                .shape = bodies.GetShape(body),
+                .place = bodies.GetCenterOfMassTransform(body).ToMat44(),
+            });
+        }
+        return targets;
+    }
+
     [[nodiscard]] std::pair<CollisionShape::Kind, ObjectId> describe_body(JPH::BodyID body) const {
         const auto solid = std::ranges::find(solid_bodies_, body);
         if (solid == solid_bodies_.end()) {
@@ -681,9 +719,11 @@ private:
         return world::add_offset(origin_, convert_from_jolt(character.body->GetPosition()));
     }
 
-    JPH::BodyID add_body(const JPH::Shape* shape, world::Vec3 at, std::uint32_t id) {
+    JPH::BodyID add_body(const JPH::Shape* shape, world::Vec3 at, std::uint32_t id,
+                         world::Orientation orientation = {}) {
         JPH::BodyInterface& bodies = physics_.GetBodyInterface();
-        const JPH::BodyCreationSettings settings(shape, convert_to_jolt(at), JPH::Quat::sIdentity(),
+        const JPH::BodyCreationSettings settings(shape, convert_to_jolt(at),
+                                                 convert_to_jolt(orientation),
                                                  JPH::EMotionType::Static, physics::kLayerStill);
         const JPH::Body* body = bodies.CreateBodyWithID(physics::make_body_id(id), settings);
         if (body == nullptr) {
@@ -707,6 +747,13 @@ private:
         if (lowest != std::numeric_limits<std::int32_t>::max()) {
             fall_limit_ = get_corner({0, lowest, 0}).y - kFallDepth;
         }
+    }
+
+    // Only contacts with the rounded bottom hold a body up.
+    static void use_shape(Character& character, const Capsule& shape) {
+        character.shape = shape;
+        character.body->SetSupportingVolume(
+            JPH::Plane(JPH::Vec3::sAxisY(), -std::min(shape.from.y, shape.to.y)));
     }
 
     [[nodiscard]] static bool is_on_ground(const Character& character) {
@@ -737,7 +784,7 @@ private:
         if (portals_.empty()) {
             return;
         }
-        const world::Vec3 lift(0.0F, kCharacterHalfHeight + kCharacterRadius, 0.0F);
+        const world::Vec3 lift = get_middle_height(character.shape);
         const world::Position old_feet = get_feet(character);
         const world::Position from = world::add_offset(origin_, character.start + lift);
         const world::Position to = world::add_offset(old_feet, lift);

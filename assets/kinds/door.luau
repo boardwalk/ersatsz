@@ -3,14 +3,15 @@
 -- open door is gone, and its lock (lock.luau) makes a new one later.
 
 local types = require("@sim")
+local bodies = require("@game/kinds/shared/bodies")
 local looks = require("@game/kinds/shared/looks")
 
 local BARRED_COLOR = vector.create(0.36, 0.24, 0.14)
 
 type Door = {
     -- Its size in metres.
-    box: vector,
-    -- The way through it to its far side.
+    size: vector,
+    -- The way through it to its far side, in its own directions.
     into: vector,
     -- The number of its key, which gives it its colour. Barred doors have none.
     lock: number?,
@@ -20,7 +21,8 @@ type Door = {
 type Self = types.Self<Door>
 
 local function is_behind(self: Self, sim: types.Sim, who: types.Object): boolean
-    return vector.dot(sim:get_offset(self, who) - self.box / 2, self.into) > 0
+    local offset = sim:rotate_back(sim:get_orientation(self), sim:get_offset(self, who))
+    return vector.dot(offset - self.size / 2, self.into) > 0
 end
 
 local function find_key(self: Self, sim: types.Sim, who: types.Object): types.Object?
@@ -44,8 +46,11 @@ local door: types.Kind<Door> = {
             sim:destroy(self)
         end
     end,
+    get_body = function(self)
+        return bodies.make_box(self.size)
+    end,
     get_look = function(self)
-        return looks.make_box(self.box, if self.lock then looks.get_lock_color(self.lock) else BARRED_COLOR)
+        return looks.make_box(self.size, if self.lock then looks.get_lock_color(self.lock) else BARRED_COLOR)
     end,
 }
 

@@ -33,7 +33,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 43;
+constexpr std::uint64_t kFormat = 45;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kObjectsKey = "world/objects";
@@ -821,8 +821,10 @@ void Host::handle(session::ClientId client, const Join& request) {
 world::Position Host::find_free_beside(sim::CharacterId player) const {
     constexpr float kApart = 1.2F; // metres
     constexpr int kMostRings = 32;
+    constexpr float kWide = 0.35F; // metres to each side
     const sim::BodyView first = simulation_->get_body(player);
-    const world::Vec3 right(-first.facing.z, 0.0F, first.facing.x);
+    const world::Vec3 forward = world::get_level_forward(first.orientation);
+    const world::Vec3 right(-forward.z, 0.0F, forward.x);
     const auto is_free = [&](world::Vec3 offset) {
         constexpr float kMiddle = 0.8F;
         constexpr float kMaxDrop = 3.0F;
@@ -831,7 +833,7 @@ world::Position Host::find_free_beside(sim::CharacterId player) const {
         const float length = std::hypot(offset.x, offset.z);
         const world::Position at = world::add_offset(middle, offset);
         return is_clear_of_players(world::add_offset(first.feet, offset)) &&
-               simulation_->measure_clear_distance(player, middle, offset, sim::kCharacterRadius) >=
+               simulation_->measure_clear_distance(player, middle, offset, kWide) >=
                    length - 0.01F &&
                simulation_->measure_ground_below(player, at, kMiddle + kMaxDrop);
     };
@@ -840,7 +842,7 @@ world::Position Host::find_free_beside(sim::CharacterId player) const {
         std::vector<world::Vec3> offsets = {
             right * distance,
             right * -distance,
-            first.facing * -distance,
+            forward * -distance,
         };
         const int around = 6 * ring;
         for (int step = 0; step < around; ++step) {

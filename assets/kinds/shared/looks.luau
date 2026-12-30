@@ -47,9 +47,9 @@ function looks.make_body(color: vector, weapon: number): types.Look
     }
 end
 
--- An object that fills its `box`.
-function looks.make_box(box: vector, color: vector): types.Look
-    return { { shape = "box", size = box, middle = box / 2, color = color } }
+-- A box with its lowest corner at the object's position, as `bodies.make_box`.
+function looks.make_box(size: vector, color: vector): types.Look
+    return { { shape = "box", size = size, middle = size / 2, color = color } }
 end
 
 function looks.add_box(look: types.Look, size: vector, middle: vector, color: vector)

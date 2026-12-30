@@ -29,6 +29,7 @@ Turn* replace_turn(lua_State* L, Turn* turn) {
 namespace {
 
 constexpr int kPositionTag = 1;
+constexpr int kOrientationTag = 2;
 
 } // namespace
 
@@ -58,6 +59,10 @@ struct ValuePusher {
     void operator()(const world::Position& position) const {
         void* memory = lua_newuserdatatagged(L, sizeof(world::Position), kPositionTag);
         new (memory) world::Position(position);
+    }
+    void operator()(const world::Orientation& orientation) const {
+        void* memory = lua_newuserdatatagged(L, sizeof(world::Orientation), kOrientationTag);
+        new (memory) world::Orientation(orientation);
     }
 };
 
@@ -136,11 +141,15 @@ Value get_value(lua_State* L, int index) {
         if (const void* position = lua_touserdatatagged(L, index, kPositionTag)) {
             return *static_cast<const world::Position*>(position);
         }
+        if (const void* orientation = lua_touserdatatagged(L, index, kOrientationTag)) {
+            return *static_cast<const world::Orientation*>(orientation);
+        }
         break;
     default:
         break;
     }
-    luaL_error(L, "a value must be a boolean, number, string, vector, object or position");
+    luaL_error(L, "a value must be a boolean, number, string, vector, object, position or "
+                  "orientation");
 }
 
 Values get_values(lua_State* L, int index) {
@@ -159,12 +168,17 @@ Values get_values(lua_State* L, int index) {
     return values;
 }
 
+// The fields of an object that are not values.
+bool is_own_field(std::string_view name) {
+    return name == "kind" || name == "velocity" || name == "owner" || name == "forward";
+}
+
 // object.NAME
 int read_object_field(lua_State* L) {
     const Turn& turn = get_turn(L);
     const ObjectId id = get_object(L, 1);
     const std::string_view name = luaL_checkstring(L, 2);
-    if (name == "kind" || name == "velocity" || name == "owner") {
+    if (is_own_field(name)) {
         const std::optional<ObjectInfo> info = turn.find_object(id);
         if (!info || (name == "owner" && !info->owner)) {
             lua_pushnil(L);
@@ -173,7 +187,9 @@ int read_object_field(lua_State* L) {
         } else if (name == "owner") {
             push_object(L, info->owner);
         } else {
-            lua_pushvector(L, info->velocity.x, info->velocity.y, info->velocity.z);
+            const world::Vec3 vector =
+                name == "velocity" ? info->velocity : world::get_forward(info->orientation);
+            lua_pushvector(L, vector.x, vector.y, vector.z);
         }
         return 1;
     }
@@ -188,8 +204,8 @@ int write_object_field(lua_State* L) {
     const ObjectId id = get_object(L, 1);
     const char* name = luaL_checkstring(L, 2);
     const std::string_view field = name;
-    if (field == "kind" || field == "velocity" || field == "owner") {
-        luaL_error(L, "an object's %s cannot be changed", name);
+    if (is_own_field(field)) {
+        luaL_error(L, "an object's %s cannot be set like a value", name);
     }
     if (id != turn.get_self()) {
         luaL_error(L, "only an object's own turn can set its %s; send it a message", name);
@@ -302,6 +318,14 @@ const world::Position& get_position(lua_State* L, int index) {
     return *static_cast<const world::Position*>(position);
 }
 
+world::Orientation get_orientation(lua_State* L, int index) {
+    const void* orientation = lua_touserdatatagged(L, index, kOrientationTag);
+    if (orientation == nullptr) {
+        luaL_error(L, "expected an orientation");
+    }
+    return *static_cast<const world::Orientation*>(orientation);
+}
+
 // The controls of the character whose turn it is. Other objects have none.
 const Controls& get_controls(lua_State* L) {
     static const Controls none;
@@ -346,7 +370,7 @@ Body& get_body(lua_State* L) {
     check_self(L, turn, 2);
     Body* body = turn.get_body();
     if (body == nullptr) {
-        luaL_error(L, "this object has no body; ask with sim:has_body");
+        luaL_error(L, "this object has no capsule for a body; ask with sim:has_body");
     }
     return *body;
 }
@@ -407,6 +431,54 @@ int get_object_position(lua_State* L) {
     } else {
         lua_pushnil(L);
     }
+    return 1;
+}
+
+// sim:get_orientation(object)
+int get_object_orientation(lua_State* L) {
+    const std::optional<ObjectInfo> info = get_turn(L).find_object(get_object(L, 2));
+    push_value(L, info ? info->orientation : world::Orientation());
+    return 1;
+}
+
+// sim:set_orientation(self, orientation)
+int set_object_orientation(lua_State* L) {
+    Turn& turn = get_turn(L);
+    check_self(L, turn, 2);
+    turn.set_orientation(get_orientation(L, 3));
+    return 0;
+}
+
+// sim:make_orientation(yaw, pitch, roll)
+int make_orientation(lua_State* L) {
+    const auto read_angle = [L](int index) {
+        return lua_isnoneornil(L, index) ? 0.0F : get_number(L, index);
+    };
+    push_value(L, world::make_orientation(read_angle(2), read_angle(3), read_angle(4)));
+    return 1;
+}
+
+// sim:make_orientation_along(way)
+int make_orientation_along(lua_State* L) {
+    push_value(L, world::make_orientation_along(get_vector(L, 2)));
+    return 1;
+}
+
+// sim:rotate_orientation(orientation, by)
+int rotate_orientation(lua_State* L) {
+    push_value(L, get_orientation(L, 3) * get_orientation(L, 2));
+    return 1;
+}
+
+// sim:rotate(orientation, vector)
+int rotate_vector(lua_State* L) {
+    push_vector(L, world::rotate(get_orientation(L, 2), get_vector(L, 3)));
+    return 1;
+}
+
+// sim:rotate_back(orientation, vector)
+int rotate_vector_back(lua_State* L) {
+    push_vector(L, world::rotate_back(get_orientation(L, 2), get_vector(L, 3)));
     return 1;
 }
 
@@ -519,7 +591,7 @@ void check_holder(lua_State* L, const Turn& turn, ObjectId id, const Destination
     }
 }
 
-// sim:make(kind, where, values)
+// sim:make(kind, where, values, orientation)
 int make_object(lua_State* L) {
     Turn& turn = get_turn(L);
     const char* kind = luaL_checkstring(L, 2);
@@ -528,7 +600,9 @@ int make_object(lua_State* L) {
     }
     const Destination destination = get_destination(L, 3);
     check_holder(L, turn, {}, destination);
-    const ObjectId id = turn.make(kind, destination, get_values(L, 4));
+    const ObjectId id =
+        turn.make(kind, destination, get_values(L, 4),
+                  lua_isnoneornil(L, 5) ? world::Orientation() : get_orientation(L, 5));
     if (!id) {
         lua_pushnil(L);
     } else {
@@ -553,7 +627,7 @@ int destroy_object(lua_State* L) {
     return 0;
 }
 
-constexpr std::array<ScriptFunction, 33> kFunctions = {
+constexpr std::array<ScriptFunction, 40> kFunctions = {
     ScriptFunction{
         .name = "find_near",
         .function = find_near,
@@ -609,8 +683,9 @@ constexpr std::array<ScriptFunction, 33> kFunctions = {
         .name = "has_body",
         .function = check_body,
         .type = "(self: Sim, me: Handle) -> boolean",
-        .about = "Returns true if this object has a body. The functions below that take `me`\n"
-                 "need one, except `has_ground` and `find_path_hit`.",
+        .about = "Returns true if this object has a capsule for a body by now. The functions\n"
+                 "below that take `me` need one, except `has_ground`, `find_path_hit` and\n"
+                 "`set_orientation`.",
     },
     ScriptFunction{
         .name = "is_on_ground",
@@ -693,26 +768,73 @@ constexpr std::array<ScriptFunction, 33> kFunctions = {
         .type = "(self: Sim, me: Handle, from: Position, offset: vector, radius: number, "
                 "body_radius: number, ignored: Handle?) -> (number?, Object?)",
         .about =
-            "Finds the first thing that a ball hits along an offset: ground, a wall, a door, a\n"
-            "portal, a character or a walking object. Returns the distance to it, or nil if\n"
-            "nothing is in the way, and the character or walking object if it is one. For\n"
-            "those, the ball has the size `body_radius`, and they are where they were when\n"
-            "the tick began. The way must stay within 16 m of this object.",
+            "Finds the first thing that a ball hits along an offset: ground, a wall, a portal or\n"
+            "a body. Returns the distance to it, or nil if nothing is in the way, and the object\n"
+            "if it is a body. For capsules, the ball has the size `body_radius`. Bodies are\n"
+            "where they were when the tick began. The way must stay within 16 m of this object.",
     },
     ScriptFunction{
         .name = "find_hits",
         .function = find_hits,
         .type = "(self: Sim, me: Handle, from: vector, to: vector, radius: number) -> { Object }",
         .about =
-            "Returns the characters and walking objects that a hit shape touches, lowest id\n"
-            "first. The shape is a capsule around the line between two offsets from the feet.\n"
-            "They are where they were when the tick began, and this body is where it is now.",
+            "Returns the objects whose bodies a hit shape touches, lowest id first. The shape is\n"
+            "a capsule around the line between two offsets from the feet, in the world's\n"
+            "directions. The others are where they were when the tick began, and this body is\n"
+            "where it is now.",
     },
     ScriptFunction{
         .name = "get_position",
         .function = get_object_position,
         .type = "(self: Sim, object: Handle) -> Position?",
         .about = "Returns the position of an object, at its feet.",
+    },
+    ScriptFunction{
+        .name = "get_orientation",
+        .function = get_object_orientation,
+        .type = "(self: Sim, object: Handle) -> Orientation",
+        .about = "Returns how an object is turned. `object.forward` is the way it points.",
+    },
+    ScriptFunction{
+        .name = "set_orientation",
+        .function = set_object_orientation,
+        .type = "(self: Sim, me: Handle, orientation: Orientation) -> ()",
+        .about = "Turns this object, with its body and its look. It needs no body. Others see it\n"
+                 "from the next tick, and the body turns when this one ends.",
+    },
+    ScriptFunction{
+        .name = "make_orientation",
+        .function = make_orientation,
+        .type = "(self: Sim, yaw: number?, pitch: number?, roll: number?) -> Orientation",
+        .about = "Returns an orientation from angles in radians. Without any, forward is east.\n"
+                 "Yaw turns to the left, then pitch raises the front, and roll lowers the right\n"
+                 "side.",
+    },
+    ScriptFunction{
+        .name = "make_orientation_along",
+        .function = make_orientation_along,
+        .type = "(self: Sim, way: vector) -> Orientation",
+        .about = "Returns the orientation that points forward along a direction, without a roll.",
+    },
+    ScriptFunction{
+        .name = "rotate_orientation",
+        .function = rotate_orientation,
+        .type = "(self: Sim, orientation: Orientation, by: Orientation) -> Orientation",
+        .about = "Returns an orientation turned further by another, along the world's directions.",
+    },
+    ScriptFunction{
+        .name = "rotate",
+        .function = rotate_vector,
+        .type = "(self: Sim, orientation: Orientation, vector: vector) -> vector",
+        .about = "Converts a vector from the directions of an object with this orientation\n"
+                 "(forward, up and right) to the world's (east, up and south).",
+    },
+    ScriptFunction{
+        .name = "rotate_back",
+        .function = rotate_vector_back,
+        .type = "(self: Sim, orientation: Orientation, vector: vector) -> vector",
+        .about = "Converts a vector from the world's directions to those of an object with this\n"
+                 "orientation.",
     },
     ScriptFunction{
         .name = "add_offset",
@@ -767,7 +889,8 @@ constexpr std::array<ScriptFunction, 33> kFunctions = {
     ScriptFunction{
         .name = "make",
         .function = make_object,
-        .type = "(self: Sim, kind: string, where: Where, carrying: Values?) -> Object?",
+        .type = "(self: Sim, kind: string, where: Where, carrying: Values?, "
+                "orientation: Orientation?) -> Object?",
         .about = "Creates an object, which exists from the next tick. Returns nil if the kind\n"
                  "does not exist.",
     },

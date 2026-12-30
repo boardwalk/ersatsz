@@ -21,17 +21,6 @@ float convert_to_turn(const double* radians) {
     return static_cast<float>(std::fmod(*radians, 2.0 * std::numbers::pi));
 }
 
-// Makes it level and one metre long. Without a direction, it is east.
-world::Vec3 convert_to_facing(const world::Vec3* way) {
-    if (way != nullptr) {
-        const float length = std::sqrt((way->x * way->x) + (way->z * way->z));
-        if (length > 1.0e-3F && std::isfinite(length)) {
-            return {way->x / length, 0.0F, way->z / length};
-        }
-    }
-    return {1.0F, 0.0F, 0.0F};
-}
-
 } // namespace
 
 std::optional<world::Portal> make_portal(const Object& object) {
@@ -41,19 +30,26 @@ std::optional<world::Portal> make_portal(const Object& object) {
     }
     return world::Portal{
         .position = object.position,
-        .facing = convert_to_facing(std::get_if<world::Vec3>(find_value(object.values, kFacing))),
+        .facing = world::get_level_forward(object.orientation),
         .to = *leads_to,
         .turn = convert_to_turn(std::get_if<double>(find_value(object.values, kTurn))),
     };
 }
 
-Surroundings find_surroundings_among(std::vector<const Object*> objects) {
+Surroundings find_surroundings_among(
+    std::vector<const Object*> objects,
+    const std::function<std::optional<BodyShape>(const Object&)>& find_body_shape) {
     std::ranges::sort(objects, {}, &Object::id);
     Surroundings surroundings;
     for (const Object* object : objects) {
-        if (const auto* size = std::get_if<world::Vec3>(find_value(object->values, kBox))) {
-            surroundings.boxes.push_back(
-                {.id = object->id, .corner = object->position, .size = *size});
+        const std::optional<BodyShape> shape = find_body_shape(*object);
+        if (const BodyBox* box = shape ? std::get_if<BodyBox>(&*shape) : nullptr) {
+            surroundings.boxes.push_back({
+                .id = object->id,
+                .position = object->position,
+                .orientation = object->orientation,
+                .box = *box,
+            });
         }
         if (const std::optional<world::Portal> portal = make_portal(*object)) {
             surroundings.portals.push_back(*portal);

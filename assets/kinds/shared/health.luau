@@ -10,20 +10,7 @@ export type Living = {
     health: number?,
     -- The most that it can have.
     max_health: number?,
-    -- The capsule that others bump into while it lies there dead.
-    body_from: vector?,
-    body_to: vector?,
-    body_radius: number?,
 }
-
--- After its death animation, the mannequin lies behind its feet. The capsule there is
--- mostly below the ground, so that others walk over the low, round rest. In metres.
-local LYING_FROM = 0.1
-local LYING_TO = 0.95
-local LYING_HEIGHT = 0.25
-local LYING_RADIUS = 0.5
-
-local EAST = vector.create(1, 0, 0)
 
 local health = {}
 
@@ -34,22 +21,8 @@ end
 
 -- Returns true for whatever the attacks of characters hurt.
 function health.is_enemy(object: types.Object): boolean
-    return object.kind ~= "character" and not health.is_dead(object)
-end
-
--- Makes others walk over the body from now on.
-function health.set_lying_shape(self: types.Self<Living & { facing: vector? }>)
-    local facing: vector = self.facing or EAST
-    local middle = vector.create(0, LYING_HEIGHT - LYING_RADIUS, 0)
-    self.body_from = middle - facing * LYING_FROM
-    self.body_to = middle - facing * LYING_TO
-    self.body_radius = LYING_RADIUS
-end
-
-function health.remove_lying_shape(self: types.Self<Living>)
-    self.body_from = nil
-    self.body_to = nil
-    self.body_radius = nil
+    local left: number? = object.health
+    return object.kind ~= "character" and left ~= nil and left > 0
 end
 
 -- Takes the damage of this turn from the health, which starts at `max`. Returns

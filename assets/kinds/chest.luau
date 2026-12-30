@@ -2,11 +2,12 @@
 -- again some time later.
 
 local types = require("@sim")
+local bodies = require("@game/kinds/shared/bodies")
 local coins = require("@game/kinds/shared/coins")
 
 type Chest = {
     -- Its size in metres.
-    box: vector,
+    size: vector,
     -- The world time when it is full again, while it is empty.
     full_at: number?,
 }
@@ -37,21 +38,24 @@ local chest: types.Kind<Chest> = {
     get_use_reach = function(self)
         return if self.full_at then nil else REACH
     end,
+    get_body = function(self)
+        return bodies.make_box(self.size)
+    end,
     -- An empty one has no lid.
     get_look = function(self)
-        local box = self.box
-        local low = box.y * (1 - LID)
+        local whole = self.size
+        local low = whole.y * (1 - LID)
         local function make_part(size: vector, height: number, color: vector): types.Part
-            return { shape = "box", size = size, middle = vector.create(box.x / 2, height, box.z / 2), color = color }
+            return { shape = "box", size = size, middle = vector.create(whole.x / 2, height, whole.z / 2), color = color }
         end
-        local body = make_part(vector.create(box.x, low, box.z), low / 2, WOOD)
+        local body = make_part(vector.create(whole.x, low, whole.z), low / 2, WOOD)
         if self.full_at then
-            return { body, make_part(vector.create(box.x - 0.2, BAND, box.z - 0.2), low, INSIDE) }
+            return { body, make_part(vector.create(whole.x - 0.2, BAND, whole.z - 0.2), low, INSIDE) }
         end
         return {
             body,
-            make_part(vector.create(box.x, box.y * LID, box.z), low + box.y * LID / 2, WOOD),
-            make_part(vector.create(box.x + BAND, 2 * BAND, box.z + BAND), low, GOLD),
+            make_part(vector.create(whole.x, whole.y * LID, whole.z), low + whole.y * LID / 2, WOOD),
+            make_part(vector.create(whole.x + BAND, 2 * BAND, whole.z + BAND), low, GOLD),
         }
     end,
 }

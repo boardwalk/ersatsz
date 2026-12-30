@@ -1,6 +1,5 @@
 #include "sim/shared_shapes.h"
 
-#include "sim/capsule.h"
 #include "sim/convert.h"
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -90,39 +89,22 @@ SharedShapes::SharedShapes(const std::vector<world::Piece>& pieces, GroundSource
         start_chunks.push_back({.chunk = chunk, .shape = shapes.Create().Get()});
     }
     character_settings = new JPH::CharacterVirtualSettings;
-    character_settings->mShape =
-        JPH::RotatedTranslatedShapeSettings(
-            JPH::Vec3(0.0F, kCharacterHalfHeight + kCharacterRadius, 0.0F), JPH::Quat::sIdentity(),
-            new JPH::CapsuleShape(kCharacterHalfHeight, kCharacterRadius))
-            .Create()
-            .Get();
-    // Only contacts with the rounded bottom hold it up.
-    character_settings->mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -kCharacterRadius);
     // Jolt's sweep ignores this, so with it on the character can stop dead
     // where two slopes join.
     character_settings->mEnhancedInternalEdgeRemoval = false;
 }
 
-JPH::Ref<JPH::CharacterVirtualSettings> SharedShapes::make_character_settings(ObjectId id) const {
+JPH::Ref<JPH::CharacterVirtualSettings>
+SharedShapes::make_character_settings(ObjectId id, const JPH::Shape* shape) const {
     JPH::Ref<JPH::CharacterVirtualSettings> settings =
         new JPH::CharacterVirtualSettings(*character_settings);
+    settings->mShape = shape;
     // Jolt's ids have 32 bits. Objects use the upper half, and players the
     // lower.
     const std::uint64_t folded = (id.value ^ (id.value >> 32U)) * 0x9E3779B1U;
     settings->mID = JPH::CharacterID(
         !is_character(id) ? 0x80000000U | static_cast<std::uint32_t>((folded >> 16U) & 0x7FFFFFFFU)
                           : static_cast<std::uint32_t>(id.value));
-    return settings;
-}
-
-JPH::Ref<JPH::CharacterVirtualSettings>
-SharedShapes::make_character_settings(ObjectId id, const std::optional<Capsule>& capsule) const {
-    JPH::Ref<JPH::CharacterVirtualSettings> settings = make_character_settings(id);
-    if (capsule) {
-        const CapsuleShape made = make_capsule_shape(*capsule);
-        settings->mShape =
-            JPH::RotatedTranslatedShapeSettings(made.middle, made.turn, made.shape).Create().Get();
-    }
     return settings;
 }
 

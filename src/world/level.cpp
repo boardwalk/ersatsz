@@ -68,9 +68,9 @@ LevelObject make_portal_object(const Portal& portal) {
         .values =
             {
                 {"leads_to", portal.to},
-                {"facing", portal.facing},
                 {"turn", static_cast<double>(portal.turn)},
             },
+        .orientation = make_orientation_along(portal.facing),
     };
 }
 

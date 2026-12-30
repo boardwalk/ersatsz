@@ -14,9 +14,9 @@ bool check_collisions(const std::vector<world::Piece>& floor, const world::Posit
 // A character must walk over a body that has a low capsule.
 bool check_low_body(const std::vector<world::Piece>& floor, const world::Position& at);
 
-// Of two bodies with low capsules, one must rest on the other. If each rested on the
-// other, both would rise into the air.
-bool check_pile(const std::vector<world::Piece>& floor, const world::Position& at);
+// A body whose shape changes must push a character the same way on a machine that starts from
+// a snapshot.
+bool check_changing_body(const std::vector<world::Piece>& floor, const world::Position& at);
 
 // Of two walls hit at the same moment, the one that counts must not depend on what was
 // solid before.

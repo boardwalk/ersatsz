@@ -68,8 +68,9 @@ bool check_collisions(const std::vector<world::Piece>& floor, const world::Posit
         .kind = "gate",
         .owner = {},
         .position = world::normalize(world::add_offset(at, gate_offset)),
-        .values = {{"box", gate_size}},
+        .values = {{"size", gate_size}},
         .velocity = {},
+        .orientation = {},
     };
     simulation.load_column({
         .column = {here.sector.x, 0, here.sector.z},
@@ -84,6 +85,7 @@ bool check_collisions(const std::vector<world::Piece>& floor, const world::Posit
         .position = here,
         .values = {},
         .velocity = {},
+        .orientation = {},
     };
     sim::CharacterObjects holding = simulation.remove_character(kWho);
     holding.held_objects.push_back(ball);
@@ -112,8 +114,8 @@ bool check_collisions(const std::vector<world::Piece>& floor, const world::Posit
            "the gate is not its box");
     const world::Vec3 feet = world::get_offset(at, simulation.get_body(kWho).feet);
     const Bounds body = measure_bounds(found, Kind::Character, at);
-    const float width = sim::kCharacterRadius;
-    const float height = 2.0F * (sim::kCharacterHalfHeight + sim::kCharacterRadius);
+    const float width = check::kBodyRadius;
+    const float height = check::kBodyHeight;
     expect(is_near(body.low, feet + world::Vec3(-width, 0.0F, -width)) &&
                is_near(body.high, feet + world::Vec3(width, height, width)),
            "the character is not a capsule standing on its feet");
@@ -138,14 +140,9 @@ bool check_low_body(const std::vector<world::Piece>& floor, const world::Positio
         .kind = "parcel",
         .owner = {},
         .position = place,
-        .values =
-            {
-                {"body_from", world::Vec3(0.0F, -0.25F, -0.5F)},
-                {"body_radius", 0.5},
-                {"body_to", world::Vec3(0.0F, -0.25F, 0.5F)},
-                {"walks", true},
-            },
+        .values = {{"is_log", true}},
         .velocity = {},
+        .orientation = {},
     };
     simulation.load_column({
         .column = {place.sector.x, 0, place.sector.z},
@@ -217,8 +214,9 @@ bool check_flush_walls() {
                             .kind = "gate",
                             .owner = {},
                             .position = above,
-                            .values = {{"box", world::Vec3(1.0F, 1.0F, 1.0F)}},
+                            .values = {{"size", world::Vec3(1.0F, 1.0F, 1.0F)}},
                             .velocity = {},
+                            .orientation = {},
                         },
                     },
             });
@@ -245,30 +243,58 @@ bool check_flush_walls() {
     return differing == 0;
 }
 
-bool check_pile(const std::vector<world::Piece>& floor, const world::Position& at) {
-    constexpr sim::CharacterId kOther{2};
-    constexpr world::Vec3 kDown(0.0F, -0.25F, 0.0F);
+bool check_changing_body(const std::vector<world::Piece>& floor, const world::Position& at) {
     sim::Simulation simulation(floor, {}, {}, check::load_kinds());
-    // Each lies across the feet of the other.
-    const auto add = [&](sim::CharacterId who, world::Vec3 offset, world::Vec3 way) {
-        simulation.add_character(who, world::add_offset(at, offset));
-        sim::CharacterObjects body = simulation.remove_character(who);
-        sim::set_value(body.character.values, sim::kBodyFrom, kDown + (way * 0.1F));
-        sim::set_value(body.character.values, sim::kBodyTo, kDown + way);
-        sim::set_value(body.character.values, sim::kBodyRadius, 0.5);
-        simulation.add_character(std::move(body));
-    };
-    add(kWho, {}, {-1.0F, 0.0F, 0.0F});
-    add(kOther, {-0.5F, 1.0F, 0.0F}, {0.0F, 0.0F, -1.0F});
-    for (int tick = 0; tick < 120; ++tick) {
-        simulation.step({});
+    simulation.add_character(kWho, at);
+    const world::Position place = world::normalize(world::add_offset(at, {1.2F, 0.0F, 0.0F}));
+    simulation.load_column({
+        .column = {place.sector.x, 0, place.sector.z},
+        .values = {},
+        .objects =
+            {
+                {
+                    .id = sim::IdAllocator::kFirstId + 6,
+                    .kind = "balloon",
+                    .owner = {},
+                    .position = place,
+                    .values = {},
+                    .velocity = {},
+                    .orientation = {},
+                },
+            },
+    });
+    const sim::Inputs pushes = {{kWho, sim::make_push_input(0.5F, 0.0F)}};
+    float furthest = 0.0F;
+    float nearest = 10.0F;
+    for (int start = 0; start < 60; ++start) {
+        simulation.step(pushes);
+        const float east = world::get_offset(at, simulation.get_body(kWho).feet).x;
+        furthest = std::max(furthest, east);
+        nearest = start > 20 ? std::min(nearest, east) : nearest;
+        sim::Simulation other(floor, {}, {}, check::load_kinds());
+        other.set_clock(simulation.get_clock());
+        sim::Simulation same(floor, {}, {}, check::load_kinds());
+        same.set_clock(simulation.get_clock());
+        const sim::Snapshot now = simulation.save();
+        bool matches = other.restore(now) && same.restore(now);
+        // Goes on, back, and on again.
+        for (int tick = 0; tick < 10; ++tick) {
+            same.step(pushes);
+        }
+        matches = matches && same.restore(now);
+        for (int tick = 0; tick < 10; ++tick) {
+            same.step(pushes);
+            other.step(pushes);
+        }
+        if (!matches || same.hash() != other.hash()) {
+            std::println(stderr, "ersatsz-simcheck: a body that changes its shape depends on what "
+                                 "came before a snapshot");
+            return false;
+        }
     }
-    const float low = world::get_offset(at, simulation.get_body(kWho).feet).y;
-    const float high = world::get_offset(at, simulation.get_body(kOther).feet).y;
-    if (std::abs(low) > 0.05F || high < 0.2F || high > 0.4F) {
-        std::println(stderr,
-                     "ersatsz-simcheck: two low bodies in a pile are {} m and {} m above the floor",
-                     low, high);
+    if (furthest - nearest < 0.2F) {
+        std::println(stderr, "ersatsz-simcheck: a body that swells pushes a character only {} m",
+                     furthest - nearest);
         return false;
     }
     return true;

@@ -13,6 +13,7 @@
 #include "land/map.h"
 #include "land/map_land.h"
 #include "land/walk.h"
+#include "orientation_checks.h"
 #include "places/encoding.h"
 #include "places/places.h"
 #include "places/rooms.h"
@@ -132,14 +133,15 @@ void check_portals() {
     const world::Portal back{.position = far, .facing = to_east, .to = at, .turn = -0.7F};
     const Position here = world::add_offset(at, {0.3F, 1.1F, -0.7F});
     const Position out = world::get_exit_position(there, here);
+    expect(is_near(world::get_offset(far, out),
+                   world::rotate_around_up(Vec3{0.3F, 1.1F, -0.7F}, 0.7F)) &&
+               is_near(world::get_offset(here, world::get_exit_position(back, out)), Vec3()) &&
+               is_near(world::get_offset(here, world::get_entry_position(there, out)), Vec3()),
+           "going through a portal turns a position, and going back restores it");
     expect(
-        is_near(world::get_offset(far, out), world::rotate_around_up({0.3F, 1.1F, -0.7F}, 0.7F)) &&
-            is_near(world::get_offset(here, world::get_exit_position(back, out)), Vec3()) &&
-            is_near(world::get_offset(here, world::get_entry_position(there, out)), Vec3()),
-        "going through a portal turns a position, and going back restores it");
-    expect(is_near(world::rotate_around_up({1.0F, 2.0F, 3.0F}, kQuarter), {-3.0F, 2.0F, 1.0F}) &&
-               world::rotate_around_up({1.0F, 2.0F, 3.0F}, 0.0F) == Vec3(1.0F, 2.0F, 3.0F),
-           "a quarter turn turns east to south, and no turn changes nothing");
+        is_near(world::rotate_around_up(Vec3{1.0F, 2.0F, 3.0F}, kQuarter), {-3.0F, 2.0F, 1.0F}) &&
+            world::rotate_around_up(Vec3{1.0F, 2.0F, 3.0F}, 0.0F) == Vec3(1.0F, 2.0F, 3.0F),
+        "a quarter turn turns east to south, and no turn changes nothing");
 
     const auto across = [&](const world::Portal& portal, Vec3 from, Vec3 to) {
         return world::is_portal_crossed(portal, world::add_offset(at, from),
@@ -1723,6 +1725,7 @@ int main(int argc, char** argv) {
         }
         assets::use_game("checks/small_game");
         check_portals();
+        check_orientations();
         check_map();
         check_map_valleys();
         check_map_ground();

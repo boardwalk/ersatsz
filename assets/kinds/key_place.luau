@@ -63,7 +63,6 @@ local function make_key(self: Self, sim: types.Sim, position: types.Position, do
         holder = self.carrier
         if not holder or holder.kind == nil or health.is_dead(holder) then
             holder = sim:make("baddie", position, {
-                walks = true,
                 home = position,
                 dungeon = self.dungeon,
                 making = self.making,

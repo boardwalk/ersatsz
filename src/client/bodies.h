@@ -16,7 +16,7 @@
 
 namespace client {
 
-// The models of the characters and walking objects, moving as they do. They
+// The models of the objects with bodies, moving as they do. They
 // have a clock of their own, and the simulation knows nothing about them.
 class Bodies {
 public:

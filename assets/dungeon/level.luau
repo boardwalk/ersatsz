@@ -235,7 +235,7 @@ local function add_solid(level: types.Level, kind: string, room: layouts.PlacedR
     table.insert(level.objects, {
         kind = kind,
         at = get_origin(room) + cell - vector.create(size.x // 2, 0, size.z // 2),
-        values = { box = size * lattice.CELL_METRES },
+        values = { size = size * lattice.CELL_METRES },
     })
 end
 

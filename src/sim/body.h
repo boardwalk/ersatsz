@@ -1,22 +1,49 @@
 #pragma once
 
 #include "sim/ids.h"
+#include "world/orientation.h"
 #include "world/position.h"
 
 #include <optional>
+#include <variant>
 #include <vector>
 
-// An object's turn reaches the physics engine through these: the body of a
-// character or walking object, and anything solid around it.
+// An object's turn reaches the physics engine through these.
 namespace sim {
 
-// Around the line between two offsets from an object's position.
+// Around the line between two offsets, usually in the object's own directions.
 struct Capsule {
     world::Vec3 from;
     world::Vec3 to;
-    float radius = 0.0F;
+    float radius = 0.0F; // nothing touches a body with zero
+
+    bool operator==(const Capsule&) const = default;
 };
 
+// The height of its middle. A portal moves a body whose middle crosses it.
+[[nodiscard]] constexpr world::Vec3 get_middle_height(const Capsule& capsule) {
+    return {0.0F, (capsule.from.y + capsule.to.y) * 0.5F, 0.0F};
+}
+
+[[nodiscard]] inline Capsule rotate(world::Orientation orientation, const Capsule& capsule) {
+    return {
+        .from = world::rotate(orientation, capsule.from),
+        .to = world::rotate(orientation, capsule.to),
+        .radius = capsule.radius,
+    };
+}
+
+struct BodyBox {
+    world::Vec3 size;
+    world::Vec3 middle;
+
+    bool operator==(const BodyBox&) const = default;
+};
+
+// A capsule can walk and fall. A box is as solid as a wall, and stays where it is put.
+using BodyShape = std::variant<Capsule, BodyBox>;
+
+// A capsule as a body that can move.
 class Body {
 public:
     Body() = default;
@@ -55,13 +82,13 @@ public:
                                                        world::Vec3 offset, float radius) const = 0;
 
     // Finds the others that a hit shape touches, where they were when the tick began.
-    // The shape is relative to the feet.
+    // The shape is relative to the feet, in the world's directions.
     [[nodiscard]] virtual std::vector<ObjectId> find_hits(const Capsule& shape) const = 0;
 };
 
 struct PathHit {
     float distance = 0.0F;
-    ObjectId object; // zero for the ground, walls, doors and portals
+    ObjectId object; // zero for the ground, walls and portals
 };
 
 // Everything solid around an object, as it was when the tick began.
@@ -74,7 +101,7 @@ public:
     Solids(Solids&&) = delete;
     Solids& operator=(Solids&&) = delete;
 
-    // Finds the first thing that a ball hits. Bodies meet it with `body_radius`.
+    // Finds the first thing that a ball hits. Capsules meet it with `body_radius`.
     [[nodiscard]] virtual std::optional<PathHit> find_path_hit(const world::Position& from,
                                                                world::Vec3 offset, float radius,
                                                                float body_radius,

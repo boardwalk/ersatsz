@@ -9,7 +9,7 @@ local SECONDS = 20
 -- Moves the character about over the edge, and returns true if the baddie never falls.
 local function is_safe_at_edge(world: types.World, middle: vector, swing: number): boolean
     local who = world:add_character(middle)
-    world:add_object("baddie", vector.create(EDGE - 3, 0, 0), { walks = true })
+    world:add_object("baddie", vector.create(EDGE - 3, 0, 0), {})
     world:step(4)
     for tick = 1, SECONDS * 60 do
         -- From -1 to 1 and back, every 12 seconds.
@@ -32,7 +32,7 @@ return function(check: types.Check)
     )
     -- The wall goes on past the edge, and is low enough to see over.
     local walled = check.make_world({ floor })
-    walled:add_object("door", vector.create(EDGE - 6, 0, 0.5), { box = vector.create(10, 0.8, 1) })
+    walled:add_object("door", vector.create(EDGE - 6, 0, 0.5), { size = vector.create(10, 0.8, 1) })
     check.expect(
         is_safe_at_edge(walled, vector.create(EDGE + 4, 0, 8), 0),
         "a baddie does not slide along a wall and over an edge"

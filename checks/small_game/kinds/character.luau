@@ -5,13 +5,10 @@
 local types = require("@sim")
 
 type Character = {
-    -- The way it faces along the ground, of length 1.
-    facing: vector?,
     -- The position that it was first at.
     start: types.Position?,
     falls: number?,
     flying: boolean?,
-    body_radius: number?,
     account_flags: string?,
 }
 type Self = types.Self<Character>
@@ -38,7 +35,7 @@ local function get_push(self: Self, sim: types.Sim): vector
         0,
         south * math.cos(yaw) - east * math.sin(yaw)
     )
-    self.facing = vector.normalize(push)
+    sim:set_orientation(self, sim:make_orientation_along(push))
     return push
 end
 
@@ -128,7 +125,6 @@ local character: types.Kind<Character> = {
         local push = get_push(self, sim)
         if sim:is_pressed(self, "toggle_flying") and self.account_flags == "admin" then
             self.flying = not self.flying
-            self.body_radius = if self.flying then 0 else nil
         end
         if self.flying then
             fly(self, sim, push)
@@ -143,6 +139,9 @@ local character: types.Kind<Character> = {
         if self.start and (has_fallen or sim:is_pressed(self, "fly_down")) then
             sim:travel(self, self.start)
         end
+    end,
+    get_body = function(self)
+        return { shape = "capsule", from = UP * 0.35, to = UP * 1.25, radius = if self.flying then 0 else 0.35 }
     end,
     get_look = function()
         return {

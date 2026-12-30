@@ -29,6 +29,7 @@ struct Object {
     world::Position position;
     Values values;
     world::Vec3 velocity;
+    world::Orientation orientation;
 };
 
 // A player's character out of the simulation, with everything it holds, lowest
@@ -197,11 +198,22 @@ public:
     // Lowest id first.
     [[nodiscard]] std::vector<world::Portal> get_portals() const;
 
+    // The awake lying objects with a capsule, lowest id first. A player's character always
+    // has one.
+    struct ObjectBody {
+        ObjectId id;
+        world::Position position;
+        Capsule shape; // in the world's directions
+    };
+    [[nodiscard]] std::vector<ObjectBody> find_bodies() const;
+    // Empty for an object without one.
+    [[nodiscard]] Capsule get_capsule(ObjectId id) const;
+
     // The awake lying objects with this value set to true, lowest id first.
     [[nodiscard]] std::vector<std::pair<ObjectId, world::Position>>
     find_marked(std::string_view name) const;
     void update_motion(ObjectId id, const world::Position& position, world::Vec3 velocity);
-    // Turns the way an object faces, and counts the journey in kTravels.
+    // Turns the object, and counts the journey in kTravels.
     void apply_travel(ObjectId id, float turn);
 
     [[nodiscard]] std::vector<ObjectInfo> collect_infos() const;
@@ -245,6 +257,10 @@ private:
         std::string name;
         Value value;
     };
+    struct SetOrientation {
+        ObjectId id;
+        world::Orientation orientation;
+    };
     struct Give {
         ObjectId id;
         Destination destination;
@@ -252,7 +268,7 @@ private:
     struct Destroy {
         ObjectId id;
     };
-    using Request = std::variant<SetValue, Give, Destroy, Object, ObjectMessage>;
+    using Request = std::variant<SetValue, SetOrientation, Give, Destroy, Object, ObjectMessage>;
     using Requests = std::vector<Request>;
     // The changes that one turn asked for, in order.
     struct TurnRequests {
@@ -269,6 +285,9 @@ private:
     [[nodiscard]] Object* find_object(ObjectId id);
     // Returns null for an unknown kind.
     [[nodiscard]] const Kind* find_kind(const Object& object) const;
+    [[nodiscard]] std::optional<BodyShape> find_body_shape(const Object& object) const;
+    // In the world's directions.
+    [[nodiscard]] std::optional<Capsule> find_capsule(const Object& object) const;
     [[nodiscard]] const Object* find_character(ObjectId id) const;
     [[nodiscard]] const world::Position* find_position(const Object& object) const;
     [[nodiscard]] bool is_present(ObjectId id) const;

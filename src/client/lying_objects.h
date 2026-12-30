@@ -1,5 +1,6 @@
 #pragma once
 
+#include "client/looks.h"
 #include "sim/sim.h"
 #include "timing/tick_rate.h"
 #include "world/position.h"
@@ -8,15 +9,14 @@
 
 namespace client {
 
-class Looks;
-
 // Is it too far for one tick, as through a portal?
 [[nodiscard]] bool is_jump(const world::Position& previous, const world::Position& latest,
                            timing::TickRate tick_rate);
 
-// Turns the shorter way round, along the ground.
-[[nodiscard]] world::Vec3 interpolate_facing(world::Vec3 previous, world::Vec3 latest,
-                                             float tick_fraction);
+// Turns the shorter way round.
+[[nodiscard]] world::Orientation interpolate_orientation(world::Orientation previous,
+                                                         world::Orientation latest,
+                                                         float tick_fraction);
 
 // Goes in a straight line between two ticks, unless it jumped.
 [[nodiscard]] world::Position interpolate_position(const world::Position& previous,
@@ -28,11 +28,11 @@ class Looks;
 class LyingObjects {
 public:
     struct Object {
-        world::Position previous;
-        world::Position latest;
+        Placed previous;
+        Placed latest;
         // As drawn this frame and the last.
-        world::Position drawn;
-        world::Position previously_drawn;
+        Placed drawn;
+        Placed previously_drawn;
     };
 
     // Call after every tick, once `looks` knows it.

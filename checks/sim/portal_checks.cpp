@@ -80,7 +80,8 @@ bool check_portals() {
     expect(open.get_simulation().count_travels(kWho) == 1 && std::abs(out.x) < 0.2F &&
                std::abs(out.z - 8.0F) < 0.2F,
            "a portal object does not lead where it says");
-    expect(walked.velocity.z > 1.0F && std::abs(walked.velocity.x) < 0.1F && walked.facing.z > 0.9F,
+    expect(walked.velocity.z > 1.0F && std::abs(walked.velocity.x) < 0.1F &&
+               world::get_forward(walked.orientation).z > 0.9F,
            "a portal does not turn what goes through it");
     return expect.is_good();
 }

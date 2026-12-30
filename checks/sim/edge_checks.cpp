@@ -49,6 +49,7 @@ void add_object(sim::Simulation& simulation, sim::ObjectId id, const std::string
         .position = at,
         .values = {},
         .velocity = {},
+        .orientation = {},
     };
     simulation.load_column({
         .column = world::get_column(at),
@@ -216,7 +217,7 @@ void check_closing_line(Expect& expect) {
     expect(get_number(simulation, kFirst, "used") > 200.0,
            "an object across the line where the world closes cannot be used");
     const float way = world::get_offset(west, simulation.get_body(kWho).feet).x;
-    const float apart = 4.0F - (2.0F * sim::kCharacterRadius);
+    const float apart = 4.0F - (2.0F * check::kBodyRadius);
     expect(std::abs(way - apart) < 0.1F,
            "a character does not stop at another across the line where the world closes");
     const world::Area before{.low = {(world::kCellsAround / 2) - 4, 0}, .size = {8, 4}};
@@ -241,7 +242,7 @@ void check_overlap(Expect& expect) {
         expect(world::get_offset(at, simulation.get_body(kWho).feet).x < -2.0F,
                "a character cannot walk away from one that it overlaps");
         const world::Vec3 moved = world::get_offset(beside, simulation.get_body(kOther).feet);
-        expect(std::hypot(moved.x, moved.z) < 2.0F * sim::kCharacterRadius,
+        expect(std::hypot(moved.x, moved.z) < 2.0F * check::kBodyRadius,
                "a character is pushed further than out of the other");
     }
 }

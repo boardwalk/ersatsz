@@ -58,6 +58,7 @@ public:
             .position = body != nullptr ? world::normalize(body->get_position())
                                         : *objects_.find_position(*object),
             .velocity = body != nullptr ? body->get_velocity() : object->velocity,
+            .orientation = id == self_ ? find_own_orientation() : object->orientation,
         };
     }
 
@@ -178,6 +179,13 @@ public:
             SetValue{.id = self_, .name = std::string(name), .value = std::move(value)});
     }
 
+    void set_orientation(world::Orientation orientation) override {
+        // An object that stays as it is changes nothing.
+        if (orientation != find_own_orientation()) {
+            get_changes().emplace_back(SetOrientation{.id = self_, .orientation = orientation});
+        }
+    }
+
     void give(ObjectId id, const Destination& destination) override {
         get_changes().emplace_back(Give{.id = id, .destination = destination});
     }
@@ -190,7 +198,8 @@ public:
         return objects_.can_put_inside(get_changes(), id, holder);
     }
 
-    ObjectId make(std::string_view kind, const Destination& destination, Values values) override {
+    ObjectId make(std::string_view kind, const Destination& destination, Values values,
+                  world::Orientation orientation) override {
         if (!has_kind(kind)) {
             return {};
         }
@@ -206,6 +215,7 @@ public:
                 .position = place != nullptr ? world::normalize(*place) : world::Position(),
                 .values = std::move(values),
                 .velocity = {},
+                .orientation = place != nullptr ? orientation : world::Orientation(),
             });
         }
         return id;
@@ -229,6 +239,16 @@ private:
         return objects_.bodies_ != nullptr && self_ && !is_used_
                    ? objects_.bodies_->find_body(self_)
                    : nullptr;
+    }
+
+    // The last one that this turn has set comes first.
+    [[nodiscard]] world::Orientation find_own_orientation() const {
+        for (const auto& step : get_changes() | std::views::reverse) {
+            if (const auto* set = std::get_if<SetOrientation>(&step)) {
+                return set->orientation;
+            }
+        }
+        return self_object_ != nullptr ? self_object_->orientation : world::Orientation();
     }
 
     // Returns nothing in a partition's turn.

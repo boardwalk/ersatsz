@@ -24,8 +24,11 @@ struct ValueConverter {
     interface::ObjectValue operator()(const world::Vec3& vector) const {
         return render::Vec3(vector.x, vector.y, vector.z);
     }
-    // Scripts could do nothing with a position.
+    // Scripts could do nothing with a position or an orientation.
     interface::ObjectValue operator()(const world::Position& /*position*/) const {
+        return {};
+    }
+    interface::ObjectValue operator()(const world::Orientation& /*orientation*/) const {
         return {};
     }
     template <typename Same> interface::ObjectValue operator()(const Same& value) const {
@@ -47,10 +50,13 @@ float measure_length(world::Vec3 offset) {
 }
 
 // In metres above the object's position.
-float find_top(const sim::Look& look) {
-    float top = look.model ? look.model->height : 0.0F;
-    for (const sim::LookPart& part : look.parts) {
-        top = std::max(top, part.middle.y + (part.size.y * 0.5F));
+float find_top(const sim::Look& look, world::Orientation orientation) {
+    const world::Vec3 up = world::rotate_back(orientation, {0.0F, 1.0F, 0.0F});
+    float top = look.model ? std::max(look.model->height * up.y, 0.0F) : 0.0F;
+    for (const auto& [size, middle, color] : look.parts) {
+        const float half =
+            (std::abs(size.x * up.x) + std::abs(size.y * up.y) + std::abs(size.z * up.z)) * 0.5F;
+        top = std::max(top, (middle.x * up.x) + (middle.y * up.y) + (middle.z * up.z) + half);
     }
     return top;
 }
@@ -150,13 +156,14 @@ std::vector<interface::ObjectInView> find_objects_in_view(const StageState& stat
                                                  kSightRadius) >=
                measure_length(way) - kSightMargin;
     };
-    const auto add = [&](sim::ObjectId object, const world::Position& at) {
+    const auto add = [&](sim::ObjectId object, const Placed& placed) {
+        const world::Position& at = placed.position;
         const float distance = measure_length(world::get_offset(sight->feet, at));
         const sim::Look* const look = state.looks.find_look(object);
         if (look == nullptr || distance > reach) {
             return;
         }
-        const float height = find_top(*look);
+        const float height = find_top(*look, placed.orientation);
         const world::Position top = world::add_offset(at, {0.0F, height, 0.0F});
         const world::Position middle = world::add_offset(at, {0.0F, height * 0.5F, 0.0F});
         const std::optional<Projection::Point> on_screen = projection.find_on_screen(top);
@@ -180,14 +187,15 @@ std::vector<interface::ObjectInView> find_objects_in_view(const StageState& stat
                 },
         });
     };
-    add(seat.get_character_id(), sight->feet);
+    add(seat.get_character_id(),
+        {.position = sight->feet, .orientation = seat.get_drawn().orientation});
     for (const Seat* other : state.seats) {
         if (other != &seat) {
-            add(other->get_character_id(), other->get_drawn_feet());
+            add(other->get_character_id(), other->get_drawn());
         }
     }
     for (const StageState::OtherCharacter& other : state.other_characters) {
-        add(other.id, other.drawn.feet);
+        add(other.id, {.position = other.drawn.feet, .orientation = other.drawn.orientation});
     }
     for (const auto& [id, object] : state.lying_objects.get_all()) {
         add(id, object.drawn);

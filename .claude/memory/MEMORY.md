@@ -94,3 +94,5 @@
 - [Review without the backlog](review-without-the-backlog.md) — 2026-12-29: reviewers do not read issues.md, and nothing from it goes into a review's checklist; compare only afterwards
 - [Nothing saved twice](nothing-saved-twice.md) — 2026-12-30: a fact is stored in one place; copies that the host puts on objects for scripts are left out of the save; look in the store after adding a value
 - [Commit when told](commit-when-told.md) — 2026-12-30: only commit, or start the next piece, on a clear yes to that; the user reviews the working tree first
+- [Bodies from kinds](bodies-from-kinds.md) — 2026-12-30: `get_body` of a kind gives an object's capsule or box from its values, like `get_look`; every object has a full 3D orientation that turns both; nothing special for the dead, no contrived tests
+- [Basic features whole](basic-features-whole.md) — 2026-12-30: basic engine concepts (orientation, bodies) are built in full and general; "do we need it" is for game rules and special cases

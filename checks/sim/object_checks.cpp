@@ -9,6 +9,7 @@
 #include "sim/input.h"
 #include "sim/sim.h"
 #include "turn_checks.h"
+#include "turned_checks.h"
 #include "world/pieces.h"
 #include "world/position.h"
 
@@ -222,7 +223,8 @@ bool check_objects() {
     good = check_refused_requests(floor, get_middle()) && good;
     good = check_collisions(floor, get_middle()) && good;
     good = check_low_body(floor, get_middle()) && good;
-    good = check_pile(floor, get_middle()) && good;
+    good = check_changing_body(floor, get_middle()) && good;
+    good = check_turned_bodies(floor, get_middle()) && good;
     good = check_flush_walls() && good;
     good = check_longest_tick() && good;
     return good && expect.is_good();

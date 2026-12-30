@@ -20,10 +20,13 @@
 // is in this header so that programs without a host can use it.
 namespace game {
 
-[[nodiscard]] inline PartitionMessage
-make_object_message(std::string kind, const world::Position& at, sim::Values values) {
+[[nodiscard]] inline PartitionMessage make_object_message(std::string kind,
+                                                          const world::Position& at,
+                                                          sim::Values values,
+                                                          world::Orientation orientation = {}) {
     sim::set_value(values, "at", at);
     sim::set_value(values, "kind", std::move(kind));
+    sim::set_value(values, "orientation", orientation);
     return {.at = at, .name = "make_object", .values = std::move(values)};
 }
 
@@ -36,7 +39,8 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
                    value);
     }
     sim::set_value(values, "index", static_cast<double>(index));
-    return make_object_message(content.kind, content.position, std::move(values));
+    return make_object_message(content.kind, content.position, std::move(values),
+                               content.orientation);
 }
 
 // Every object of a level for a bot, which only walks, gets the value `for_bot`. The
@@ -77,6 +81,7 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
         .position = world::make_position(origin),
         .values = std::move(values),
         .velocity = {},
+        .orientation = {},
     };
 }
 

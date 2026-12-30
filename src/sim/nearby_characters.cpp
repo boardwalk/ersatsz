@@ -18,13 +18,6 @@ bool is_same_place(JPH::Mat44Arg one, JPH::Mat44Arg other) {
 
 } // namespace
 
-bool NearbyCharacters::can_meet(const JPH::CharacterVirtual& character,
-                                const JPH::CharacterVirtual& other) const {
-    return other.GetID() != character.GetID() &&
-           (!reshaped.contains(character.GetID()) ||
-            other.GetPosition().GetY() < character.GetPosition().GetY());
-}
-
 void NearbyCharacters::CollideCharacter(const JPH::CharacterVirtual* character,
                                         JPH::RMat44Arg transform,
                                         const JPH::CollideShapeSettings& base_settings,
@@ -40,7 +33,7 @@ void NearbyCharacters::CollideCharacter(const JPH::CharacterVirtual* character,
         JPH::AABox other_bounds = kept_bounds;
         other_bounds.Translate(-base);
         other_bounds.ExpandBy(JPH::Vec3::sReplicate(settings.mMaxSeparationDistance));
-        if (!bounds.Overlaps(other_bounds) || !can_meet(*character, *other) ||
+        if (!bounds.Overlaps(other_bounds) || other->GetID() == character->GetID() ||
             collector.ShouldEarlyOut()) {
             continue;
         }
@@ -75,7 +68,7 @@ void NearbyCharacters::CastCharacter(const JPH::CharacterVirtual* character,
         other_bounds.Translate(-base);
         other_bounds.ExpandBy(extent + JPH::Vec3::sReplicate(other->GetCharacterPadding()));
         if (!JPH::RayAABoxHits(middle, direction, other_bounds.mMin, other_bounds.mMax) ||
-            !can_meet(*character, *other) || collector.ShouldEarlyOut()) {
+            other->GetID() == character->GetID() || collector.ShouldEarlyOut()) {
             continue;
         }
         const JPH::Mat44 other_transform =

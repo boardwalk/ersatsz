@@ -8,10 +8,10 @@ local made = require("@game/kinds/shared/made")
 type Lock = made.Waiting & {
     -- The number of the door's key. Barred doors have none.
     lock: number?,
-    -- In metres. The door's corner is at the lock. This is not named `box`, which
-    -- would make the lock itself solid.
+    -- In metres. The door's corner is at the lock, and it is turned as the lock is.
     door_size: vector,
-    -- The way through the door to its far side, where it opens without a key.
+    -- The way through the door to its far side, where it opens without a key. It is in the
+    -- lock's own directions.
     into: vector,
     -- The dungeon that it belongs to, if any.
     dungeon: types.Object?,
@@ -28,8 +28,9 @@ local DOORWAY = 1
 
 local function is_doorway_clear(self: Self, sim: types.Sim): boolean
     for _, other in sim:find_near(self, vector.magnitude(self.door_size) + DOORWAY) do
-        if other.kind == "character" or other.walks then
-            local offset = sim:get_offset(self, other)
+        -- Characters and baddies have health.
+        if other.health then
+            local offset = sim:rotate_back(sim:get_orientation(self), sim:get_offset(self, other))
             local nearest = vector.clamp(offset, vector.zero, self.door_size)
             if vector.magnitude(offset - nearest) < DOORWAY then
                 return false
@@ -41,12 +42,12 @@ end
 
 local function make_door(self: Self, sim: types.Sim, position: types.Position)
     self.door = sim:make("door", position, {
-        box = self.door_size,
+        size = self.door_size,
         into = self.into,
         lock = self.lock,
         dungeon = self.dungeon,
         making = self.making,
-    })
+    }, sim:get_orientation(self))
     self.due = nil
 end
 

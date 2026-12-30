@@ -28,8 +28,8 @@ local function use_together(check: types.Check, kind: string, values: { [string]
 end
 
 return function(check: types.Check)
-    local by_body = use_together(check, "baddie", { walks = true, health = 0 })
+    local by_body = use_together(check, "baddie", { health = 0 })
     check.expect(count_coins(by_body) == 1, "a body gives its coins to one of two characters")
-    local by_chest = use_together(check, "chest", { box = vector.create(1, 0.75, 1) })
+    local by_chest = use_together(check, "chest", { size = vector.create(1, 0.75, 1) })
     check.expect(count_coins(by_chest) == 20, "a chest gives its coins to one of two characters")
 end

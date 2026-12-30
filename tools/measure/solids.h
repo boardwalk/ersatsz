@@ -13,8 +13,8 @@
 // in cells above its lowest corner.
 namespace measure {
 
-constexpr float kBodyHeight =
-    2.0F * (sim::kCharacterHalfHeight + sim::kCharacterRadius) / world::kCellSize;
+// Of a character (assets/kinds/shared/bodies.luau).
+constexpr float kBodyHeight = 1.6F / world::kCellSize;
 
 struct Solid {
     float bottom = 0.0F;

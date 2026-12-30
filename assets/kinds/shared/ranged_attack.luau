@@ -9,7 +9,6 @@ export type Attacking = {
     ranged_attack_at: number?,
     -- True once its projectile has left.
     ranged_attack_left: boolean?,
-    facing: vector?,
 }
 
 export type Style = {
@@ -50,20 +49,21 @@ end
 local function make_projectile(self: types.Self<Attacking>, sim: types.Sim, style: Style, way: vector, up: number)
     local feet = sim:get_position(self)
     if feet then
+        local motion = (way * math.cos(up) + vector.create(0, math.sin(up), 0)) * style.speed
         sim:make("projectile", sim:add_offset(feet, vector.create(0, HEIGHT, 0)), {
-            motion = (way * math.cos(up) + vector.create(0, math.sin(up), 0)) * style.speed,
+            motion = motion,
             gravity = style.gravity,
             range = style.range,
             radius = style.radius,
             damage = style.damage,
             attacker = self,
             needs_ground = true,
-        })
+        }, sim:make_orientation_along(motion))
     end
 end
 
 -- Goes on with an attack, or starts one if `wanted`. The yaw and pitch are the camera's,
--- in radians. Call it every turn, after moving, because it sets `facing`.
+-- in radians. Call it every turn, after moving, because it turns the attacker.
 function ranged_attack.step(
     self: types.Self<Attacking>,
     sim: types.Sim,
@@ -88,9 +88,7 @@ function ranged_attack.step(
         return
     end
     local way = vector.create(-math.sin(yaw), 0, -math.cos(yaw))
-    if self.facing ~= way then
-        self.facing = way
-    end
+    sim:set_orientation(self, sim:make_orientation_along(way))
     if seconds >= style.leaves_after then
         self.ranged_attack_left = true
         make_projectile(self, sim, style, way, style.lift - pitch)

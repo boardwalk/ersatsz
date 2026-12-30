@@ -7,7 +7,7 @@ local REACH = 6
 
 type Gate = {
     -- Its size in metres.
-    box: vector,
+    size: vector,
 }
 
 local gate: types.Kind<Gate> = {
@@ -23,8 +23,11 @@ local gate: types.Kind<Gate> = {
     get_use_reach = function()
         return REACH
     end,
+    get_body = function(self)
+        return { shape = "box", size = self.size, middle = self.size / 2 }
+    end,
     get_look = function(self)
-        return { { shape = "box", size = self.box, middle = self.box / 2, color = vector.create(0.5, 0.4, 0.3) } }
+        return { { shape = "box", size = self.size, middle = self.size / 2, color = vector.create(0.5, 0.4, 0.3) } }
     end,
 }
 

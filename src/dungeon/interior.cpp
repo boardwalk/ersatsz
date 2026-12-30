@@ -240,6 +240,7 @@ private:
             .kind = read_field("kind", &Reader::read_text),
             .at = read_field("at", &Reader::read_point),
             .values = read_field("values", &Reader::read_values),
+            .orientation = read_field("angles", &Reader::read_orientation),
         };
         for (const auto& [name, value] : object.values) {
             if (std::ranges::contains(kEngineValues, name)) {
@@ -248,6 +249,17 @@ private:
             }
         }
         return object;
+    }
+
+    [[nodiscard]] world::Orientation read_orientation() const {
+        if (lua_isnil(L, -1)) {
+            return {};
+        }
+        const auto read_angle = [&](const char* name) {
+            return static_cast<float>(
+                read_optional_field(name, [&] { return read_number(); }).value_or(0.0));
+        };
+        return world::make_orientation(read_angle("yaw"), read_angle("pitch"), read_angle("roll"));
     }
 
     // Sorted by name, because the order in a table means nothing.
@@ -529,6 +541,8 @@ export type Object = {
     kind: string,
     at: vector,
     values: { [string]: boolean | number | string | vector },
+    -- How it is turned, in radians, as in `sim:make_orientation`.
+    angles: { yaw: number?, pitch: number?, roll: number? }?,
 }
 
 -- What stands outside, on the ground that the object claims. Making it must be quick.

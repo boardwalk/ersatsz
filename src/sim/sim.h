@@ -26,9 +26,6 @@ namespace sim {
 
 using Inputs = std::map<CharacterId, Input>;
 
-// The size of a body. assets/kinds/shared/movement.luau moves it.
-constexpr float kCharacterRadius = 0.35F;
-constexpr float kCharacterHalfHeight = 0.45F; // of the capsule's straight part: 1.6 m in all
 // Falls end this far below the lowest piece, in metres.
 constexpr float kFallDepth = 12.0F;
 // Ground is made this many 16 m chunks each way around a character.
@@ -51,7 +48,7 @@ struct PlacedPieces {
 // heights are ignored. Results may only change between ticks.
 using PlacedSource = std::function<PlacedPieces(world::Cell low, world::Cell high)>;
 
-// `characters` has the bodies of characters and walking objects, lowest first.
+// `characters` has every object with a capsule, lowest first.
 struct Snapshot {
     timing::Tick tick;
     ObjectsState objects;
@@ -75,9 +72,10 @@ struct ColumnSnapshot {
 struct BodyView {
     world::Position feet; // the bottom of the capsule
     world::Vec3 velocity;
-    world::Vec3 facing;
+    world::Orientation orientation;
     bool on_ground = false;
     world::Vec3 ground_up{0.0F, 1.0F, 0.0F};
+    Capsule shape; // in the world's directions
 };
 
 class Simulation {
@@ -134,7 +132,8 @@ public:
     [[nodiscard]] timing::Tick get_tick() const;
     [[nodiscard]] double get_world_time() const; // in seconds
     [[nodiscard]] std::vector<CharacterId> get_characters() const;
-    // Characters and walking objects have bodies. The functions below need an object with one.
+    // Only a capsule counts as a body here. The functions below need one, as every
+    // character has.
     [[nodiscard]] bool has_body(ObjectId id) const;
     [[nodiscard]] BodyView get_body(ObjectId id) const;
     [[nodiscard]] const std::vector<world::Portal>& get_portals_near(ObjectId id) const;

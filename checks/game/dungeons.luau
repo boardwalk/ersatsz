@@ -77,7 +77,7 @@ end
 local function has_objects_in_place(dungeon: types.Dungeon, air: { types.Box }): boolean
     for _, object in dungeon.objects do
         if object.kind == "key_place" or object.kind == "chest" or object.kind == "spawner" then
-            local middle = object.position + (object.values.box or vector.zero) / 2
+            local middle = object.position + (object.values.size or vector.zero) / 2
             -- A little to one side, as it may be on the line between two boxes.
             local above = vector.create(middle.x + 0.1, object.position.y + 0.3, middle.z + 0.1)
             local below = above - vector.create(0, 0.5, 0)

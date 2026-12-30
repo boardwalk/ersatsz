@@ -1,13 +1,10 @@
--- Walking, jumping and flying for a body. Characters and walking objects
--- share it.
+-- Walking, jumping and flying for a body. Characters and baddies share it.
 -- The numbers are chosen to be forgiving, and meant to be tuned.
 
 local types = require("@sim")
 
 -- The values that this script keeps on the object that it moves.
 export type Moving = {
-    -- The way it faces along the ground, of length 1.
-    facing: vector?,
     -- The world times when it last came to the ground and ran off it. Each is only set
     -- while that is where it is, and a jump clears both.
     landed_at: number?,
@@ -91,17 +88,17 @@ local function approach(from: vector, to: vector, most: number): vector
 end
 
 -- Returns the push with a length of at most 1, and faces the way it goes.
-local function take_push(self: types.Self<Moving>, push: vector): (vector, boolean)
+local function take_push(self: types.Self<Moving>, sim: types.Sim, push: vector): (vector, boolean)
     local ask = vector.magnitude(push)
     local asking = ask > 0.05
     if asking then
-        keep(self, "facing", push / ask)
+        sim:set_orientation(self, sim:make_orientation_along(push))
     end
     return if ask > 1 then push / ask else push, asking
 end
 
 local function fly(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
-    local push = take_push(self, wish.push)
+    local push = take_push(self, sim, wish.push)
     local up = (if wish.jump then 1 else 0) - (if wish.down then 1 else 0)
     local speed = vector.create(push.x, up, push.z) * FLY_SPEED
     local position = sim:get_position(self)
@@ -142,7 +139,7 @@ function movement.step(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
     -- Left the ground without jumping.
     local stepped_off = not grounded and landed_at ~= nil
 
-    local push, asking = take_push(self, wish.push)
+    local push, asking = take_push(self, sim, wish.push)
     local change = if grounded then GROUND_BRAKE else AIR_BRAKE
     if asking then
         change = if grounded then GROUND_PICK_UP else AIR_PICK_UP

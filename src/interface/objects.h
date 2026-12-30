@@ -52,7 +52,7 @@ public:
     ObjectSource(ObjectSource&&) = delete;
     ObjectSource& operator=(ObjectSource&&) = delete;
 
-    // `name` can also be "kind", "owner" or "velocity".
+    // `name` can also be "kind", "owner", "velocity" or "forward".
     [[nodiscard]] virtual ObjectValue read_object(sim::ObjectId /*object*/,
                                                   std::string_view /*name*/) const {
         return {};

@@ -1,5 +1,6 @@
 #include "sim/scripts.h"
 
+#include "sim/objects.h"
 #include "sim/script_functions.h"
 
 #include "logging/logging.h"
@@ -54,6 +55,7 @@ struct Functions {
     std::optional<int> use;
     std::optional<int> get_use_reach;
     std::optional<int> get_decay_time;
+    std::optional<int> get_body;
     std::optional<int> get_look;
     std::optional<int> get_animations;
     RequestTypes requests;
@@ -197,6 +199,68 @@ Look read_look(const script::Reader& reader) {
     return look;
 }
 
+void check_body_reach(const script::Reader& reader, float reach, float furthest) {
+    // Also false for a NaN.
+    if (!(reach <= furthest)) {
+        reader.stop(
+            std::format("reaches over {} m from its position", static_cast<double>(furthest)));
+    }
+}
+
+float get_length(world::Vec3 offset) {
+    return std::hypot(offset.x, offset.y, offset.z);
+}
+
+Capsule read_body_capsule(const script::Reader& reader) {
+    // The ground near a body goes far enough for this.
+    constexpr float kFurthest = 8.0F;
+    const Capsule capsule{
+        .from = read_vector(reader, "from"),
+        .to = read_vector(reader, "to"),
+        .radius =
+            static_cast<float>(reader.read_field("radius", [&] { return reader.read_number(); })),
+    };
+    if (!(capsule.radius >= 0.0F)) {
+        reader.stop("has a negative radius");
+    }
+    check_body_reach(reader,
+                     std::max(get_length(capsule.from), get_length(capsule.to)) + capsule.radius,
+                     kFurthest);
+    return capsule;
+}
+
+BodyBox read_body_box(const script::Reader& reader) {
+    // Bodies look for boxes in the columns beside theirs.
+    constexpr float kFurthest = 64.0F;
+    const BodyBox box{
+        .size = read_vector(reader, "size"),
+        .middle = reader.read_optional_field("middle", [&] { return read_vector(reader); })
+                      .value_or(world::Vec3()),
+    };
+    if (std::min({box.size.x, box.size.y, box.size.z}) <= 0.0F) {
+        reader.stop("needs a size above 0 each way");
+    }
+    check_body_reach(reader, get_length(box.middle) + (get_length(box.size) * 0.5F), kFurthest);
+    return box;
+}
+
+std::optional<BodyShape> read_body(const script::Reader& reader, bool is_player) {
+    if (reader.is_nil()) {
+        return std::nullopt;
+    }
+    const std::string shape = reader.read_field("shape", [&] { return reader.read_text(); });
+    if (shape == "capsule") {
+        return read_body_capsule(reader);
+    }
+    if (shape != "box") {
+        reader.stop("is not a capsule or a box");
+    }
+    if (is_player) {
+        reader.stop("is a box, but a player's character has to move");
+    }
+    return read_body_box(reader);
+}
+
 std::optional<float> read_use_reach(const script::Reader& reader) {
     return reader.is_nil() ? std::nullopt : std::optional(static_cast<float>(reader.read_number()));
 }
@@ -251,6 +315,21 @@ public:
         }
         return ask<std::optional<float>>("get_use_reach", *functions.get_use_reach, values,
                                          read_use_reach);
+    }
+
+    [[nodiscard]] bool can_have_body() const override {
+        return get_functions().get_body.has_value();
+    }
+
+    [[nodiscard]] Answer<std::optional<BodyShape>> get_body(const Values& values) const override {
+        const Functions& functions = get_functions();
+        if (!functions.get_body) {
+            return {};
+        }
+        return ask<std::optional<BodyShape>>(
+            "get_body", *functions.get_body, values, [this](const script::Reader& reader) {
+                return read_body(reader, get_path().ends_with("/" + std::string(kCharacterKind)));
+            });
     }
 
     [[nodiscard]] double get_decay_time(const Values& values) const override {
@@ -436,6 +515,7 @@ Functions load_functions(const script::Machine& machine, const std::string& path
         .use = get_function("use"),
         .get_use_reach = get_function("get_use_reach"),
         .get_decay_time = get_function("get_decay_time"),
+        .get_body = get_function("get_body"),
         .get_look = get_function("get_look"),
         .get_animations = get_function("get_animations"),
         .requests = {},
@@ -503,6 +583,10 @@ std::string get_script_types() {
 -- field does not exist, and only keeps other tables from being accepted.
 export type Position = { read __position: true }
 
+-- How something is turned, in all three directions. Scripts can pass it on but not look
+-- inside. `sim:make_orientation` makes one, and `sim:rotate` uses it.
+export type Orientation = { read __orientation: true }
+
 -- Any object or character.
 export type Handle = {
     read kind: string,
@@ -510,6 +594,8 @@ export type Handle = {
     read owner: Object?,
     -- In metres per second.
     read velocity: vector,
+    -- The way it points, one metre long. `sim:set_orientation` changes it.
+    read forward: vector,
 }
 
 -- Another object. Its values can be read by name, and are nil if it does not
@@ -519,6 +605,7 @@ export type Object = {
     read kind: string,
     read owner: Object?,
     read velocity: vector,
+    read forward: vector,
     read [string]: any,
 }
 
@@ -526,7 +613,7 @@ export type Object = {
 export type Self<Carrying = {}> = Handle & Carrying
 
 -- The values that objects and messages can have.
-export type Value = boolean | number | string | vector | Handle | Position
+export type Value = boolean | number | string | vector | Handle | Position | Orientation
 export type Values = { [string]: Value? }
 
 -- A position to lie at, or an object or character to hold it.
@@ -540,15 +627,15 @@ export type RequestValues = {
     [string]: "boolean" | "number" | "string" | "vector" | "object",
 }
 
--- What to draw for an object, as a list of parts.
+-- What to draw for an object, as a list of parts. They are in its own directions: x is
+-- forward, y up and z to the right, and its orientation turns them.
 export type Look = { Part }
 export type Part = Box | Model
 export type Box = {
     shape: "box",
     -- In metres.
     size: vector,
-    -- From the object's position, or zero. If the object has a body, x is the way
-    -- that it faces, and otherwise east.
+    -- From the object's position to the middle of the box, or zero.
     middle: vector?,
     -- Red, green and blue, from 0 to 1.
     color: vector,
@@ -604,6 +691,16 @@ export type Steps = {
     -- feet move as fast as the body.
     paces: { { clip: string, speed: number } },
 }
+
+-- The shape of a body, in metres. Like a look, it is in the object's own directions, and its
+-- orientation turns it.
+export type Body = BodyCapsule | BodyBox
+-- Can walk and fall (`sim:move`). It goes around the line between two offsets from the
+-- object's position, which is at the feet of whatever stands.
+export type BodyCapsule = { shape: "capsule", from: vector, to: vector, radius: number }
+-- As solid as a wall. It stays where the object is put. `middle` is an offset from the
+-- object's position, or zero.
+export type BodyBox = { shape: "box", size: vector, middle: vector? }
 
 -- How the body of an object moves.
 export type Motion = {
@@ -663,6 +760,10 @@ export type Kind<Carrying = {}> = {
     -- seconds of world time. With `math.huge` it stays. Without this function,
     -- it is 10 minutes. An object can also set `self.decays_at` itself.
     get_decay_time: ((self: Carrying) -> number)?,
+    -- Returns the shape of the object's body, or nil for none. Others bump into it, and
+    -- attacks can hit it. It stays where it is unless the object's own turn moves it.
+    -- Nothing touches a capsule with a radius of zero.
+    get_body: ((self: Carrying) -> Body?)?,
     -- Returns what the object looks like. Only the program that draws calls it.
     -- Without this function, only a marker shows the object.
     get_look: ((self: Carrying) -> Look)?,

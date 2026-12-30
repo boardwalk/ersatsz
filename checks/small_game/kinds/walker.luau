@@ -4,14 +4,16 @@
 local types = require("@sim")
 
 type Walker = {
-    -- True, for a body.
-    walks: boolean,
-    facing: vector?,
     hits: number?,
 }
 
-local EAST = vector.create(1, 0, 0)
 local MIDDLE = vector.create(0, 0.8, 0)
+local BODY: types.Body = {
+    shape = "capsule",
+    from = vector.create(0, 0.35, 0),
+    to = vector.create(0, 1.25, 0),
+    radius = 0.35,
+}
 
 local walker: types.Kind<Walker> = {
     step = function(self, sim)
@@ -19,11 +21,11 @@ local walker: types.Kind<Walker> = {
         if not sim:has_body(self) or not position then
             return
         end
-        local facing: vector = self.facing or EAST
+        local facing = self.forward
         if sim:measure_clear(self, sim:add_offset(position, MIDDLE), facing, 0.2) < 1 then
             facing = -facing
+            sim:set_orientation(self, sim:make_orientation_along(facing))
         end
-        self.facing = facing
         local hits = #sim:find_hits(self, MIDDLE, MIDDLE + facing, 0.3)
         if hits > 0 then
             self.hits = (self.hits or 0) + hits
@@ -31,6 +33,9 @@ local walker: types.Kind<Walker> = {
         local velocity = facing * 3 - vector.create(0, 5, 0)
         sim:move(self, velocity, 28, 0.5)
         sim:set_velocity(self, velocity)
+    end,
+    get_body = function()
+        return BODY
     end,
 }
 
