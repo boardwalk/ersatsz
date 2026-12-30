@@ -4,10 +4,12 @@
 #include "record/fields.h"
 #include "record/struct_cbor.h"
 #include "sim/encoding.h"
+#include "sim/state_hash.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <format>
 #include <limits>
 #include <optional>
@@ -66,8 +68,7 @@ void add_objects(sim::ColumnContents& column, const std::vector<sim::Object>& ob
 // The world time when the object is not needed any more: zero for one that does not
 // say, and infinity for one that stays.
 double get_decay_time(const sim::Object& object) {
-    const sim::Value* value = sim::find_value(object.values, sim::kDecaysAt);
-    const double* seconds = value != nullptr ? std::get_if<double>(value) : nullptr;
+    const auto* seconds = std::get_if<double>(sim::find_value(object.values, sim::kDecaysAt));
     return seconds != nullptr ? *seconds : 0.0;
 }
 
@@ -136,10 +137,10 @@ sim::ColumnContents ColumnStore::load_column(world::Sector column) {
     stored_.insert(column);
     SavedColumn saved;
     if (!record::decode_cbor(*bytes, saved)) {
+        // Going on would save an empty one over it.
         logging::log_error(kLog, "could not read the saved column {} east, {} south", column.x,
                            column.z);
-        bare_.insert(column);
-        return loaded;
+        std::abort();
     }
     if (saved.is_bare) {
         bare_.insert(column);
@@ -150,11 +151,17 @@ sim::ColumnContents ColumnStore::load_column(world::Sector column) {
 
 sim::ColumnContents ColumnStore::load(world::Sector column) {
     sim::ColumnContents loaded = load_column(column);
+    // Its turn to be forgotten may not have come yet, because that is one column a tick.
+    if (const auto due = forget_at_.find(column); due != forget_at_.end() && due->second <= now_) {
+        static_cast<void>(remove_forgotten(loaded.objects, now_));
+        bare_.insert(column);
+    }
     // The simulation owns it from now on.
     sleeping_.erase(column);
     unsaved_.erase(column);
     forget_at_.erase(column);
     awake_.insert(column);
+    update_waiting(column);
     if (!is_empty(loaded) && on_wake_) {
         on_wake_(loaded);
     }
@@ -174,6 +181,7 @@ void ColumnStore::save(sim::ColumnContents contents, bool replace) {
         return;
     }
     awake_.erase(column);
+    update_waiting(column);
     // Nothing to store, and no old record to replace.
     if (is_empty(contents) && !stored_.contains(column)) {
         bare_.erase(column);
@@ -222,12 +230,17 @@ void ColumnStore::forget_next(double now) {
     unsaved_.insert(column);
 }
 
-bool ColumnStore::is_bare(world::Sector column) const {
-    return awake_.contains(column) && bare_.contains(column);
+void ColumnStore::update_waiting(world::Sector column) {
+    if (awake_.contains(column) && bare_.contains(column)) {
+        waiting_.insert(column);
+    } else {
+        waiting_.erase(column);
+    }
 }
 
 void ColumnStore::set_filled(world::Sector column) {
     bare_.erase(column);
+    update_waiting(column);
 }
 
 void ColumnStore::set_bare(world::Sector column) {
@@ -241,6 +254,7 @@ void ColumnStore::set_bare(world::Sector column) {
         unsaved_.insert(column);
     }
     bare_.insert(column);
+    update_waiting(column);
 }
 
 void ColumnStore::save(store::Batch& batch, const std::vector<sim::ColumnContents>& in_simulation) {
@@ -250,9 +264,21 @@ void ColumnStore::save(store::Batch& batch, const std::vector<sim::ColumnContent
                 .contents = column_data,
                 .is_bare = bare_.contains(column_data.column),
             };
+            // Little changes in most columns between two saves.
+            sim::StateHasher hasher(column_data.column);
+            hasher.add(saved);
+            const std::uint64_t hash = hasher.get_hash();
+            const auto before = written_.find(column_data.column);
+            if (before != written_.end() && before->second == hash) {
+                return;
+            }
+            written_.insert_or_assign(column_data.column, hash);
             batch.put(make_key(column_data.column), record::encode_cbor(saved));
             stored_.insert(column_data.column);
-        } else if (stored_.erase(column_data.column) > 0) {
+            return;
+        }
+        written_.erase(column_data.column);
+        if (stored_.erase(column_data.column) > 0) {
             batch.erase(make_key(column_data.column));
         }
     };

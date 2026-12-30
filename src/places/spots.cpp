@@ -62,7 +62,8 @@ std::vector<Spot> SpotSearch::find_spots() const {
             spots.push_back({
                 .want = want,
                 .room = room,
-                .noticed_seconds = places::get_noticed_seconds(land, viewpoints, top, height),
+                .noticed_seconds = places::get_noticed_seconds(land, viewpoints, top, height,
+                                                               most_noticed_seconds),
                 .is_in_sight = is_in_sight(land, from, eye, top),
                 .east = top.x - from.x,
             });

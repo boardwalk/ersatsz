@@ -317,7 +317,7 @@ Joining::LoginResult Joining::log_in_first_player(session::Seat seat, const std:
     if (kept != saved.end()) {
         known = {.succeeded = log_in_and_wait(seat, name, kept->proof, false), .attempted = true};
         // The host may refuse to look at a correct one for a while.
-        if (!known.succeeded && !told_to_wait_) {
+        if (denial_ == game::LoginDenied::kWrong) {
             user::remove_login(user_folder_, accounts_.realm, name);
         }
     }
@@ -358,7 +358,7 @@ void Joining::join_as_requested(const std::string& login) {
         const char* reason = "wrong name or password";
         if (!known.attempted) {
             reason = "this world has accounts: give the password as a line on standard input";
-        } else if (told_unknown_) {
+        } else if (denial_ == game::LoginDenied::kUnknown) {
             reason = "there is no such account, and the password is too easy to guess to make it";
         }
         logging::log_error(kLog, "{}", reason);
@@ -564,15 +564,13 @@ void Joining::send_login(const LoginAttempt& attempt) {
 
 void Joining::handle_login_answer(session::Seat seat, const game::LoginDenied* denied) {
     const bool accepted = denied == nullptr;
-    const bool wait = denied != nullptr && denied->wait;
     if (!login_attempt_ || login_attempt_->seat != seat) {
         return;
     }
     const LoginAttempt attempt = *login_attempt_;
     login_attempt_.reset();
     login_answer_ = accepted;
-    told_to_wait_ = wait;
-    told_unknown_ = denied != nullptr && denied->is_unknown;
+    denial_ = denied != nullptr ? denied->reason : std::string();
     if (!joiner_ || joiner_->seat != seat) {
         return;
     }
@@ -595,7 +593,7 @@ void Joining::handle_login_answer(session::Seat seat, const game::LoginDenied* d
         ask_for_characters(joiner);
         return;
     }
-    if (told_unknown_ && !attempt.was_saved) {
+    if (denial_ == game::LoginDenied::kUnknown && !attempt.was_saved) {
         if (!joiner.is_password_strong) {
             joiner.message =
                 "No account called " + attempt.name + ". A new one needs a stronger password.";
@@ -606,7 +604,9 @@ void Joining::handle_login_answer(session::Seat seat, const game::LoginDenied* d
         open_page(joiner, Page::Create);
         return;
     }
-    if (attempt.was_saved && !wait) {
+    const bool is_wait = denial_ == game::LoginDenied::kWait;
+    const bool is_too_many = denial_ == game::LoginDenied::kTooMany;
+    if (attempt.was_saved && !is_wait && !is_too_many) {
         // The password has changed.
         user::remove_login(user_folder_, accounts_.realm, attempt.name);
         std::erase_if(joiner.saved_logins,
@@ -621,12 +621,15 @@ void Joining::handle_login_answer(session::Seat seat, const game::LoginDenied* d
     }
     joiner.account.clear();
     joiner.name = attempt.name;
-    if (wait) {
-        joiner.message = "Too many wrong tries. Try again in a minute.";
-        return;
+    if (is_wait) {
+        joiner.message = "Too many wrong tries. Wait a moment and try again.";
+    } else if (is_too_many) {
+        joiner.message = "Too many wrong tries. Leave and connect again.";
+    } else if (attempt.was_saved) {
+        joiner.message = "The saved password is no longer right. Type the new one.";
+    } else {
+        joiner.message = kWrongLogin;
     }
-    joiner.message = attempt.was_saved ? "The saved password is no longer right. Type the new one."
-                                       : kWrongLogin;
 }
 
 } // namespace client

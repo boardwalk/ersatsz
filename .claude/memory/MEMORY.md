@@ -90,3 +90,4 @@
 - [Unused includes](unused-includes.md) — 2026-12-28: lint reports unused includes in .cpp files, not missing ones; headers cleaned once, not linted because of the time
 - [Code review](code-review.md) — 2026-12-28: a review of everything; the checklist with ticks is a private Claude Doc, items numbered NET-1, CLIENT-12 and so on; where the evidence lies
 - [Keep physics open](keep-physics-open.md) — 2026-12-29: never suggest removing Jolt's `Update` or shrinking its limits because all bodies are static today; dynamic bodies may come
+- [Review without the backlog](review-without-the-backlog.md) — 2026-12-29: reviewers do not read issues.md, and nothing from it goes into a review's checklist; compare only afterwards

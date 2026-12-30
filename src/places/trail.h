@@ -4,6 +4,7 @@
 #include "world/position.h"
 
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 // Records where players have been, and measures what they would notice.
@@ -47,8 +48,10 @@ void add_viewpoints(Viewpoints& viewpoints, const Trail& trail, world::Cell cent
                     std::int32_t max_distance);
 void add_current_viewpoint(Viewpoints& viewpoints, const world::Position& feet);
 
-// `height` is how far `top` is above the ground. Both are in cells.
+// `height` is how far `top` is above the ground. Both are in cells. Stops adding up once the
+// result is more than `most`.
 [[nodiscard]] float get_noticed_seconds(const world::Land& land, const Viewpoints& viewpoints,
-                                        world::Cell top, std::int32_t height);
+                                        world::Cell top, std::int32_t height,
+                                        float most = std::numeric_limits<float>::infinity());
 
 } // namespace places

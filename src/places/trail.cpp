@@ -105,7 +105,7 @@ void add_current_viewpoint(Viewpoints& viewpoints, const world::Position& feet) 
 }
 
 float get_noticed_seconds(const world::Land& land, const Viewpoints& viewpoints, world::Cell top,
-                          std::int32_t height) {
+                          std::int32_t height, float most) {
     const float max_distance = std::min(static_cast<float>(height) / std::tan(kMinNoticeAngle),
                                         static_cast<float>(kMaxNoticeDistance));
     float seconds = 0.0F;
@@ -121,6 +121,9 @@ float get_noticed_seconds(const world::Land& land, const Viewpoints& viewpoints,
             continue;
         }
         seconds += viewpoint.seconds;
+        if (seconds > most) {
+            break;
+        }
     }
     return seconds;
 }

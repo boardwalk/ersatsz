@@ -145,9 +145,10 @@ std::expected<void, std::string> log_in(Session& session, const UserFolder& fold
         return std::unexpected(answer.error());
     }
     if (const auto* denied = std::get_if<game::LoginDenied>(&*answer)) {
-        return std::unexpected(denied->wait ? "too many wrong passwords; try again in a minute"
-                                            : "the saved login is no longer right; log in with "
-                                              "the game again");
+        return std::unexpected(denied->reason != game::LoginDenied::kWrong
+                                   ? "too many wrong passwords; try again in a minute"
+                                   : "the saved login is no longer right; log in with "
+                                     "the game again");
     }
     return {};
 }

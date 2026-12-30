@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <format>
 #include <limits>
 #include <map>
@@ -113,15 +114,20 @@ void check_what_is_kept(const std::filesystem::path& folder) {
     game::ColumnStore columns(store->get(), kDue - 1, {});
     columns.forget_next(kDue - 1);
     const std::size_t before = columns.load(kColumn).objects.size();
-    expect(before == 7 && !columns.is_bare(kColumn), "a column is not forgotten too soon");
+    expect(before == 7 && !columns.get_waiting().contains(kColumn),
+           "a column is not forgotten too soon");
     put_to_sleep(columns);
     save(**store, columns);
+    game::ColumnStore soon(store->get(), kDue, {});
+    expect(get_numbers(soon.load(kColumn)) == std::vector<std::uint64_t>{3, 4, 5, 6, 7} &&
+               soon.get_waiting().contains(kColumn),
+           "a column that wakes before its turn to be forgotten is forgotten first");
     game::ColumnStore again(store->get(), kDue, {});
     again.forget_next(kDue);
     save(**store, again);
     game::ColumnStore later(store->get(), kDue, {});
     expect(get_numbers(later.load(kColumn)) == std::vector<std::uint64_t>{3, 4, 5, 6, 7} &&
-               later.is_bare(kColumn),
+               later.get_waiting().contains(kColumn),
            "a forgotten column keeps what should stay, with what holds it or is in it, and lacks "
            "what the world places there, also after the world was closed");
     again.forget_next(900.0);
@@ -148,12 +154,12 @@ void check_nothing_left(const std::filesystem::path& folder) {
     columns.save(batch, {contents});
     (*store)->write(std::move(batch));
     columns.forget_next(2 * game::kForgetSeconds);
-    expect(has_record(**store) && !columns.is_bare(kColumn),
+    expect(has_record(**store) && !columns.get_waiting().contains(kColumn),
            "a column with someone near is not forgotten");
     // As after a crash, with someone near at the start.
     game::ColumnStore crashed(store->get(), game::kForgetSeconds, {});
     crashed.forget_next(game::kForgetSeconds);
-    expect(crashed.load(kColumn).objects.empty() && crashed.is_bare(kColumn),
+    expect(crashed.load(kColumn).objects.empty() && crashed.get_waiting().contains(kColumn),
            "a column that is forgotten is not read from the store again");
     crashed.save({.column = kColumn, .values = {}, .objects = {}}, true);
     save(**store, crashed);
@@ -280,11 +286,12 @@ void run_steps(session::Server& host, const world::Land& land, const places::Pla
 }
 
 // Opens the world, lets it run alone, and goes to the first place with the only character:
-// out by its way out, or into its rooms. The host finds `reloaded` if it is told to reload.
+// out by its way out, or into its rooms. It then reloads `reloaded` and `repaired`, if given.
 Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::filesystem::path& keep,
                  int ticks_alone, const script::SharedScripts& scripts = check::get_scripts(),
                  Goes goes = Goes::Out, const script::SharedScripts& reloaded = nullptr,
-                 const std::vector<Step>& steps = {}) {
+                 const std::vector<Step>& steps = {},
+                 const script::SharedScripts& repaired = nullptr) {
     std::optional<game::OpenedWorld> opened =
         game::open_world(map, {.start = {}, .save_folder = keep, .block = 4, .levels = 11});
     if (!opened) {
@@ -293,7 +300,12 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
     make_admin(*opened->state.store, "ann");
     const world::Land land = opened->level.land.value_or(world::Land());
     session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
-                                           scripts, false, {}, [reloaded] { return reloaded; }));
+                                           scripts, false, {},
+                                           [next = std::deque{reloaded, repaired}] mutable {
+                                               const script::SharedScripts found = next.front();
+                                               next.pop_front();
+                                               return found;
+                                           }));
     Follower follower(host);
     for (int tick = 0; tick < ticks_alone; ++tick) {
         host.run_tick();
@@ -324,13 +336,20 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
     host.get_link()->to_host.emplace_back(
         game::MoveCharacter{.seat = {1}, .feet = get_destination(goes, land, first)});
     run(60);
-    if (reloaded) {
+    for (const script::SharedScripts& each : {reloaded, repaired}) {
+        if (!each) {
+            continue;
+        }
         host.get_link()->to_host.emplace_back(game::Command{
             .seat = {1},
             .number = 1,
             .value = record::make_variant_value(game::AdminCommand(game::ReloadScripts())),
         });
-        run(150);
+        // The host soon forgets the old scripts, so it has to be followed meanwhile.
+        for (int tick = 0; tick < 150; ++tick) {
+            run(1);
+            static_cast<void>(follower.is_in_step(host));
+        }
     }
     run_steps(host, land, first, steps);
     // Only what is on the ground of the first place, which is the oldest object. The
@@ -445,6 +464,17 @@ void check_coming_back(const std::shared_ptr<const land::MapLand>& map,
                                     });
     expect(landed.ends_from_inside.y - (flown.ends_from_inside.y - kUnder) > 2.0F && landed.in_step,
            "whoever stops flying under the land is put at the nearest free spot");
+
+    // Scripts that cannot make the place at all, and then the old ones again.
+    script::Scripts broken = *make_scripts(42, 8);
+    std::string& hall = broken.at("dungeon/hall");
+    const std::string_view attempts = "for attempt = 0, 100 do";
+    hall.replace(hall.find(attempts), attempts.size(), "for attempt = 0, -1 do");
+    const Visit repaired = make_visit(map, keep, 5, make_scripts(42, 8), Goes::Out,
+                                      std::make_shared<const script::Scripts>(std::move(broken)),
+                                      {}, make_scripts(42, 8));
+    expect(repaired.seen == landed.seen && !repaired.seen.empty() && repaired.in_step,
+           "a place that some scripts could not make is there again with better ones");
 }
 
 } // namespace

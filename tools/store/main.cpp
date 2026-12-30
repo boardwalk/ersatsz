@@ -217,8 +217,12 @@ std::optional<std::string> read_password() {
 std::optional<account::Account> find_account(const store::Store& store, std::string_view name) {
     const std::optional<std::string> normalized = account::normalize_name(name);
     account::Account account;
-    if (!normalized || !read_stored(store, account::make_key(*normalized), account)) {
+    if (!normalized || !store.get(account::make_key(*normalized))) {
         std::println(stderr, "ersatsz-store: no such account");
+        return std::nullopt;
+    }
+    if (!read_stored(store, account::make_key(*normalized), account)) {
+        std::println(stderr, "ersatsz-store: the account cannot be read");
         return std::nullopt;
     }
     return account;

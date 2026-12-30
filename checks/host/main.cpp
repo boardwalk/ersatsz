@@ -17,6 +17,7 @@
 #include "game/host.h"
 #include "game/level.h"
 #include "heard.h"
+#include "join_checks.h"
 #include "land/map.h"
 #include "land/map_land.h"
 #include "physics/runtime.h"
@@ -65,6 +66,7 @@
 namespace {
 
 using check::expect;
+using hostcheck::count_balls;
 using hostcheck::Far;
 using hostcheck::Follower;
 using hostcheck::Heard;
@@ -98,10 +100,6 @@ void put_ball_and_gate(world::Level& level) {
         .position = world::make_position(world::get_cell(level.start) + world::Cell(30, 0, -2)),
         .values = {{"box", world::convert_to_metres({1, 4, 4})}},
     });
-}
-
-std::ptrdiff_t count_balls(const std::vector<sim::ObjectInfo>& objects) {
-    return std::ranges::count(objects, "ball", &sim::ObjectInfo::kind);
 }
 
 // Also false if there is not exactly one ball.
@@ -767,8 +765,8 @@ Answered ask(session::Server& host, session::Link& link, std::vector<session::Cl
             all.logged_in = *in;
         } else if (const auto* denied = std::get_if<game::LoginDenied>(&each)) {
             all.denied += 1;
-            all.waits += denied->wait ? 1 : 0;
-            all.unknown = denied->is_unknown;
+            all.waits += denied->reason == game::LoginDenied::kWait ? 1 : 0;
+            all.unknown = denied->reason == game::LoginDenied::kUnknown;
         } else if (const auto* accounts = std::get_if<game::AccountsInfo>(&each)) {
             all.accounts = *accounts;
         }
@@ -1473,6 +1471,7 @@ int run(const char* map_path) {
     hostcheck::check_saving(map, keep.get_path());
     keep.clear();
     hostcheck::check_forgetting(map, keep.get_path());
+    hostcheck::check_joining(map, keep / "joining");
     keep.clear();
     hostcheck::check_characters(map);
     hostcheck::check_tick_rate_changed(map, keep.get_path());

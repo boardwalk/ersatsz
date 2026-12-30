@@ -104,9 +104,6 @@ public:
 // Stores nothing. For followers, which get their columns from the host.
 [[nodiscard]] ColumnStorage& get_empty_storage();
 
-// Returns the state with every column asleep.
-[[nodiscard]] ObjectsState unload_columns(ObjectsState state);
-
 inline constexpr std::string_view kCharacterKind = "character";
 inline constexpr std::string_view kPartitionKind = "partition";
 
@@ -218,6 +215,10 @@ public:
     [[nodiscard]] const Values* get_values(ObjectId id) const;
 
     [[nodiscard]] ObjectsState save() const;
+    // The rest, when every column is asleep: ids, and messages to partitions.
+    [[nodiscard]] ObjectsState save_asleep() const;
+    // Those that lie over a column, lowest id first.
+    [[nodiscard]] std::vector<ObjectInfo> collect_infos_over(world::Sector column) const;
     void restore(const ObjectsState& state);
 
 private:

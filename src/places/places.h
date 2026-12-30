@@ -93,6 +93,8 @@ struct KnownPlace {
     sim::ObjectId id;
     Placement placement;
     std::shared_ptr<const Place> made; // or null
+    // The scripts that could not make it, so that nobody tries again with the same.
+    std::optional<script::Version> failed_with;
 };
 
 class Places {
@@ -106,8 +108,8 @@ public:
     void put(const std::shared_ptr<const Place>& made);
     bool remove(sim::ObjectId id);
 
-    // Removes a place that cannot be made, and does not load it again.
-    void remove_invalid(sim::ObjectId id);
+    // Other scripts may still make the place, so it keeps its ground.
+    void set_failed(sim::ObjectId id, script::Version version);
 
     [[nodiscard]] const std::map<sim::ObjectId, KnownPlace>& get_places() const {
         return places_;
@@ -140,7 +142,7 @@ private:
     std::map<sim::ObjectId, KnownPlace> places_;
     std::map<world::Sector, std::vector<sim::ObjectId>> ids_by_column_;
     std::set<world::Sector> loaded_columns_;
-    // Saved places that are not valid or cannot be made.
+    // Saved places that are not valid.
     std::set<sim::ObjectId> invalid_;
     PlaceStorage* storage_ = nullptr;
 };

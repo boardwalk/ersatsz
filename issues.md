@@ -11,17 +11,13 @@ Decisions and explanations belong in the code and the commits, and things that m
 - **A place stays in memory until the host stops.**
 - **A saved place is left out if its dungeon can no longer be made,** for example after the rules change. Only the log says so, and the object that brings it stays. Before 2026-12-20 the whole world failed to open.
 - **On flat land, dungeons appear in plain sight.** There is nothing to hide them, so a tower is visible from everywhere nearby. The planner waits until the player is underground while there is something left to do nearby. A player who walks past everything gets a dungeon 400 to 550 m in front of them: 4 times in a walk of 4.2 km (2026-12-22). It fades in. Accepted for now (2026-12-16), because later changes to the shape of the land should give more hidden places.
-- **Near the coast on the map's land, places go into the sea.** The sea counts as ground and is perfectly level, so it is found first. In 8 of 8 tests on the coast, the place was in the sea (2026-12-22). The flat land has no sea.
-- **Searching for spots in hills is slow.** On the map's land it takes about 0.15 s after an hour of walking, on another thread (2026-12-22), compared to 3 ms on flat land. Nearly all of that time is for checking whether 64 places were visible from where players have been. If a player is outdoors with one thing left to do, the search runs again every ten seconds and its result is not used.
 - **A group shares the content near it.** Two unexplored places are two for the whole group, whatever its size. If groups run out of things to do, the planner should provide more for more players.
 - **Places are searched for one at a time for all players,** so that two do not get the same ground. With a dozen players, they would wait for each other.
-- **A place can be placed on top of a player.** The search prefers spots that no present player would notice, but uses others if there are none. Nothing keeps a place away from players.
 - **A new character waits for its first places.** It starts where something can be placed nearby, and that has to be there when the player first looks. So the host's tick waits for the planner: a few ms on flat land, and well under a second on the map's land.
 - **Places cannot be removed,** and a script that destroys the object of one leaves its ground behind.
 - **A changed place is only put right near players.** The host notices when it makes the ground, within four columns of a player, and replaces the objects of a column when a player is in it or next to it. Until then old objects stay.
 - **Only players are looked at when they arrive.** A lying object is only checked when its column gets its objects again, and a baddie never is. The physics engine pushes a body out of a thin layer of rock, but not out of the empty ground under the land.
 - **A hollow of the land counts as under the land.** Someone standing in one, on ground that a place claims, would be put on the surface when they arrive.
-- **Every set of scripts that was read stays in memory** until the program ends, with the Lua states that made places with it.
 - **Replacing scripts makes every place near a player again,** in the background, also when no script that makes ground has changed. Nothing tells which scripts those are.
 - **The simulation loads the scripts that make dungeons,** though it never calls them, because the script of the kind `dungeon` has both its turns and its ground. The host could do both when a script asked, but nothing in the game did, so that was taken out on 2026-12-25 (`33ab073` still has it).
 - **A character looks for a usable object in every tick,** so that the client can show which one `use` would use. It asks everything within 8 m each time.
@@ -49,7 +45,6 @@ Decisions and explanations belong in the code and the commits, and things that m
 - **A column is sent again completely if anything enters it from a part that the client does not hold,** such as a message to an object or a character from a portal. That is simple and correct, but a whole column is sent for one message.
 - **Messages to distant objects are not tested,** because nothing sends any yet. Only a character going through a portal tests that path.
 - **Everyone's camera is sent to everyone nearby.** A client receives the camera of every player whose character it holds, whenever it changes, so that a recording can be watched from any of them. That is over 20 bytes a tick for each moving player. Nothing uses it yet, and it could be sent less often.
-- **Two players who joined separately have trouble meeting.** A new character starts next to the player who has been there longest, but a saved character returns to its old place, and nothing shows where other players are. The user noticed this with two clients on 2026-12-18: "something we also need to rectify eventually".
 - **One person cannot play two clients at once,** which testing this needs. A bot for the client's player was suggested, but the user doubted that they could stay close to it. To be considered again.
 - **A client that crashes or loses its network stays for ten seconds.** One that quits normally is removed at once (2026-12-18, from the review).
 - **Missing ticks are sent again as separate messages,** 8 to 40 in each tick. They should be combined when the traffic is reduced.
@@ -72,7 +67,6 @@ Decisions and explanations belong in the code and the commits, and things that m
 - **A remembered account can be used by anyone at that machine,** until its password changes. Remembering is off by default. Nothing in the window can forget an account.
 - **Character names only allow the letters a to z,** 2 to 16 of them, with single spaces, hyphens or apostrophes between them. Many real names are not possible. Names on a host must differ in more than capitals. Account names are shown in lower case.
 - **Characters cannot be renamed, deleted or moved to another account,** except with the store tool. The number of characters for an account is not limited.
-- **A new account's first character starts at a random place,** unless someone is already playing. See above about players meeting.
 - **The menu is empty behind its windows,** apart from the colour of the sky. So is the window that asks who plays first.
 - **The menu does not say why a game could not start,** for example because a port is in use. It only refers to the log.
 - **The proof of a password is enough to log in.** Anyone who gets it can log in to that host until the password changes. It is useless on other hosts and for other names, and finding the password from it takes many slow guesses. `logins.txt` has it for remembered accounts, readable only by the user. A method that proves the password without sending the proof is for later.
@@ -168,7 +162,6 @@ On 2026-12-18 the user asked for the game's own rules to be separate from simula
 - **Dropping an object in the air does nothing, without a message.** If there is no ground within 64 m below, for example when flying high, the character keeps it.
 - **Held objects get no turns and no messages.** Messages to them are lost. The character that holds one can use it.
 - **A column is read from the store inside the tick in which it wakes.** It has not been slow yet. The solution is to read ahead: a column wakes when a character is one sector away, so the columns beyond, in the direction of movement, can be read in the background (`work::start_task`). It would wake on the same tick as now, and the tick would only have to wait after a portal or when a player joins.
-- **A column that cannot be read wakes up empty,** with a line in the log, and is then saved in that state.
 - **Messages to objects at rest are lost,** and the sender is not told. Only the host can wake a partition, by sending it a message.
 - **The character sometimes catches or gets stuck on the map's hills.** On 2026-12-23, random walks of 750 minutes there got stuck 3 or 4 times with a clear way ahead, mostly wedged against steep ground; the cause was not looked into. In about 9 hours of steady running, 754 ticks covered less than 85% of the distance they should have. That was 276 before Jolt's `mEnhancedInternalEdgeRemoval` was turned off, which was done because it made the character stop dead where two slopes join. The flat land has neither problem. Look at this again when hills come back.
 

@@ -167,13 +167,13 @@ render::Mat4 get_doorway_transform(const world::Portal& portal, const world::Pos
 
 } // namespace
 
-Seat::Seat(StageState& state, const game::Welcome& welcome, bool can_fly)
+Seat::Seat(StageState& state, const game::Welcome& welcome, std::function<bool()> can_fly)
     : state_(state), renderer_(state.renderer), connection_(state.connection.get()),
       requested_feet_(welcome.feet), character_number_(welcome.number), name_(welcome.name),
       level_(state.level), portals_(state.portals), seat_(welcome.seat),
       character_id_(welcome.character), deterministic_(state.deterministic), bot_(state.bot),
       start_(welcome.start), focus_(world::add_offset(level_.start, {0.0F, kFocusHeight, 0.0F})),
-      can_fly_(can_fly), cube_(state.cube), sphere_(state.sphere),
+      can_fly_(std::move(can_fly)), cube_(state.cube), sphere_(state.sphere),
       screen_bit_(allocate_view_bits(state)), through_bit_(screen_bit_ + 1),
       map_bit_(screen_bit_ + 2),
       meshes_(view::add_view_meshes(state.renderer, state.level, state.level_meshes,
@@ -1016,9 +1016,9 @@ void Seat::handle_press(const bindings::Press& press) {
         if (!bot_ && !latest_look_) {
             toggle_map();
         }
-    } else if (action == &kToggleFlying && !bot_ && can_fly_) {
+    } else if (action == &kToggleFlying && !bot_ && can_fly_()) {
         toggle_flying();
-    } else if (action == &kReturnToStart && !bot_ && can_fly_) {
+    } else if (action == &kReturnToStart && !bot_ && can_fly_()) {
         // Only those who may fly may move themselves.
         reset_to_start();
     } else if (action == &kToggleInventory) {

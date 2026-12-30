@@ -51,8 +51,9 @@ export type World = {
     read find_near: (self: World, at: Position, metres: number) -> { Place },
     -- Returns the spots where an object of this kind could go with one of its plans, between
     -- two distances in metres. The script of the kind says how much ground each plan needs.
+    -- `noticed` is only right up to `most_noticed`, which saves time in hills.
     -- This is slow: the turn waits for it, but the game goes on.
-    read find: (self: World, kind: string, plans: { string }, from: Position, nearest: number, furthest: number) -> { Spot },
+    read find: (self: World, kind: string, plans: { string }, from: Position, nearest: number, furthest: number, most_noticed: number?) -> { Spot },
     -- Returns true if the player could walk to the spot. Slow, like find.
     read can_walk: (self: World, from: Position, spot: Spot) -> boolean,
     -- Makes the object that the spot was found for, which brings its ground. Returns nil if the

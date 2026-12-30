@@ -114,7 +114,7 @@ Host::FollowerPlaces Host::find_follower_places(const std::vector<PartId>& parts
         }
     });
     visit_near(kPlaceMargin + world::kSectorCells, [&](const places::KnownPlace* place) {
-        if (!found.wanted.contains(place->id)) {
+        if (!found.wanted.contains(place->id) && !has_failed(*place)) {
             found.coming.emplace(place->id, place->placement);
         }
     });
@@ -187,7 +187,7 @@ void Host::load_places_near(const world::Position& at) {
     const Square soon = get_square(column, kMakeColumns + 2);
     static_cast<void>(places.load_area(soon.low, soon.high));
     const auto is_waiting = [this](const places::KnownPlace* place) {
-        return !place->made && is_placed(*place);
+        return !place->made && is_placed(*place) && !has_failed(*place);
     };
     const Square near = get_square(column, kMakeColumns);
     std::vector<world::Area> changed;
@@ -254,21 +254,33 @@ void Host::update_ground(const std::vector<world::Area>& changed) {
     }
 }
 
-// Waits for the dungeon if it is not ready. If it cannot be made, removes the place
-// and returns false.
+// Waits for the dungeon if it is not ready. Returns false if it cannot be made, which only
+// other scripts can change.
 bool Host::make_place(sim::ObjectId id, const places::Placement& placement) {
     if (!world_) {
         return false;
     }
     const std::shared_ptr<const places::Place> made =
         place_maker_.finish(get_scripts_version(), id, placement);
-    if (made) {
-        world_->places->put(made);
-        check_made_place(*made);
-        return true;
+    if (!made) {
+        world_->places->set_failed(id, get_scripts_version());
+        return false;
     }
-    world_->places->remove_invalid(id);
-    return false;
+    const places::KnownPlace* known = world_->places->find(id);
+    const bool had_failed = known != nullptr && known->failed_with.has_value();
+    world_->places->put(made);
+    check_made_place(*made);
+    if (had_failed) {
+        // Its columns were filled without it.
+        for (const world::Sector column : places::get_columns(placement.area)) {
+            columns_->set_bare(column);
+        }
+    }
+    return true;
+}
+
+bool Host::has_failed(const places::KnownPlace& place) const {
+    return place.failed_with == get_scripts_version();
 }
 
 // The scripts or the land may have changed since the ground of a place was last made. Then
@@ -368,9 +380,6 @@ void Host::finish_coming_places() {
         }
     }
     std::ranges::for_each(due, [this](sim::ObjectId id) { finish_place(id); });
-    if (!due.empty()) {
-        save();
-    }
 }
 
 // Returns false if a place there is still coming or not made yet.
@@ -382,17 +391,23 @@ bool Host::fill_column(world::Sector column) {
     const world::Land& land = *level_.land;
     const Square cells = get_square(column);
     static_cast<void>(places.load_area(cells.low, cells.high));
+    std::vector<const places::KnownPlace*> over = places.find_in_area(cells.low, cells.high);
+    std::erase_if(over, [this](const places::KnownPlace* place) { return has_failed(*place); });
+    if (!std::ranges::all_of(over, [this](const places::KnownPlace* place) {
+            return is_placed(*place) && place->made;
+        })) {
+        return false;
+    }
+    const std::vector<sim::ObjectInfo> lying =
+        over.empty() ? std::vector<sim::ObjectInfo>()
+                     : simulation_->get_objects().collect_infos_over(column);
     std::vector<PartitionMessage> messages;
-    for (const places::KnownPlace* place : places.find_in_area(cells.low, cells.high)) {
-        if (!is_placed(*place) || !place->made) {
-            return false;
-        }
+    for (const places::KnownPlace* place : over) {
         const std::uint64_t hash = find_made_hash(place->id).value_or(0);
         messages.push_back(make_place_made_message(*place->made, hash, cells.low));
         // Whatever lies there and is lost is put at a free spot.
-        for (const sim::ObjectInfo& object : simulation_->get_objects().collect_infos()) {
-            if (object.owner || sim::is_character(object.id) ||
-                get_column(object.position) != column) {
+        for (const sim::ObjectInfo& object : lying) {
+            if (sim::is_character(object.id)) {
                 continue;
             }
             if (const auto free = places::find_free_position(*place->made, land, object.position)) {
@@ -414,15 +429,11 @@ void Host::fill_bare_columns() {
         return;
     }
     columns_->forget_next(simulation_->get_world_time());
-    for (const std::unique_ptr<ActivePlayer>& active : players_) {
-        if (active->out_of_world) {
-            continue;
-        }
-        for (const world::Sector column :
-             world::get_columns_around(get_character_column(active->character))) {
-            if (columns_->is_bare(column) && fill_column(column)) {
-                columns_->set_filled(column);
-            }
+    // Copied, because filling one takes it out.
+    const std::set<world::Sector> waiting = columns_->get_waiting();
+    for (const world::Sector column : waiting) {
+        if (fill_column(column)) {
+            columns_->set_filled(column);
         }
     }
 }
@@ -497,8 +508,9 @@ void Host::send_places_to(session::ClientId client, ClientPlaces& told) {
     std::erase_if(told.shown, [&](const auto& shown) {
         const places::KnownPlace* place = places.find(shown.first);
         // Kept a tenth further out than where it appears.
-        if (place != nullptr && get_distance(place->placement.area, told.positions) * 10.0 <=
-                                    get_seen_distance(place->placement) * 11.0) {
+        if (place != nullptr && !has_failed(*place) &&
+            get_distance(place->placement.area, told.positions) * 10.0 <=
+                get_seen_distance(place->placement) * 11.0) {
             return false;
         }
         server_->send(client, PlaceHidden{.id = shown.first});
@@ -509,7 +521,7 @@ void Host::send_places_to(session::ClientId client, ClientPlaces& told) {
     for (const world::Cell at : told.positions) {
         for (const places::KnownPlace* place :
              places.find_in_area(at - reach, at + reach + world::Cell(1, 0, 1))) {
-            if (is_placed(*place)) {
+            if (is_placed(*place) && !has_failed(*place)) {
                 nearby.emplace(place->id, place);
             }
         }

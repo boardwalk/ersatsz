@@ -18,20 +18,6 @@
 
 namespace sim {
 
-ObjectsState unload_columns(ObjectsState state) {
-    IdAllocator allocator;
-    allocator.restore(state.next_id, std::move(state.free_ids));
-    for (const ColumnState& column : state.columns) {
-        allocator.release(column.ids);
-    }
-    state.objects.clear();
-    state.columns.clear();
-    state.object_messages.clear();
-    state.next_id = allocator.get_next();
-    state.free_ids = allocator.get_free();
-    return state;
-}
-
 Objects::Objects(Kinds kinds)
     : kinds_(std::make_shared<Kinds>(std::move(kinds))), own_storage_(make_memory_storage()),
       storage_(own_storage_.get()) {}
@@ -795,6 +781,15 @@ std::vector<ObjectInfo> Objects::collect_infos() const {
     return infos;
 }
 
+std::vector<ObjectInfo> Objects::collect_infos_over(world::Sector column) const {
+    const auto found = columns_.find(column);
+    if (found == columns_.end()) {
+        return {};
+    }
+    return found->second.objects | std::views::transform(make_info) |
+           std::ranges::to<std::vector>();
+}
+
 std::vector<ObjectInfo> Objects::get_held_objects(ObjectId holder) const {
     const auto found = held_.find(holder);
     if (found == held_.end()) {
@@ -830,6 +825,18 @@ ObjectsState Objects::save() const {
     state.column_messages = column_messages_;
     state.next_id = allocator_.get_next();
     state.free_ids = allocator_.get_free();
+    return state;
+}
+
+ObjectsState Objects::save_asleep() const {
+    IdAllocator allocator = allocator_;
+    for (const auto& [column, each] : columns_) {
+        allocator.release(each.ids.get_ranges());
+    }
+    ObjectsState state;
+    state.column_messages = column_messages_;
+    state.next_id = allocator.get_next();
+    state.free_ids = allocator.get_free();
     return state;
 }
 

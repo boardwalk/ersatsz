@@ -355,16 +355,18 @@ void Places::insert(KnownPlace place) {
 }
 
 void Places::add(sim::ObjectId id, const Placement& placement) {
-    insert({.id = id, .placement = placement, .made = nullptr});
+    insert({.id = id, .placement = placement, .made = nullptr, .failed_with = {}});
 }
 
 void Places::put(const std::shared_ptr<const Place>& made) {
-    insert({.id = made->id, .placement = made->placement, .made = made});
+    insert({.id = made->id, .placement = made->placement, .made = made, .failed_with = {}});
 }
 
-void Places::remove_invalid(sim::ObjectId id) {
-    static_cast<void>(remove(id));
-    invalid_.insert(id);
+void Places::set_failed(sim::ObjectId id, script::Version version) {
+    if (const auto found = places_.find(id); found != places_.end()) {
+        found->second.made = nullptr;
+        found->second.failed_with = version;
+    }
 }
 
 bool Places::remove(sim::ObjectId id) {

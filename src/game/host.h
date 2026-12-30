@@ -39,8 +39,11 @@
 // nothing here may draw, read input or read the clock.
 namespace game {
 
-// The host saves at least this often while there are players.
+// The host saves this often while there are players.
 constexpr double kSaveSeconds = 60.0;
+
+// For each client.
+constexpr std::size_t kMaxSeats = 8;
 
 // Gives the host new scripts while it runs. The checks have their own.
 using ScriptSource = std::function<script::SharedScripts()>;
@@ -246,8 +249,10 @@ private:
                                           const world::Position& at) const;
     // Moves the character as if it were new, with what it holds.
     void move_player(ActivePlayer& active, const world::Position& feet);
-    // Does not wait for the disk.
-    void save();
+    // The paths of players are long, so most saves leave them out.
+    enum class Trails : std::uint8_t { Nobody, Everyone };
+    // Does not wait for the disk. Always has the trail of a player who is `leaving`.
+    void save(Trails trails, const ActivePlayer* leaving = nullptr);
     [[nodiscard]] const std::map<sim::ObjectId, places::KnownPlace>& get_places() const;
     struct ClientPlaces;
     [[nodiscard]] bool make_place(sim::ObjectId id, const places::Placement& placement);
@@ -260,6 +265,8 @@ private:
     // Adds the object that brings the place at once, and its ground a second later.
     sim::ObjectId add_place(const places::Placement& placement, const dungeon::Outside& outside);
     [[nodiscard]] bool is_placed(const places::KnownPlace& place) const;
+    // True if the scripts in use cannot make it.
+    [[nodiscard]] bool has_failed(const places::KnownPlace& place) const;
     void finish_coming_places();
     void finish_place(sim::ObjectId id);
     void load_places_near(const world::Position& at);

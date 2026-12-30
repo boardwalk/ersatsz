@@ -82,10 +82,13 @@ void Host::handle(session::ClientId client, const Command& message) {
         return;
     }
     const bool is_admin = has_permission(client, message.seat, account::kAdmin);
+    const std::optional<account::Account> sender = get_account(client, message.seat);
+    const std::string sent_by =
+        std::format("client {} ({})", client, sender ? sender->name : "no account");
     const auto change_password = [&](const std::string& name, const std::string& password,
                                      bool is_new) {
         // Never log the password.
-        logging::log_info(kLog, "client {} asked to {} the account {}", client,
+        logging::log_info(kLog, "{} asked to {} the account {}", sent_by,
                           is_new ? "create" : "set the password of", name);
         if (auto error = start_password_change(
                 {
@@ -109,8 +112,7 @@ void Host::handle(session::ClientId client, const Command& message) {
             } else if (!is_admin) {
                 send_error("only admins can send this command");
             } else {
-                logging::log_info(kLog, "client {} sent {}", client,
-                                  record::write_text(message.value));
+                logging::log_info(kLog, "{} sent {}", sent_by, record::write_text(message.value));
                 send_command_answer(client, message.seat, message.number, run_command(each));
             }
         },
@@ -227,6 +229,11 @@ Host::CommandResult Host::run_command(const ReloadScripts& /*reload*/) {
     if (coming_scripts_) {
         return std::unexpected("the last new scripts are not in use yet; try again in a second");
     }
+    // A mistake in the new ones ends the program, which should not cost anyone what they did.
+    save(Trails::Everyone);
+    if (world_ && world_->store) {
+        world_->store->flush();
+    }
     const script::Version version = prepare_scripts(*script_source_());
     record::Map answer;
     answer.set("version", record::make_value(version));
@@ -251,6 +258,18 @@ Host::CommandResult Host::update_flag(const std::string& name, const std::string
         return std::unexpected("there is no flag " + flag);
     }
     save_account(*account);
+    // The clients that are logged in to it go by its flags.
+    for (const auto& [client, info] : clients_) {
+        for (const auto& [seat, logged_in] : info.accounts) {
+            if (logged_in == account->name) {
+                server_->send(client, LoginAccepted{
+                                          .seat = seat,
+                                          .name = account->name,
+                                          .flags = account->flags,
+                                      });
+            }
+        }
+    }
     record::Map answer;
     answer.set("account", record::make_value(account->name));
     answer.set("flags", record::make_value(account->flags));

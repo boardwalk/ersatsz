@@ -41,7 +41,9 @@ local planner: types.Planner = {
 
         local inside = player.inside
         local from = if inside then inside.entrance else player.at
-        local spots = world:find("dungeon", { "crypt", "random" }, from, 400, 550)
+        -- With something left to do, a spot in plain sight is no use however well it is seen.
+        local most_noticed = if untried > 0 then HARDLY else math.huge
+        local spots = world:find("dungeon", { "crypt", "random" }, from, 400, 550, most_noticed)
         table.sort(spots, function(a, b)
             return get_cost(a, wanted) < get_cost(b, wanted)
         end)

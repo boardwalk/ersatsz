@@ -20,8 +20,9 @@ Numbers in keys have at least ten digits. Values are encoded as described below.
 | `place_made/ID` | The hash of the place when the host last made its ground (`game::make_place_hash`). |
 | `column_place/EAST/SOUTH/ID` | Empty. Says that this place claims ground in that column, which is how places are found. |
 | `player/N` | Player N: what the host knows of them (`places::Player`), their `character` as an object, and the `held_objects` that it holds, including objects inside objects. |
+| `trail/N` | Where player N has been (`places::Trail`): a list with five numbers for each stay, which are the cell, the second of play when they came and how long they stayed. It is long, so it is only written once a minute and when they leave. |
 
-Old worlds are not converted. Any change to what is saved raises `kFormat`, and then a world with another format is renamed to `world-format-N` and a new one is made.
+Old worlds are not converted. Any change to what is saved raises `kFormat`, and then a world with another format is renamed to `world-format-N` and a new one is made. If there is one with that name already, a number is added. None is ever deleted.
 
 ## Writing
 
@@ -29,7 +30,7 @@ The host works in memory, and a thread of the store writes to the disk, so ticks
 
 If the store cannot be written to or read, for example because the disk is full, the program logs the reason and ends at once, as it does when a script fails. So nothing is saved on top of a gap, and nobody plays on in a world that is no longer saved. The world is then as it was at the last save.
 
-The host saves when a player joins or leaves, when a place is added, and when it closes. While there are players it also saves at least once a minute (`kSaveSeconds`), so a crash loses at most about a minute.
+While there are players, the host saves once a minute (`kSaveSeconds`), so a crash loses at most about a minute. It also saves for a new character, when a player leaves, before it reads new scripts, and when it closes. Columns that have not changed since they were last written are skipped. A saved column that cannot be read stops the program, because going on would save an empty one over it.
 
 ## Forgetting
 

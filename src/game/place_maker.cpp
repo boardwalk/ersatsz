@@ -40,6 +40,11 @@ void SharedPlaces::add_scripts(script::Version version, const script::SharedScri
     dungeons_.try_emplace(version, dungeons);
 }
 
+void SharedPlaces::forget_old_scripts(script::Version in_use) {
+    const std::scoped_lock lock(mutex_);
+    std::erase_if(dungeons_, [&](const auto& each) { return each.first.get_next() < in_use; });
+}
+
 dungeon::SharedGenerator SharedPlaces::find_dungeons(script::Version version) const {
     const std::scoped_lock lock(mutex_);
     const auto found = dungeons_.find(version);
@@ -68,7 +73,10 @@ std::shared_ptr<const places::Place> SharedPlaces::make(script::Version version,
         const std::scoped_lock lock(mutex_);
         // Nobody else can have an entry that only the map holds.
         std::erase_if(entries_, [](const auto& each) {
-            return each.second.use_count() == 1 && each.second->made.expired();
+            Entry& old = *each.second;
+            // The thread that had it may only just have written it.
+            const std::unique_lock own(old.mutex, std::try_to_lock);
+            return each.second.use_count() == 1 && own.owns_lock() && old.made.expired();
         });
         std::shared_ptr<Entry>& known = entries_[{version, id}];
         if (!known) {

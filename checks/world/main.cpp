@@ -1970,7 +1970,13 @@ void check_saving(const places::Places& places, places::Player player) {
     expect(!record::read_value(record::Value(std::uint64_t{1}), not_a_place) && wrong_plan &&
                !record::read_value(*wrong_plan, not_a_place),
            "a value that is not a saved place is refused");
-    const std::optional<places::Player> again = save_and_read(player);
+    std::optional<places::Player> again = save_and_read(player);
+    std::vector<std::int64_t> numbers = places::write_stays(player.trail);
+    expect(again && places::read_stays(numbers, again->trail), "a trail is read back");
+    numbers.back() = -1;
+    places::Trail damaged;
+    expect(!places::read_stays(numbers, damaged) && !places::read_stays({1, 2, 3}, damaged),
+           "a damaged trail is refused");
     expect(again && again->number == sim::CharacterId{7} &&
                again->places_entered == player.places_entered &&
                again->places_finished == player.places_finished &&

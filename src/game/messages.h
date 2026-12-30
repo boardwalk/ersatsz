@@ -128,10 +128,15 @@ struct LoginAccepted {
 struct LoginDenied {
     static constexpr std::string_view kName = "login_denied";
     Seat seat;
-    // The proof was not checked, because of too many wrong ones. Try later.
-    bool wait = false;
+    // The name or the password is wrong.
+    static constexpr std::string_view kWrong = "wrong";
+    // These two say nothing about the proof, which was not looked at: others gave wrong
+    // ones for this account lately, or this connection gave too many.
+    static constexpr std::string_view kWait = "wait";
+    static constexpr std::string_view kTooMany = "too_many";
     // There is no such account. Only the host's own player is told.
-    bool is_unknown = false;
+    static constexpr std::string_view kUnknown = "unknown";
+    std::string reason;
 };
 
 // Only one of `error` and `value` is set.

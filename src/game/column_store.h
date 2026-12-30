@@ -4,6 +4,7 @@
 #include "store/store.h"
 #include "world/position.h"
 
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <set>
@@ -30,14 +31,16 @@ public:
 
     // Call in every tick. Forgets at most one column, which may have to be read.
     void forget_next(double now);
-    // Only true for awake columns.
-    [[nodiscard]] bool is_bare(world::Sector column) const;
+    [[nodiscard]] const std::set<world::Sector>& get_waiting() const {
+        return waiting_;
+    }
     void set_filled(world::Sector column);
     // For a column where the world now places more.
     void set_bare(world::Sector column);
 
 private:
     [[nodiscard]] sim::ColumnContents load_column(world::Sector column);
+    void update_waiting(world::Sector column);
 
     store::Store* store_;
     std::function<void(const sim::ColumnContents&)> on_wake_;
@@ -47,6 +50,9 @@ private:
     std::set<world::Sector> unsaved_;
     std::set<world::Sector> stored_; // has a record in the store
     std::set<world::Sector> bare_;
+    std::set<world::Sector> waiting_; // awake and bare
+    // The hash of what was last written.
+    std::map<world::Sector, std::uint64_t> written_;
     // Both are world times, in seconds.
     double now_;
     std::map<world::Sector, double> forget_at_;

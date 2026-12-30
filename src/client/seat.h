@@ -15,6 +15,7 @@
 #include <SDL3/SDL.h>
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -25,7 +26,8 @@ namespace client {
 class Seat {
 public:
     // If the host is remote, the simulation may not have the character yet.
-    Seat(StageState& state, const game::Welcome& welcome, bool can_fly);
+    // `can_fly` is asked each time, because an admin can change it.
+    Seat(StageState& state, const game::Welcome& welcome, std::function<bool()> can_fly);
 
     ~Seat();
     Seat(const Seat&) = delete;
@@ -219,7 +221,7 @@ private:
     world::Vec3 crossing_direction_;
     bindings::Player controls_;
     bool wants_to_leave_ = false;
-    bool can_fly_;
+    std::function<bool()> can_fly_;
 
     view::Place current_place_;
 

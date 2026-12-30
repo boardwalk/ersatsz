@@ -449,7 +449,9 @@ private:
         const auto after = std::ranges::find_if(
             seats_, [&](const auto& each) { return each->get_seat() > welcome.seat; });
         Seat& joined = **seats_.insert(
-            after, std::make_unique<Seat>(state_, welcome, joining_.can_fly(welcome.seat)));
+            after, std::make_unique<Seat>(state_, welcome, [this, seat = welcome.seat] {
+                return joining_.can_fly(seat);
+            }));
         joined.set_device(device);
         update_seats();
     }

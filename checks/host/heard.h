@@ -13,6 +13,10 @@
 // The host's answers on its own link.
 namespace hostcheck {
 
+[[nodiscard]] inline std::ptrdiff_t count_balls(const std::vector<sim::ObjectInfo>& objects) {
+    return std::ranges::count(objects, "ball", &sim::ObjectInfo::kind);
+}
+
 // The host's messages since the last look, sorted by type.
 struct Heard {
     std::vector<game::Welcome> welcomes;

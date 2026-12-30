@@ -105,6 +105,7 @@ bool FollowerWorld::replace_scripts(script::Version version) {
     simulation_->use_kinds(coming->second);
     logging::log_info(kLog, "now using version {} of the host's scripts", version);
     coming_kinds_.erase(coming_kinds_.begin(), coming_kinds_.upper_bound(version));
+    place_maker_.get_places().forget_old_scripts(version);
     std::vector<std::pair<sim::ObjectId, places::Placement>> known;
     for (const auto& [id, place] : places_.get_places()) {
         known.emplace_back(id, place.placement);

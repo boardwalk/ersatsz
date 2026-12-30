@@ -7,6 +7,7 @@
 #include "world/position.h"
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,6 +47,8 @@ struct SpotSearch {
     std::int32_t max_distance = 0;
     std::vector<world::Area> occupied;
     Viewpoints viewpoints;
+    // Whoever searches does not care how much more than this a spot is noticed.
+    float most_noticed_seconds = std::numeric_limits<float>::infinity();
 
     [[nodiscard]] std::vector<Spot> find_spots() const;
 };

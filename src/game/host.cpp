@@ -19,6 +19,7 @@
 #include <expected>
 #include <format>
 #include <map>
+#include <numbers>
 #include <set>
 #include <string_view>
 #include <system_error>
@@ -33,7 +34,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 40;
+constexpr std::uint64_t kFormat = 41;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kObjectsKey = "world/objects";
@@ -44,10 +45,10 @@ constexpr std::string_view kPlacePrefix = "place/";
 constexpr std::string_view kPlaceColumnPrefix = "column_place/";
 constexpr std::string_view kPlaceMadePrefix = "place_made/";
 constexpr std::string_view kPlayerPrefix = "player/";
+constexpr std::string_view kTrailPrefix = "trail/";
 
 // Character numbers are also ids in the simulation, below those of objects.
 constexpr std::uint64_t kMaxCharacterNumber = sim::IdAllocator::kFirstId.value - 1;
-constexpr std::size_t kMaxSeats = 8;
 
 // Positions from other machines may be invalid.
 bool is_in_world(const world::Position& at) {
@@ -79,6 +80,15 @@ template <typename Fields> void describe(Fields& fields, SavedPlayer& saved) {
     describe(fields, saved.character);
 }
 
+// Adds a number to the name if there is something there already.
+std::filesystem::path find_free_folder(const std::filesystem::path& wanted) {
+    std::filesystem::path folder = wanted;
+    for (int number = 2; std::filesystem::exists(folder); ++number) {
+        folder = wanted.string() + std::format("-{}", number);
+    }
+    return folder;
+}
+
 // Returns false on failure, and sets `already_open` if another process has the
 // world. A world in another format is moved aside.
 bool open_store(const std::filesystem::path& save_folder, WorldState& state, bool& already_open) {
@@ -99,15 +109,16 @@ bool open_store(const std::filesystem::path& save_folder, WorldState& state, boo
     }
     if (store && format != kFormat) {
         store->reset();
-        // Some systems cannot move a folder with an open file in it.
+        // Some systems cannot move a folder with an open file in it, so it is closed first.
         const std::filesystem::path old_folder =
-            save_folder / std::format("world-format-{}", format);
+            find_free_folder(save_folder / std::format("world-format-{}", format));
         std::error_code code;
-        std::filesystem::remove_all(old_folder, code);
         std::filesystem::rename(folder, old_folder, code);
-        logging::log_warning(
-            kLog, "the world in {} has another format, and was moved to {}; making a new world",
-            folder.string(), old_folder.string());
+        if (!code) {
+            logging::log_warning(
+                kLog, "the world in {} has another format, and was moved to {}; making a new world",
+                folder.string(), old_folder.string());
+        }
         store =
             code ? std::unexpected(store::OpenError{.is_in_use = false, .reason = code.message()})
                  : store::Store::open_to_write(folder);
@@ -209,6 +220,15 @@ bool read_world(WorldState& state) {
     return good;
 }
 
+// The path of a player has a record of its own, because it is much larger than the rest and
+// only written now and then. Returns false if it is damaged.
+bool read_stays(const store::Store& store, places::Player& player) {
+    const std::optional<std::string> bytes = store.get(make_key(kTrailPrefix, player.number));
+    std::vector<std::int64_t> numbers;
+    return !bytes ||
+           (record::decode_cbor(*bytes, numbers) && places::read_stays(numbers, player.trail));
+}
+
 // Returns false if the record is damaged. `saved_out` stays empty if there is
 // none.
 bool read_player(const WorldState& state, sim::CharacterId number,
@@ -218,8 +238,9 @@ bool read_player(const WorldState& state, sim::CharacterId number,
         return true;
     }
     SavedPlayer saved;
-    if (!record::decode_cbor(*bytes, saved) || !places::is_valid(saved.player) ||
-        saved.player.number != number || saved.character.character.id != number ||
+    if (!record::decode_cbor(*bytes, saved) || !read_stays(*state.store, saved.player) ||
+        !places::is_valid(saved.player) || saved.player.number != number ||
+        saved.character.character.id != number ||
         !is_in_world(saved.character.character.position)) {
         logging::log_error(kLog, "could not read the saved player {}", number);
         return false;
@@ -239,10 +260,13 @@ std::map<sim::CharacterId, places::Player> load_players(const store::Store& stor
         std::from_chars(digits.data(), digits.data() + digits.size(), number);
         highest_number = std::max(highest_number, number);
         SavedPlayer saved;
-        if (record::decode_cbor(bytes, saved) && places::is_valid(saved.player)) {
+        if (record::decode_cbor(bytes, saved)) {
             players.insert_or_assign(saved.player.number, std::move(saved.player));
         }
         return true;
+    });
+    std::erase_if(players, [&](auto& each) {
+        return !read_stays(store, each.second) || !places::is_valid(each.second);
     });
     return players;
 }
@@ -251,20 +275,23 @@ constexpr int kMaxStartAttempts = 8;
 // In cells.
 constexpr std::int32_t kNearbyPlaceDistance = 800 * world::kCellsPerMetre;
 
-// Returns the usual start for the first player, and a random dry place for
-// others. Each attempt gives another place.
+// Returns the usual start for the first player, and a random dry place near it for others,
+// so that people can meet. Each attempt gives another place.
 world::Cell choose_start_cell(const land::MapLand& map, std::uint64_t number, int attempt) {
     if (number == 1 && attempt == 0) {
         return kWorldStart;
     }
     chance::Stream chance(chance::scramble((number << 8U) + static_cast<std::uint64_t>(attempt)));
-    constexpr std::int32_t kHalfWorld = (world::kWorldSectors / 2) * world::kSectorCells;
-    const auto anywhere = [&chance] { return chance.choose_between(-kHalfWorld, kHalfWorld - 1); };
+    constexpr std::int32_t kReach = 3000 * world::kCellsPerMetre;
+    const auto choose_cell = [&chance] {
+        return kWorldStart + world::Cell(chance.choose_between(-kReach, kReach), 0,
+                                         chance.choose_between(-kReach, kReach));
+    };
     // Ten metres above the sea.
     constexpr std::int32_t kDry = 10 * world::kStepsPerMetre;
-    world::Cell cell(anywhere(), 0, anywhere());
+    world::Cell cell = choose_cell();
     for (int tries = 0; tries < 200 && map.get_height(cell.x, cell.z, 1024) < kDry; ++tries) {
-        cell = world::Cell(anywhere(), 0, anywhere());
+        cell = choose_cell();
     }
     return cell;
 }
@@ -477,7 +504,8 @@ void Host::finish_tick() {
     ticks_since_save_ += 1;
     if (simulation_->get_tick_rate().convert_to_seconds(ticks_since_save_) >= kSaveSeconds &&
         !players_.empty()) {
-        save();
+        ticks_since_save_ = 0;
+        save(Trails::Everyone);
     }
 }
 
@@ -593,118 +621,6 @@ Host::find_parts_in_reach(const std::vector<std::vector<Entity>>& players) const
     return result;
 }
 
-std::optional<account::Account> Host::load_account(std::string_view name) const {
-    if (!world_ || !world_->store) {
-        return std::nullopt;
-    }
-    account::Account account;
-    const std::optional<std::string> bytes = world_->store->get(account::make_key(name));
-    return bytes && record::decode_cbor(*bytes, account) ? std::optional(std::move(account))
-                                                         : std::nullopt;
-}
-
-// Read again each time, since two seats may use the same account.
-std::optional<account::Account> Host::get_account(session::ClientId client, Seat seat) const {
-    const auto client_info = clients_.find(client);
-    if (client_info == clients_.end()) {
-        return std::nullopt;
-    }
-    const auto entry = client_info->second.accounts.find(seat);
-    return entry == client_info->second.accounts.end() ? std::nullopt : load_account(entry->second);
-}
-
-bool Host::has_permission(session::ClientId client, Seat seat, std::string_view flag) const {
-    if (!has_accounts()) {
-        return true;
-    }
-    const std::optional<account::Account> account = get_account(client, seat);
-    return account && account->has_flag(flag);
-}
-
-void Host::limit_logins(const std::string& name) {
-    constexpr double kFirstWait = 1.0; // seconds
-    constexpr double kLongestWait = 60.0;
-    constexpr std::size_t kMostDelays = 10'000;
-    const double now = simulation_->get_world_time();
-    // Anyone can make up names.
-    if (login_delays_.size() >= kMostDelays) {
-        std::erase_if(login_delays_, [&](const auto& each) { return each.second.until < now; });
-    }
-    LoginDelay& delay = login_delays_[name];
-    delay.failures += 1;
-    if (delay.failures >= 2) {
-        const int doubled = static_cast<int>(std::min<std::uint64_t>(delay.failures - 2, 6));
-        delay.until = now + std::min(std::ldexp(kFirstWait, doubled), kLongestWait);
-    }
-}
-
-// A stranger gets the same answers for an unknown name as for a wrong password.
-void Host::handle(session::ClientId client, const Login& login) {
-    constexpr int kMostDenied = 5;
-    ClientInfo& info = clients_[client];
-    const auto deny = [&] {
-        info.failed_logins += server_->is_trusted(client) ? 0 : 1;
-        server_->send(client, LoginDenied{.seat = login.seat});
-    };
-    // A seat that is playing cannot change accounts.
-    if (find_player_in_seat(client, login.seat) != nullptr) {
-        deny();
-        return;
-    }
-    info.accounts.erase(login.seat);
-    const std::optional<std::string> name = account::normalize_name(login.name);
-    if (!world_ || !world_->store || !name || info.failed_logins >= kMostDenied ||
-        info.accounts.size() >= kMaxSeats) {
-        deny();
-        return;
-    }
-    const std::optional<account::Account> saved = load_account(*name);
-    if (!saved && world_->store->get(account::make_key(*name))) {
-        // A new account would overwrite it.
-        logging::log_error(kLog, "could not read the saved account {}", *name);
-        deny();
-        return;
-    }
-    const bool trusted = server_->is_trusted(client);
-    if (const auto delay = login_delays_.find(*name);
-        !trusted && delay != login_delays_.end() &&
-        simulation_->get_world_time() < delay->second.until) {
-        server_->send(client, LoginDenied{.seat = login.seat, .wait = true});
-        return;
-    }
-    account::Account account = saved.value_or(account::Account());
-    if (!saved && trusted && login.create) {
-        account.name = *name;
-        account.proof_hash = account::hash_proof(login.proof);
-        save_account(account);
-    } else if (!saved && trusted) {
-        server_->send(client, LoginDenied{.seat = login.seat, .is_unknown = true});
-        return;
-    } else if (!account::is_correct_proof(login.proof, account.proof_hash) || !saved) {
-        if (!trusted) {
-            limit_logins(*name);
-        }
-        deny();
-        return;
-    }
-    login_delays_.erase(*name);
-    server_->send(client, LoginAccepted{
-                              .seat = login.seat,
-                              .name = account.name,
-                              .flags = account.flags,
-                          });
-    info.accounts[login.seat] = account.name;
-}
-
-void Host::save_account(const account::Account& account) {
-    if (!world_ || !world_->store) {
-        return;
-    }
-    store::Batch batch;
-    batch.put(account::make_key(account.name), record::encode_cbor(account));
-    world_->store->write(std::move(batch));
-}
-
 sim::CharacterId Host::get_new_number() const {
     std::uint64_t highest = highest_saved_number_;
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
@@ -770,7 +686,7 @@ void Host::send_all_to_partitions(std::vector<PartitionMessage> messages) {
 
 Host::~Host() {
     try {
-        save();
+        save(Trails::Everyone);
     } catch (const std::exception& error) {
         logging::log_error(kLog, "could not save the world: {}", error.what());
     }
@@ -946,6 +862,7 @@ void Host::handle(session::ClientId client, const Join& request) {
     }
     const world::Position feet = at;
     add_character(std::exchange(joined.kept, {}));
+    logging::log_info(kLog, "client {} joined as {}, character {}", client, player.name, number);
     if (bot_ && !world_ && !level_.circuit.empty()) {
         joined.walker.emplace(level_.circuit);
     }
@@ -965,36 +882,57 @@ void Host::handle(session::ClientId client, const Join& request) {
         save_account(*account);
     }
     send_places();
-    save();
+    // A saved one is in the store as it is.
+    if (!saved) {
+        save(Trails::Nobody);
+    }
 }
 
-// Tries the right, left and back of the first player who is in the world, then
-// further out.
+// Returns the nearest free spot to the first player who is in the world: at their right, left
+// or back, or anywhere around them further out.
 world::Position Host::find_position_beside(const ActivePlayer& active) const {
+    constexpr float kApart = 1.2F; // metres
+    constexpr int kMostRings = 32;
     const auto other = std::ranges::find_if(
         players_, [&](const auto& each) { return each.get() != &active && !each->out_of_world; });
-    sim::CharacterView first;
-    if (other != players_.end()) {
-        first = simulation_->get_character((*other)->character);
-    } else {
+    if (other == players_.end()) {
         // Nobody else is in the simulation.
-        first.feet = get_feet(*players_.front());
-        first.facing = {0.0F, 0.0F, 1.0F};
+        return world::add_offset(get_feet(*players_.front()), {kApart, 0.3F, 0.0F});
     }
+    const sim::CharacterId first_id = (*other)->character;
+    const sim::CharacterView first = simulation_->get_character(first_id);
     const world::Vec3 right(-first.facing.z, 0.0F, first.facing.x);
-    constexpr float kApart = 1.2F;
-    world::Position at = first.feet;
-    for (int ring = 1; ring <= 4; ++ring) {
+    const auto is_free = [&](world::Vec3 offset) {
+        constexpr float kMiddle = 0.8F;
+        constexpr float kMaxDrop = 3.0F;
+        // It could be behind a wall, or over an edge.
+        const world::Position middle = world::add_offset(first.feet, {0.0F, kMiddle, 0.0F});
+        const float length = std::hypot(offset.x, offset.z);
+        const world::Position at = world::add_offset(middle, offset);
+        return is_clear_of_others(active, world::add_offset(first.feet, offset)) &&
+               simulation_->measure_clear_distance(first_id, middle, offset,
+                                                   sim::kCharacterRadius) >= length - 0.01F &&
+               simulation_->measure_ground_below(first_id, at, kMiddle + kMaxDrop);
+    };
+    for (int ring = 1; ring <= kMostRings; ++ring) {
         const float distance = kApart * static_cast<float>(ring);
-        for (const world::Vec3 offset :
-             {right * distance, right * -distance, first.facing * -distance}) {
-            at = world::add_offset(first.feet, offset + world::Vec3(0.0F, 0.3F, 0.0F));
-            if (is_clear_of_others(active, at)) {
-                return at;
-            }
+        std::vector<world::Vec3> offsets = {
+            right * distance,
+            right * -distance,
+            first.facing * -distance,
+        };
+        const int around = 6 * ring;
+        for (int step = 0; step < around; ++step) {
+            offsets.push_back(world::rotate_around_up(
+                right * distance, 2.0F * std::numbers::pi_v<float> * static_cast<float>(step) /
+                                      static_cast<float>(around)));
+        }
+        if (const auto found = std::ranges::find_if(offsets, is_free); found != offsets.end()) {
+            return world::add_offset(first.feet, *found + world::Vec3(0.0F, 0.3F, 0.0F));
         }
     }
-    return at;
+    // Two in the same place can walk apart.
+    return first.feet;
 }
 
 void Host::choose_start(ActivePlayer& active) {
@@ -1047,7 +985,9 @@ void Host::remove_player(session::ClientId client, Seat seat) {
     if (active == nullptr) {
         return;
     }
-    save();
+    save(Trails::Nobody, active);
+    logging::log_info(kLog, "{}, character {} of client {}, left", active->player.name,
+                      active->player.number, client);
     take_out_of_world(*active);
     if (planner_) {
         planner_->remove_player(active->player.number);
@@ -1099,8 +1039,7 @@ void Host::move_player(ActivePlayer& active, const world::Position& feet) {
     add_character(std::exchange(active.kept, {}));
 }
 
-void Host::save() {
-    ticks_since_save_ = 0;
+void Host::save(Trails trails, const ActivePlayer* leaving) {
     if (!world_ || !world_->store) {
         return;
     }
@@ -1125,7 +1064,7 @@ void Host::save() {
               record::encode_cbor(simulation_->get_tick_rate().get_per_second()));
     batch.put(std::string(kSendRateKey), record::encode_cbor(send_rate_));
     batch.put(std::string(kObjectsKey),
-              record::encode_cbor(sim::unload_columns(simulation_->save().objects)));
+              record::encode_cbor(simulation_->get_objects().save_asleep()));
     columns_->save(batch, simulation_->get_objects().get_column_contents());
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
         // Players outside the world keep the position they left from.
@@ -1136,6 +1075,10 @@ void Host::save() {
                              : simulation_->get_objects().copy_character(active->character),
         };
         batch.put(make_key(kPlayerPrefix, saved.player.number), record::encode_cbor(saved));
+        if (trails == Trails::Everyone || active.get() == leaving) {
+            batch.put(make_key(kTrailPrefix, saved.player.number),
+                      record::encode_cbor(places::write_stays(saved.player.trail)));
+        }
     }
     world_->store->write(std::move(batch));
 }
@@ -1155,7 +1098,6 @@ void Host::handle_rule_messages() {
                     : places::add_entered_place(active->player, message.from)) {
             logging::log_debug(kLog, "player {} has {} place {}", active->player.number,
                                leaving ? "left" : "entered", message.from);
-            save();
         }
     }
 }

@@ -21,6 +21,10 @@ public:
     // Does nothing if it has the scripts of that version already.
     void add_scripts(script::Version version, const script::SharedScripts& scripts);
 
+    // Call when a version is taken into use. Keeps the one before it too, because the
+    // predicted and the confirmed world change at different times.
+    void forget_old_scripts(script::Version in_use);
+
     // Null if it was not given the scripts of that version.
     [[nodiscard]] dungeon::SharedGenerator find_dungeons(script::Version version) const;
 

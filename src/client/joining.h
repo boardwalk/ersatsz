@@ -152,9 +152,8 @@ private:
     // The latest answers from the host.
     std::optional<LoginAttempt> login_attempt_;
     std::optional<bool> login_answer_;
-    // The host limits how often it checks passwords.
-    bool told_to_wait_ = false;
-    bool told_unknown_ = false;
+    // Why it was denied (game::LoginDenied), or empty if it was not.
+    std::string denial_;
     std::optional<std::vector<game::CharacterInfo>> received_characters_;
     std::string refusal_message_;
     bool finished_ = false;

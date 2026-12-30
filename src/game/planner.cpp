@@ -30,6 +30,8 @@ constexpr int kSpotTag = 4;
 // In metres. Players walk there, and all the land within it is searched.
 constexpr double kMaxSearchDistance = 4000.0;
 constexpr double kMaxWaitSeconds = 3600.0;
+// Nothing is placed this near a player, in cells.
+constexpr std::int32_t kPlayerReach = 16;
 
 std::int32_t convert_to_cells(double metres) {
     return static_cast<std::int32_t>(std::lround(std::clamp(metres, 0.0, kMaxSearchDistance) *
@@ -249,15 +251,29 @@ struct Planner::ScriptApi {
         const std::int32_t furthest = std::max(nearest, convert_to_cells(luaL_checknumber(L, 6)));
         // Anything further away cannot get in the way.
         const Square area = make_square(from, 2 * furthest);
+        std::vector<world::Area> occupied =
+            planner.access_.get_places().get_areas(area.low, area.high);
+        for (const sim::CharacterId number : planner.access_.get_players()) {
+            if (const std::optional<Player> player = planner.access_.find_player(number)) {
+                // Nothing should appear on top of somebody.
+                const Square around = make_square(world::get_cell(player->at), kPlayerReach);
+                occupied.push_back({
+                    .low = get_flat(around.low),
+                    .size = get_flat(around.high - around.low),
+                });
+            }
+        }
         places::SpotSearch search{
             .land = planner.access_.get_land(),
             .wants = std::move(wants),
             .from = from,
             .min_distance = nearest,
             .max_distance = furthest,
-            .occupied = planner.access_.get_places().get_areas(area.low, area.high),
+            .occupied = std::move(occupied),
             .viewpoints =
                 planner.access_.find_remembered(from, furthest + places::kMaxNoticeDistance),
+            .most_noticed_seconds =
+                static_cast<float>(luaL_optnumber(L, 7, std::numeric_limits<double>::infinity())),
         };
         planner.turn_->pending =
             work::start_task([search = std::move(search)] { return search.find_spots(); });
@@ -330,11 +346,12 @@ struct Planner::ScriptApi {
             .function = find_spots,
             .type =
                 "(self: World, kind: string, plans: { string }, from: Position, nearest: number, "
-                "furthest: number) -> { Spot }",
+                "furthest: number, most_noticed: number?) -> { Spot }",
             .about = "Returns the spots where an object of this kind could go with one of its "
                      "plans, between\n"
                      "two distances in metres. The script of the kind says how much ground each "
                      "plan needs.\n"
+                     "`noticed` is only right up to `most_noticed`, which saves time in hills.\n"
                      "This is slow: the turn waits for it, but the game goes on.",
         },
         Function{

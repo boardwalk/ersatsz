@@ -96,8 +96,7 @@ template <typename Fields> void describe(Fields& fields, CommandAnswer& answer) 
 }
 template <typename Fields> void describe(Fields& fields, LoginDenied& denied) {
     fields("seat", denied.seat);
-    fields("wait", denied.wait);
-    fields("is_unknown", denied.is_unknown);
+    fields("reason", denied.reason);
 }
 
 template <typename Fields> void describe(Fields& fields, LoginAccepted& accepted) {

@@ -48,7 +48,7 @@ script::Version Host::prepare_scripts(script::Scripts scripts) {
     };
     // The places are made again with the new scripts, in time for the switch.
     for (const auto& [id, place] : get_places()) {
-        if (place.made) {
+        if (place.made || place.failed_with) {
             place_maker_.start(version, id, place.placement);
         }
     }
@@ -76,13 +76,15 @@ void Host::replace_scripts(ComingScripts coming) {
     simulation_->use_kinds(std::move(coming.kinds));
     planner_ = std::move(coming.planner);
     dungeons_ = shared_places_->find_dungeons(version);
+    shared_places_->forget_old_scripts(version);
     seen_distances_.clear();
     raise_places_version(std::nullopt);
     report_change(ScriptsSwitched{.version = version}, std::nullopt);
     // Each place whose ground is not what it was puts itself right (check_made_place).
+    // Those that the old scripts could not make are tried again.
     std::vector<std::pair<sim::ObjectId, places::Placement>> made;
     for (const auto& [id, place] : get_places()) {
-        if (place.made) {
+        if (place.made || place.failed_with) {
             made.emplace_back(id, place.placement);
         }
     }
