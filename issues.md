@@ -7,8 +7,9 @@ Decisions and explanations belong in the code and the commits, and things that m
 ## Places and the planner
 
 - **Places are read on the main thread.** A place is read from the disk the first time a character comes within two columns of it, a client needs to see it (2.2 km), or a search looks near it. The tick waits for the disk, as it does for the objects of a column, and making each place takes another 0.2 ms. Reading ahead would solve both.
-- **Every player's record stays in memory while a world runs.** All of them are read when the world opens, for the lists of characters and for the trails that the planner looks at, and most of each is the trail. That is little for hundreds of players, but it grows with everyone who ever played.
+- **Every player's record stays in memory while a world runs.** All of them are read when the world opens, to know their names and for the trails that the planner looks at, and most of each is the trail. That is little for hundreds of players, but it grows with everyone who ever played.
 - **A place stays in memory until the host stops.**
+- **The list of dungeons that a character has been to only grows,** by 11 letters for each. It is part of the character, so it is copied and hashed in every tick. That is nothing for hundreds of dungeons.
 - **A saved place is left out if its dungeon can no longer be made,** for example after the rules change. Only the log says so, and the object that brings it stays. Before 2026-12-20 the whole world failed to open.
 - **On flat land, dungeons appear in plain sight.** There is nothing to hide them, so a tower is visible from everywhere nearby. The planner waits until the player is underground while there is something left to do nearby. A player who walks past everything gets a dungeon 400 to 550 m in front of them: 4 times in a walk of 4.2 km (2026-12-22). It fades in. Accepted for now (2026-12-16), because later changes to the shape of the land should give more hidden places.
 - **A group shares the content near it.** Two unexplored places are two for the whole group, whatever its size. If groups run out of things to do, the planner should provide more for more players.

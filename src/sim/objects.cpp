@@ -544,7 +544,6 @@ void Objects::remove_cycles() {
 
 void Objects::begin_tick() {
     crossings_.clear();
-    world_messages_.clear();
     std::vector<world::Sector> awake = find_waking_columns();
     partition_inboxes_.clear();
     for (ColumnMessage& message : std::exchange(column_messages_, {})) {
@@ -810,6 +809,25 @@ std::vector<ObjectInfo> Objects::get_held_objects(ObjectId holder) const {
         return {};
     }
     return found->second | std::views::transform(make_info) | std::ranges::to<std::vector>();
+}
+
+// As scripts read it: `name` can also be "kind", "owner" or "velocity".
+Value Objects::read_value(ObjectId id, std::string_view name) const {
+    const Object* found = find_object(id);
+    if (found == nullptr) {
+        return {};
+    }
+    if (name == "kind") {
+        return found->kind;
+    }
+    if (name == "owner") {
+        return found->owner ? Value(found->owner) : Value();
+    }
+    if (name == "velocity") {
+        return found->velocity;
+    }
+    const Value* value = find_value(found->values, name);
+    return value != nullptr ? *value : Value();
 }
 
 const Value* Objects::get_value(ObjectId id, std::string_view name) const {

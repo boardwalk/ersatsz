@@ -8,6 +8,7 @@
 #include "assets/assets.h"
 #include "command_checks.h"
 #include "common/check.h"
+#include "common/maps.h"
 #include "common/scripts.h"
 #include "crash_checks.h"
 #include "dungeon/generator.h"
@@ -1075,7 +1076,7 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
                                                           : std::vector<game::CharacterInfo>();
         expect(kept.size() == 3 && kept.at(0).name == "Ann" &&
                    kept.at(1).number == sim::CharacterId{2} && kept.at(2).name == "Cy O'Dell" &&
-                   !kept.at(0).in_use && kept.at(1).seconds_played >= 6,
+                   !kept.at(0).in_use,
                "the account's characters are listed by name, and none is in use");
         const Heard back =
             send_request(host, game::Join{.seat = {1}, .character = kHolder, .name = {}});
@@ -1122,7 +1123,7 @@ void check_recipes() {
         return game::make_level(recipe, "", check::get_scripts()).has_value();
     };
     const auto world = [](std::int64_t east, std::int64_t block, std::int64_t levels) {
-        game::Recipe recipe = game::make_world_recipe(true, game::kWorldStart, 4, 11);
+        game::Recipe recipe = game::make_world_recipe(true, check::kLandStart, 4, 11);
         recipe.parameters.at(1) = east;
         recipe.parameters.at(3) = block;
         recipe.parameters.at(4) = levels;
@@ -1170,7 +1171,7 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
         }
         session::Server host(game::create_host(
             hostcheck::make_land_level(map), std::move(*opened), check::get_scripts(), false,
-            game::make_world_recipe(true, game::kWorldStart, land::kLandBlock,
+            game::make_world_recipe(true, check::kLandStart, land::kLandBlock,
                                     hostcheck::kWorldLevels)));
         Follower early(host);
         Far far(host, {.delay = 2, .jitter = 1, .loss = 0.1F, .seed = 3},
@@ -1213,8 +1214,8 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
         const std::vector<game::CharacterInfo> all = request_characters(host, {1});
         expect(measure_distance(left_at, host.get_simulation().get_body(one).feet) > 20.0F &&
                    all.size() == 2 && all.at(0).in_use && !all.at(1).in_use &&
-                   all.at(1).seconds_played == 5 && all.at(1).name == "Bea",
-               "a player who left is listed as not playing, with the time played");
+                   all.at(1).name == "Bea",
+               "a player who left is listed as not playing");
         expect(send_request(host,
                             game::Join{.seat = {2}, .character = sim::CharacterId{2}, .name = {}})
                        .refused.size() == 1,

@@ -31,8 +31,6 @@ export type Menu = {
 export type Character = {
     number: number,
     name: string,
-    done: number,
-    played: number,
     playing: boolean,
 }
 export type Joining = {

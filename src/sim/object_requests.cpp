@@ -82,9 +82,6 @@ struct Objects::RequestChecker {
     bool operator()(const ObjectMessage& /*message*/) const {
         return true;
     }
-    bool operator()(const WorldMessage& /*message*/) const {
-        return true;
-    }
 
     [[nodiscard]] bool can_change(ObjectId id) const {
         return objects.find_object(id) != nullptr && objects.is_present(id) &&
@@ -170,9 +167,6 @@ struct Objects::RequestApplier {
             objects.crossings_.emplace_back(column, *to);
         }
         objects.sent_messages_.push_back(std::move(message));
-    }
-    void operator()(WorldMessage& sent) const {
-        objects.world_messages_.push_back(std::move(sent.message));
     }
 };
 

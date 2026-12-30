@@ -17,10 +17,6 @@ namespace game {
 // twice as far.
 constexpr std::int32_t kLandReach = 768;
 
-// The start of the first character: dry country with flat-topped hills and
-// canyons, 16,347 km west and 7,197 km north of the middle.
-constexpr world::Cell kWorldStart(-32'694'200, 0, -14'393'400);
-
 // Describes how to build a level. The same recipe gives the same level on
 // every machine, so hosts send the recipe instead of the level.
 struct Recipe {

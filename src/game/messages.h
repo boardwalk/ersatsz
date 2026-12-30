@@ -151,8 +151,6 @@ struct CommandAnswer {
 struct CharacterInfo {
     sim::CharacterId number;
     std::string name;
-    std::size_t places_finished = 0;
-    std::uint32_t seconds_played = 0;
     bool in_use = false;
 };
 

@@ -368,8 +368,8 @@ return {
     told.joining.emplace();
     told.joining->busy = true;
     told.joining->characters = {
-        {.number = 1, .name = "Ann", .done = 0, .played = 0, .playing = true},
-        {.number = 4, .name = "Bea", .done = 2, .played = 9, .playing = false},
+        {.number = 1, .name = "Ann", .playing = true},
+        {.number = 4, .name = "Bea", .playing = false},
     };
     drawn = draw_frame(host, told);
     const std::vector<interface::Request> asked = host.take_requests();
@@ -604,8 +604,12 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     expect(main.get_error().empty() && main.take_requests().empty(),
            "nothing more is requested while the game is busy");
     joining.joining->characters = {
-        {.number = 1, .name = "Ann", .done = 2, .played = 90, .playing = true},
-        {.number = 4, .name = "Bea of Dale", .done = 0, .played = 3725, .playing = false},
+        {.number = 1, .name = "Ann", .playing = true},
+        {
+            .number = 4,
+            .name = "Bea of Dale",
+            .playing = false,
+        },
     };
     const std::vector<interface::Character> known = std::exchange(joining.joining->characters, {});
     static_cast<void>(at_page("characters", "", true, "ann", ""));

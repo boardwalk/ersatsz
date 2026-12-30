@@ -11,8 +11,9 @@ local looks = require("@game/kinds/shared/looks")
 local melee_attack = require("@game/kinds/shared/melee_attack")
 local movement = require("@game/kinds/shared/movement")
 local ranged_attack = require("@game/kinds/shared/ranged_attack")
+local visits = require("@game/kinds/shared/visits")
 
-type Character = movement.Moving & melee_attack.Attacking & ranged_attack.Attacking & health.Living & {
+type Character = movement.Moving & melee_attack.Attacking & ranged_attack.Attacking & health.Living & visits.Visiting & {
     -- The name that its player gave it. The host sets it. Without accounts, there is none.
     name: string?,
     -- The object that `use` would use now, for the client to show.
@@ -373,6 +374,7 @@ local character: types.Kind<Character> = {
             return
         end
         update_bind_position(self, sim)
+        visits.step(self, sim)
         step_health(self, sim)
         if self.health == 0 then
             step_dead(self, sim)

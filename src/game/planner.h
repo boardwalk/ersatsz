@@ -1,10 +1,13 @@
 #pragma once
 
+#include "chance/chance.h"
 #include "dungeon/generator.h"
 #include "places/places.h"
 #include "places/spots.h"
 #include "places/trail.h"
 #include "script/scripts.h"
+#include "sim/ids.h"
+#include "sim/object.h"
 #include "work/work.h"
 #include "world/level.h"
 #include "world/position.h"
@@ -32,12 +35,6 @@ public:
     // The name of its script.
     static constexpr std::string_view kScript = "planner";
 
-    struct Player {
-        const places::Player* saved = nullptr;
-        world::Position at;
-        bool flying = false;
-    };
-
     // The planner's access to the world. Must outlive the planner.
     class WorldAccess {
     public:
@@ -51,7 +48,16 @@ public:
         [[nodiscard]] virtual const world::Land& get_land() const = 0;
         [[nodiscard]] virtual places::Places& get_places() = 0;
         [[nodiscard]] virtual std::vector<sim::CharacterId> get_players() const = 0;
-        [[nodiscard]] virtual std::optional<Player> find_player(sim::CharacterId number) const = 0;
+        // Returns nothing if the player has left.
+        [[nodiscard]] virtual std::optional<world::Position>
+        find_position(sim::CharacterId player) const = 0;
+        // See sim::Objects::read_value.
+        [[nodiscard]] virtual sim::Value read_object(sim::ObjectId object,
+                                                     std::string_view name) const = 0;
+        // The nearest free position to a player that one can walk to from there.
+        [[nodiscard]] virtual world::Position find_free_beside(sim::CharacterId player) const = 0;
+        // Set if the program was told where new players start.
+        [[nodiscard]] virtual std::optional<world::Position> get_given_start() const = 0;
         // The places players have seen near a point. `reach` is in cells.
         [[nodiscard]] virtual places::Viewpoints find_remembered(world::Cell near,
                                                                  std::int32_t reach) const = 0;
@@ -73,8 +79,9 @@ public:
     // Continues the current turn if it is ready, or starts the next one.
     void run_tick();
 
-    // Blocks until a turn places nothing. Returns how many were placed.
-    int run_turns_for(sim::CharacterId player);
+    // Asks the script where a new player starts, and waits for it. `seed` is for its random
+    // numbers.
+    [[nodiscard]] world::Position find_start(std::uint64_t seed);
 
     void remove_player(sim::CharacterId player);
 
@@ -94,12 +101,16 @@ private:
         int ref = 0;
         std::variant<std::monostate, Spots, Way> pending;
         std::shared_ptr<SpotState> way_target;
-        int placed_count = 0;
+        // The result for find_start, which has no player.
+        world::Position start;
     };
     struct ScriptApi;
 
     void load_script();
-    void start_turn(sim::CharacterId player);
+    // Runs a function of the script with the player, if there is one, and the world.
+    void start_turn(int function_ref, std::optional<sim::CharacterId> player);
+    // Waits for whatever the current turn is waiting for.
+    void finish_turn();
     [[nodiscard]] bool is_ready() const;
     void continue_turn();
     void resume(int values);
@@ -111,10 +122,12 @@ private:
     dungeon::SharedGenerator dungeons_;
     std::unique_ptr<script::Machine> machine_;
     int step_ref_ = 0;
+    int start_ref_ = 0;
     int world_ref_ = 0;
     // The world time when each player's next turn is due, in seconds.
     std::map<sim::CharacterId, double> next_turns_;
     std::unique_ptr<Turn> turn_;
+    chance::Stream chance_{0};
     // Destroying unfinished work would block, so it is kept until done.
     std::vector<std::variant<std::monostate, Spots, Way>> abandoned_;
 };

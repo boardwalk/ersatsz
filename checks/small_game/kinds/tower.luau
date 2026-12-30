@@ -1,5 +1,5 @@
 -- Brings a place: a room under the ground, a ramp down to it in a trench, and a tower.
--- Tells the host when a character enters the room, and when one leaves by its exit.
+-- Tells a character when it enters the room.
 
 local grounds = require("@dungeon")
 local hall = require("@game/dungeon/hall")
@@ -13,7 +13,6 @@ type Tower = {
     exit: vector,
 }
 
-local EXIT_RADIUS = 3 -- metres
 
 -- In cells.
 local ROOMS = vector.create(160, 64, 160)
@@ -109,8 +108,7 @@ local tower: types.Kind<Tower> & grounds.Ground = {
         end
         -- Holds a value for each character that is inside.
         local values: any = self
-        local reach = math.max(vector.magnitude(self.inside_from + self.inside_size), vector.magnitude(self.exit) + EXIT_RADIUS)
-        for _, other in sim:find_near(self, reach) do
+        for _, other in sim:find_near(self, vector.magnitude(self.inside_from + self.inside_size)) do
             if other.kind ~= "character" then
                 continue
             end
@@ -120,12 +118,9 @@ local tower: types.Kind<Tower> & grounds.Ground = {
             local is_inside = vector.clamp(from_corner, vector.zero, self.inside_size) == from_corner
             if is_inside and not values[name] then
                 values[name] = true
-                sim:send_to_world("place_entered", { character = other })
+                sim:send(other, "entered")
             elseif not is_inside and values[name] then
                 values[name] = nil
-                if vector.magnitude(offset - self.exit) <= EXIT_RADIUS then
-                    sim:send_to_world("place_finished", { character = other })
-                end
             end
         end
     end,

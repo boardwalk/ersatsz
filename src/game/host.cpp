@@ -1,6 +1,5 @@
 #include "game/host.h"
 
-#include "chance/chance.h"
 #include "game/object_messages.h"
 #include "game/world_time.h"
 #include "logging/logging.h"
@@ -34,7 +33,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 41;
+constexpr std::uint64_t kFormat = 42;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kObjectsKey = "world/objects";
@@ -271,31 +270,6 @@ std::map<sim::CharacterId, places::Player> load_players(const store::Store& stor
     return players;
 }
 
-constexpr int kMaxStartAttempts = 8;
-// In cells.
-constexpr std::int32_t kNearbyPlaceDistance = 800 * world::kCellsPerMetre;
-
-// Returns the usual start for the first player, and a random dry place near it for others,
-// so that people can meet. Each attempt gives another place.
-world::Cell choose_start_cell(const land::MapLand& map, std::uint64_t number, int attempt) {
-    if (number == 1 && attempt == 0) {
-        return kWorldStart;
-    }
-    chance::Stream chance(chance::scramble((number << 8U) + static_cast<std::uint64_t>(attempt)));
-    constexpr std::int32_t kReach = 3000 * world::kCellsPerMetre;
-    const auto choose_cell = [&chance] {
-        return kWorldStart + world::Cell(chance.choose_between(-kReach, kReach), 0,
-                                         chance.choose_between(-kReach, kReach));
-    };
-    // Ten metres above the sea.
-    constexpr std::int32_t kDry = 10 * world::kStepsPerMetre;
-    world::Cell cell = choose_cell();
-    for (int tries = 0; tries < 200 && map.get_height(cell.x, cell.z, 1024) < kDry; ++tries) {
-        cell = choose_cell();
-    }
-    return cell;
-}
-
 } // namespace
 
 std::optional<WorldState> open_world(const std::optional<std::filesystem::path>& save_folder,
@@ -336,22 +310,27 @@ public:
         }
         return numbers;
     }
-    [[nodiscard]] std::optional<Planner::Player>
-    find_player(sim::CharacterId number) const override {
-        if (host_.arriving_player_ && host_.arriving_player_->saved->number == number) {
-            return host_.arriving_player_;
+    [[nodiscard]] std::optional<world::Position>
+    find_position(sim::CharacterId player) const override {
+        const ActivePlayer* active = host_.find_player_by_number(player);
+        return active != nullptr ? std::optional(host_.get_feet(*active)) : std::nullopt;
+    }
+    [[nodiscard]] sim::Value read_object(sim::ObjectId object,
+                                         std::string_view name) const override {
+        return host_.simulation_->get_objects().read_value(object, name);
+    }
+    [[nodiscard]] world::Position find_free_beside(sim::CharacterId player) const override {
+        return host_.find_free_beside(player);
+    }
+    [[nodiscard]] std::optional<world::Position> get_given_start() const override {
+        const std::optional<world::Cell> given = host_.world_ ? host_.world_->start : std::nullopt;
+        if (!given) {
+            return std::nullopt;
         }
-        for (const std::unique_ptr<ActivePlayer>& active : host_.players_) {
-            if (active->player.number == number) {
-                return Planner::Player{
-                    .saved = &active->player,
-                    .at = host_.get_feet(*active),
-                    .flying =
-                        (host_.simulation_->get_body(active->character).modes & sim::kFlying) != 0,
-                };
-            }
-        }
-        return std::nullopt;
+        const std::int32_t ground =
+            land::get_ground_height(land_, world::make_position({given->x, 0, given->z}));
+        return world::make_position(
+            {given->x, world::divide_down(ground, world::kStepsPerCell) + 1, given->z});
     }
     [[nodiscard]] places::Viewpoints find_remembered(world::Cell near,
                                                      std::int32_t reach) const override {
@@ -473,7 +452,6 @@ void Host::add_inputs(Inputs& inputs) {
 
 // Players' trails are updated once a second.
 void Host::finish_tick() {
-    handle_rule_messages();
     finish_password_changes();
     check_coming_scripts();
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
@@ -710,12 +688,9 @@ std::vector<CharacterInfo> Host::gather_characters(const account::Account& accou
         if (active == nullptr && absent == absent_players_.end()) {
             continue;
         }
-        const places::Player& player = active != nullptr ? active->player : absent->second;
         characters.push_back({
             .number = number,
-            .name = player.name,
-            .places_finished = player.places_finished.size(),
-            .seconds_played = player.trail.seconds_played,
+            .name = active != nullptr ? active->player.name : absent->second.name,
             .in_use = active != nullptr,
         });
     }
@@ -871,13 +846,11 @@ void Host::handle(session::ClientId client, const Join& request) {
     }
 }
 
-// Returns the nearest free spot to the first player: at their right, left or back, or anywhere
-// around them further out.
-world::Position Host::find_position_beside_players() const {
+// At their right, left or back, or anywhere around them further out.
+world::Position Host::find_free_beside(sim::CharacterId player) const {
     constexpr float kApart = 1.2F; // metres
     constexpr int kMostRings = 32;
-    const sim::CharacterId first_id = players_.front()->character;
-    const sim::BodyView first = simulation_->get_body(first_id);
+    const sim::BodyView first = simulation_->get_body(player);
     const world::Vec3 right(-first.facing.z, 0.0F, first.facing.x);
     const auto is_free = [&](world::Vec3 offset) {
         constexpr float kMiddle = 0.8F;
@@ -887,9 +860,9 @@ world::Position Host::find_position_beside_players() const {
         const float length = std::hypot(offset.x, offset.z);
         const world::Position at = world::add_offset(middle, offset);
         return is_clear_of_players(world::add_offset(first.feet, offset)) &&
-               simulation_->measure_clear_distance(first_id, middle, offset,
-                                                   sim::kCharacterRadius) >= length - 0.01F &&
-               simulation_->measure_ground_below(first_id, at, kMiddle + kMaxDrop);
+               simulation_->measure_clear_distance(player, middle, offset, sim::kCharacterRadius) >=
+                   length - 0.01F &&
+               simulation_->measure_ground_below(player, at, kMiddle + kMaxDrop);
     };
     for (int ring = 1; ring <= kMostRings; ++ring) {
         const float distance = kApart * static_cast<float>(ring);
@@ -913,43 +886,14 @@ world::Position Host::find_position_beside_players() const {
 }
 
 void Host::choose_start(places::Player& player) {
-    if (!planner_ || !world_ || !level_.land) {
+    if (!planner_) {
         return;
     }
-    if (!players_.empty()) {
-        // The planner adds more to do nearby later on.
-        player.start = find_position_beside_players();
-        return;
-    }
-    // Not in players_ until the start is settled, so that they do not count as having seen
-    // what is placed.
-    const std::optional<world::Cell> preferred = world_->start;
-    for (int attempt = 0; attempt < kMaxStartAttempts; ++attempt) {
-        const world::Cell from =
-            preferred.value_or(choose_start_cell(*level_.land->map, player.number.value, attempt));
-        const std::int32_t ground =
-            land::get_ground_height(*level_.land, world::make_position({from.x, 0, from.z}));
-        player.start = world::make_position(
-            {from.x, world::divide_down(ground, world::kStepsPerCell) + 1, from.z});
-        arriving_player_ = {.saved = &player, .at = player.start, .flying = false};
-        // Another player's places may be there already.
-        const world::Cell margin(kNearbyPlaceDistance, 0, kNearbyPlaceDistance);
-        if (planner_->run_turns_for(player.number) > 0 || preferred ||
-            !world_->places->get_areas(from - margin, from + margin).empty()) {
-            break;
-        }
-        logging::log_info(
-            kLog,
-            "nothing could be placed for player {} at {:.3f} km east, {:.3f} km south; "
-            "trying somewhere else",
-            player.number, from.x / (1000.0 * world::kCellsPerMetre),
-            from.z / (1000.0 * world::kCellsPerMetre));
-    }
-    // Nobody can see them appear.
+    player.start = planner_->find_start(player.number.value);
+    // Nobody is there to see them appear.
     while (!coming_places_.empty()) {
         finish_place(coming_places_.begin()->first);
     }
-    arriving_player_.reset();
 }
 
 void Host::remove_player(session::ClientId client, Seat seat) {
@@ -1049,38 +993,6 @@ void Host::save(Trails trails, const ActivePlayer* leaving) {
         }
     }
     world_->store->write(std::move(batch));
-}
-
-// The object of a place sends these when a character goes in or out.
-void Host::handle_rule_messages() {
-    for (const sim::Message& message : simulation_->get_objects().get_world_messages()) {
-        if (message.name != "place_entered" && message.name != "place_finished") {
-            continue;
-        }
-        ActivePlayer* active = find_named_player(message, "character");
-        if (active == nullptr || !world_) {
-            continue;
-        }
-        const bool leaving = message.name == "place_finished";
-        if (leaving ? places::add_finished_place(active->player, message.from)
-                    : places::add_entered_place(active->player, message.from)) {
-            logging::log_debug(kLog, "player {} has {} place {}", active->player.number,
-                               leaving ? "left" : "entered", message.from);
-        }
-    }
-}
-
-Host::ActivePlayer* Host::find_named_player(const sim::Message& message, std::string_view name) {
-    const sim::Value* value = sim::find_value(message.values, name);
-    const auto* character = std::get_if<sim::ObjectId>(value);
-    if (character == nullptr) {
-        return nullptr;
-    }
-    const auto found =
-        std::ranges::find_if(players_, [&](const std::unique_ptr<ActivePlayer>& each) {
-            return each->character == *character;
-        });
-    return found != players_.end() ? found->get() : nullptr;
 }
 
 void Host::update_trail(ActivePlayer& active) {

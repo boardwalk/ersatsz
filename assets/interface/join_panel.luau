@@ -33,15 +33,6 @@ local called = ""
 
 local window: ui.Window
 
-local function format_played_time(seconds: number): string
-    if seconds < 60 then
-        return `{seconds} s`
-    elseif seconds < 3600 then
-        return `{seconds // 60} min`
-    end
-    return `{seconds // 3600} h {seconds % 3600 // 60} min`
-end
-
 local function cancel_joining()
     host.request({ what = "stay_out" })
 end
@@ -154,11 +145,10 @@ end
 local function make_characters_page(): { ui.Node }
     local rows: ui.ListProps = { max_height = 200 }
     for _, character in current.characters do
-        local about = `{character.done} {if character.done == 1 then "dungeon" else "dungeons"} done, played {format_played_time(character.played)}`
         table.insert(
             rows,
             ui.button({
-                if character.playing then `{character.name}: being played` else `{character.name}: {about}`,
+                if character.playing then `{character.name}: being played` else character.name,
                 key = character.number,
                 width = 300,
                 disabled = current.busy or character.playing,

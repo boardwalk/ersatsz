@@ -222,7 +222,7 @@ private:
     void send_to_partition(PartitionMessage message);
     void send_all_to_partitions(std::vector<PartitionMessage> messages);
     void choose_start(places::Player& player);
-    [[nodiscard]] world::Position find_position_beside_players() const;
+    [[nodiscard]] world::Position find_free_beside(sim::CharacterId player) const;
     void remove_player(session::ClientId client, Seat seat);
     [[nodiscard]] world::Position get_feet(const ActivePlayer& active) const;
     [[nodiscard]] bool is_clear_of_players(const world::Position& at) const;
@@ -275,9 +275,6 @@ private:
     void send_places();
     void send_places_to(session::ClientId client, ClientPlaces& told);
     void update_ground(const std::vector<world::Area>& changed);
-    void handle_rule_messages();
-    [[nodiscard]] ActivePlayer* find_named_player(const sim::Message& message,
-                                                  std::string_view name);
     void update_trail(ActivePlayer& active);
 
     // The land has a hole at each place.
@@ -341,8 +338,6 @@ private:
     std::unique_ptr<sim::Simulation> simulation_;
     // In the order they joined.
     std::vector<std::unique_ptr<ActivePlayer>> players_;
-    // Whom the planner makes a start for, before they are in the world.
-    std::optional<Planner::Player> arriving_player_;
     // Those who are saved or were here before, and are not playing.
     std::map<sim::CharacterId, places::Player> absent_players_;
     std::uint64_t highest_saved_number_ = 0;

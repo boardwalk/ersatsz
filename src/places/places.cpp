@@ -459,40 +459,10 @@ std::vector<world::Area> Places::get_areas(world::Cell low, world::Cell high) {
     return areas;
 }
 
-namespace {
-
-bool has_place(const std::vector<sim::ObjectId>& places, sim::ObjectId place) {
-    return std::ranges::find(places, place) != places.end();
-}
-
-} // namespace
-
-bool add_entered_place(Player& player, sim::ObjectId place) {
-    if (has_place(player.places_entered, place)) {
-        return false;
-    }
-    player.places_entered.push_back(place);
-    return true;
-}
-
-bool add_finished_place(Player& player, sim::ObjectId place) {
-    static_cast<void>(add_entered_place(player, place));
-    if (has_place(player.places_finished, place)) {
-        return false;
-    }
-    player.places_finished.push_back(place);
-    return true;
-}
-
 bool is_valid(const Player& player) {
-    return !has_place(player.places_entered, {}) &&
-           std::ranges::all_of(
-               player.places_finished,
-               [&](sim::ObjectId place) { return has_place(player.places_entered, place); }) &&
-           std::ranges::all_of(player.trail.stays, [&](const Stay& stay) {
-               return stay.arrival_seconds + std::uint64_t{stay.seconds} <=
-                      player.trail.seconds_played;
-           });
+    return std::ranges::all_of(player.trail.stays, [&](const Stay& stay) {
+        return stay.arrival_seconds + std::uint64_t{stay.seconds} <= player.trail.seconds_played;
+    });
 }
 
 } // namespace places

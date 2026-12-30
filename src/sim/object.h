@@ -112,8 +112,6 @@ public:
     virtual void destroy(ObjectId id) = 0;
 
     virtual void send_message(ObjectId to, std::string name, Values values) = 0;
-
-    virtual void send_to_world(std::string name, Values values) = 0;
 };
 
 // A box. `middle` is from the object's position. With a body, x is the way it faces.

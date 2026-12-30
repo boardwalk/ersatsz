@@ -59,8 +59,6 @@ template <typename Fields> void describe(Fields& fields, Recipe& recipe) {
 template <typename Fields> void describe(Fields& fields, CharacterInfo& character) {
     fields("number", character.number);
     fields("name", character.name);
-    fields("places_finished", character.places_finished);
-    fields("seconds_played", character.seconds_played);
     fields("in_use", character.in_use);
 }
 

@@ -58,8 +58,6 @@ template <typename Fields> void describe(Fields& fields, Player& player) {
     fields("number", player.number);
     fields("name", player.name);
     fields("start", player.start);
-    fields("places_entered", player.places_entered);
-    fields("places_finished", player.places_finished);
     fields("seconds_played", player.trail.seconds_played);
 }
 

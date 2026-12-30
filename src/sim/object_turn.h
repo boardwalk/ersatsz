@@ -222,12 +222,6 @@ public:
         });
     }
 
-    void send_to_world(std::string name, Values values) override {
-        get_changes().emplace_back(WorldMessage{
-            .message = {.from = self_, .name = std::move(name), .values = std::move(values)},
-        });
-    }
-
 private:
     // The turn's own body, or null if it has none. A used object gets none: its body
     // may be in a partition that another thread is working in.

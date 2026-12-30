@@ -1,14 +1,16 @@
 -- A dungeon under the land, with its tower and the way down. Its ground depends only on
 -- where the object is, its plan, its seed and the ground that it claims, so every machine
 -- makes the same from them. The object lies on the ground, at the corner of its claim. It
--- tells the host when a character goes in, and when one leaves by the exit.
+-- tells characters when they go in.
 
 local grounds = require("@dungeon")
 local kinds = require("@game/dungeon/kinds")
 local levels = require("@game/dungeon/level")
 local outsides = require("@game/dungeon/outside")
 local rooms = require("@game/dungeon/rooms")
+local id_lists = require("@game/kinds/shared/id_lists")
 local timing = require("@game/kinds/shared/timing")
+local visits = require("@game/kinds/shared/visits")
 local types = require("@sim")
 
 type Dungeon = {
@@ -17,16 +19,13 @@ type Dungeon = {
     seed: number,
     -- The size of the ground that nothing else may use, in metres.
     claim: vector,
-    -- From `get_outside`: the lowest corner of its rooms and the exit, both from here,
-    -- and the size of the rooms.
+    -- From `get_outside`: the lowest corner of its rooms from here, and their size.
     inside_from: vector,
     inside_size: vector,
-    exit: vector,
-    -- The ids of the characters inside last turn, separated by commas.
+    -- The characters inside last turn (shared/id_lists.luau).
     characters_inside: string?,
 }
 
-local EXIT_RADIUS = 3 -- metres, seen from above
 -- It looks for characters this often. One that runs gets 2 m further in between.
 local LOOKS_A_SECOND = 5
 
@@ -37,10 +36,6 @@ local function is_inside(offset: vector, size: vector): boolean
         and offset.y < size.y
         and offset.z >= 0
         and offset.z < size.z
-end
-
-local function is_listed(list: string?, id: string): boolean
-    return list ~= nil and string.find("," .. list .. ",", "," .. id .. ",", 1, true) ~= nil
 end
 
 local function find_plan(name: string): kinds.Kind
@@ -95,31 +90,23 @@ local dungeon: types.Kind<Dungeon> & grounds.Ground = {
         -- The host says so when the ground was made again, in case it is not as it was.
         for _, message in sim:get_messages(self) do
             if message.what == "place_made" then
-                self.inside_from, self.inside_size, self.exit =
-                    message.inside_from, message.inside_size, message.exit
+                self.inside_from, self.inside_size = message.inside_from, message.inside_size
             end
         end
         if not timing.is_time_for(sim, LOOKS_A_SECOND) then
             return
         end
-        local from, size, exit = self.inside_from, self.inside_size, self.exit
+        local from, size = self.inside_from, self.inside_size
         local before = self.characters_inside
         local inside: string? = nil
-        -- Far enough to see everyone in the dungeon and at its exit.
-        local reach = math.max(vector.magnitude(from + size), vector.magnitude(exit) + EXIT_RADIUS)
-        for _, other in sim:find_near(self, reach) do
+        -- Far enough to see everyone in the dungeon.
+        for _, other in sim:find_near(self, vector.magnitude(from + size)) do
             if other.kind == "character" then
                 local offset = sim:get_offset(self, other)
-                local id = tostring(other)
                 if is_inside(offset - from, size) then
-                    inside = if inside then inside .. "," .. id else id
-                    if not is_listed(before, id) then
-                        sim:send_to_world("place_entered", { character = other })
-                    end
-                elseif is_listed(before, id) then
-                    local from_exit = offset - exit
-                    if math.sqrt(from_exit.x * from_exit.x + from_exit.z * from_exit.z) <= EXIT_RADIUS then
-                        sim:send_to_world("place_finished", { character = other })
+                    inside = id_lists.add(inside, other)
+                    if not id_lists.has_object(before, other) then
+                        visits.tell_entered(sim, other)
                     end
                 end
             end

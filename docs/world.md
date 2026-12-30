@@ -53,6 +53,15 @@ A portal is an upright doorway in the air, 2 m wide and 3 m high. Whatever goes 
 - A place is seen from 50 times the height that its script claims, up to 4 km: 2.1 km for a dungeon's tower. Within 256 m a client gets all of it.
 - Places are loaded when someone comes near or when they are asked for by id. Opening a world loads none. A loaded place has only its `Placement` until its dungeon is needed (see [dungeons.md](dungeons.md)).
 
+## The planner
+
+`assets/planner.luau` decides what is placed near players, and where new players start. Only the host runs it, and it keeps nothing between turns. `assets/types/planner.luau` lists what it can use.
+
+- `step` is a player's turn, about once a second. It can search the land for spots, ask if one can be walked to, and place an object there that brings its ground.
+- `start` returns where a new player starts. The host waits for it, and what it places is there at once. The engine has no opinion on where that should be: it offers positions on the map, the height of the ground, a free position beside another player, random numbers, and what `--start` says.
+- It reads objects as the scripts of kinds do, but cannot change them. `player.character` is the player's character, and `place.object` the object that brought a place. An object has values only while it is awake, as a character always is.
+- **Progress is kept on the character.** A dungeon sends the character a message when it goes in, and `assets/kinds/shared/visits.luau` keeps a list of them as a value of the character, which the planner reads. The engine knows nothing about it.
+
 ## Trails
 
 - A player's trail is a list of stays. A new stay starts when their feet are more than 20 m from where the last one started. Which way they looked is not recorded, so they count as having looked in every direction.

@@ -42,9 +42,7 @@ namespace {
 // A world for a planner, with one player who stands still.
 class Stood final : public game::Planner::WorldAccess {
 public:
-    Stood(const world::Land& land, const world::Position& at) : land_(land), at_(at) {
-        player_.number = {1};
-    }
+    Stood(const world::Land& land, const world::Position& at) : land_(land), at_(at) {}
 
     [[nodiscard]] const world::Land& get_land() const override {
         return land_;
@@ -55,11 +53,19 @@ public:
     [[nodiscard]] std::vector<sim::CharacterId> get_players() const override {
         return {sim::CharacterId{1}};
     }
-    [[nodiscard]] std::optional<game::Planner::Player>
-    find_player(sim::CharacterId number) const override {
-        return number == sim::CharacterId{1}
-                   ? std::optional(game::Planner::Player{.saved = &player_, .at = at_})
-                   : std::nullopt;
+    [[nodiscard]] std::optional<world::Position>
+    find_position(sim::CharacterId player) const override {
+        return player == sim::CharacterId{1} ? std::optional(at_) : std::nullopt;
+    }
+    [[nodiscard]] sim::Value read_object(sim::ObjectId /*object*/,
+                                         std::string_view /*name*/) const override {
+        return {};
+    }
+    [[nodiscard]] world::Position find_free_beside(sim::CharacterId /*player*/) const override {
+        return at_;
+    }
+    [[nodiscard]] std::optional<world::Position> get_given_start() const override {
+        return at_;
     }
     [[nodiscard]] places::Viewpoints find_remembered(world::Cell /*near*/,
                                                      std::int32_t /*reach*/) const override {
@@ -79,7 +85,6 @@ private:
     const world::Land& land_;
     places::Places places_;
     sim::ObjectId next_id_;
-    places::Player player_;
     world::Position at_;
 };
 
@@ -88,23 +93,26 @@ private:
 void check_planner(const std::shared_ptr<const land::MapLand>& map) {
     const world::Level level = make_land_level(map);
     const world::Land land = make_land(map);
-    const auto script = [](std::string_view step) {
+    // Runs the same code for a turn and for a start.
+    const auto script = [](std::string_view code) {
         script::Scripts scripts = *check::get_scripts();
         scripts["planner"] =
-            std::format("return {{ step = function(player, world)\n{}\nend }}", step);
+            std::format("local function run(world)\n{}\nend\n"
+                        "return {{ step = function(_, world) run(world) end, start = run }}",
+                        code);
         return std::make_shared<const script::Scripts>(std::move(scripts));
     };
     // Tries every spot twice. Most overlap a place that has just been placed.
     Stood greedy(land, level.start);
     game::Planner all(greedy, script(R"(
-        local before = #world:find_near(player.at, 800)
-        for _, spot in world:find("tower", { "hall" }, player.at, 400, 550) do
+        local at = world:get_given_start()
+        for _, spot in world:find("tower", { "hall" }, at, 400, 550) do
             assert(not (world:place(spot) and world:place(spot)))
         end
-        assert(#world:find_near(player.at, 800) >= before)
+        return at
     )"),
                       check::get_dungeons());
-    const int placed = all.run_turns_for({1});
+    static_cast<void>(all.find_start(1));
     bool apart = true;
     for (const auto& [number, one] : greedy.get_places().get_places()) {
         const world::Area& area = one.placement.area;
@@ -112,14 +120,13 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map) {
         apart =
             apart && greedy.get_places().find_in_area(world::make_cell(area.low), high).size() == 1;
     }
-    expect(placed > 2 &&
-               greedy.get_places().get_places().size() == static_cast<std::size_t>(placed) && apart,
+    expect(greedy.get_places().get_places().size() > 2 && apart,
            "a planner places nothing where something was placed after it searched");
 
     // The player leaves during the search.
     Stood leaving(land, level.start);
     game::Planner left(leaving, script(R"(
-        world:place(world:find("tower", { "hall" }, player.at, 400, 550)[1])
+        world:place(world:find("tower", { "hall" }, world:get_given_start(), 400, 550)[1])
     )"),
                        check::get_dungeons());
     left.run_tick();
@@ -146,8 +153,8 @@ void check_saved_places(game::WorldState again, const Placements& placements) {
     expect(are_same && listed.size() == placements.size(), "the places of a world are saved");
 }
 
-// Progress comes from the object that stands for a place, which sees a player go
-// in and come out. Returns the places.
+// Progress comes from the object that stands for a place, which sees a player go in.
+// Returns the places.
 Placements check_player_progress(const std::shared_ptr<const land::MapLand>& map,
                                  const std::filesystem::path& keep) {
     std::optional<game::WorldState> opened = game::open_world(keep);
@@ -172,10 +179,6 @@ Placements check_player_progress(const std::shared_ptr<const land::MapLand>& map
         told(send_request(host, game::MoveCharacter{.seat = {1}, .feet = feet}));
         ticks(3);
     };
-    const auto done = [&] {
-        const std::vector<game::CharacterInfo> all = request_characters(host, {1});
-        return all.size() == 1 ? all.front().places_finished : std::size_t{99};
-    };
     if (log_in(host, {1}, "ann")) {
         told(send_request(host, game::Join{.seat = {1}, .character = {}, .name = "Ann"}));
     }
@@ -193,9 +196,7 @@ Placements check_player_progress(const std::shared_ptr<const land::MapLand>& map
     put(way_out(first));
     put(way_out(second));
     ticks(90);
-    expect(places.size() == 2 && done() == 0,
-           "a player who reaches a way out from outside has not finished the place, and two "
-           "unfinished places are enough");
+    expect(places.size() == 2, "two places that a player has not entered are enough");
     put(get_place_inside(land, second));
     // Just inside the second dungeon. The search for another place runs on other
     // threads, so wait for it.
@@ -204,15 +205,12 @@ Placements check_player_progress(const std::shared_ptr<const land::MapLand>& map
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         ticks(1);
     }
-    expect(places.size() == 3 && done() == 0 && follower.is_in_step(host),
+    expect(places.size() == 3 && follower.is_in_step(host),
            "entering either dungeon makes the planner place another place");
     const bool was_early = std::ranges::any_of(follower.announced_at, [&](const auto& each) {
         return !at_first.contains(each.first) && follower.ticks - each.second >= 55;
     });
     expect(was_early, "a client is told of a new place a second before it is there");
-    put(way_out(second));
-    expect(done() == 1 && follower.is_in_step(host),
-           "leaving through the way out finishes the place, in any order");
     return places;
 }
 

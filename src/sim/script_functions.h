@@ -23,12 +23,15 @@ struct ScriptFunction {
 // Scripts hold an object as its id, stored in a pointer that is never
 // followed.
 void push_object(lua_State* L, ObjectId id);
+[[nodiscard]] ObjectId get_object(lua_State* L, int index);
 
 void push_value(lua_State* L, const Value& value);
 
 // Makes `object.NAME` read and set an object's values. Call before
 // luaL_sandbox.
 void add_object_fields(lua_State* L);
+// Only makes them readable, with `read` as the metatable's __index.
+void add_object_fields(lua_State* L, lua_CFunction read);
 
 // Sets the turn that the functions act for, and returns the one before.
 Turn* replace_turn(lua_State* L, Turn* turn);

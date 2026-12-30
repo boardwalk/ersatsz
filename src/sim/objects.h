@@ -159,11 +159,6 @@ public:
     void drop_column(world::Sector column);
     void add_column_to_hash(StateHasher& hasher, world::Sector column) const;
 
-    // Sent by scripts in the last tick, in order, for the host to handle.
-    [[nodiscard]] const std::vector<Message>& get_world_messages() const {
-        return world_messages_;
-    }
-
     [[nodiscard]] const std::vector<std::pair<world::Sector, world::Sector>>&
     // Pairs of columns that messages went between in the last tick.
     get_crossings() const {
@@ -216,6 +211,7 @@ public:
     [[nodiscard]] std::vector<ObjectInfo> get_held_objects(ObjectId holder) const;
     [[nodiscard]] const Value* get_value(ObjectId id, std::string_view name) const;
     [[nodiscard]] const Values* get_values(ObjectId id) const;
+    [[nodiscard]] Value read_value(ObjectId id, std::string_view name) const;
 
     [[nodiscard]] ObjectsState save() const;
     // The rest, when every column is asleep: ids, and messages to partitions.
@@ -256,10 +252,7 @@ private:
     struct Destroy {
         ObjectId id;
     };
-    struct WorldMessage {
-        Message message;
-    };
-    using Request = std::variant<SetValue, Give, Destroy, Object, ObjectMessage, WorldMessage>;
+    using Request = std::variant<SetValue, Give, Destroy, Object, ObjectMessage>;
     using Requests = std::vector<Request>;
     // The changes that one turn asked for, in order.
     struct TurnRequests {
@@ -335,7 +328,6 @@ private:
     std::map<ObjectId, Controls> controls_;
     Bodies* bodies_ = nullptr;
     std::vector<std::pair<world::Sector, world::Sector>> crossings_;
-    std::vector<Message> world_messages_;
 };
 
 } // namespace sim

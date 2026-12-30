@@ -151,15 +151,8 @@ struct Player {
     sim::CharacterId number;
     std::string name;
     world::Position start;
-    // Each once, in the order of the first visit.
-    std::vector<sim::ObjectId> places_entered;
-    std::vector<sim::ObjectId> places_finished;
     Trail trail;
 };
-
-// These two return false if the place was already there.
-bool add_entered_place(Player& player, sim::ObjectId place);
-bool add_finished_place(Player& player, sim::ObjectId place);
 
 // Checks a player that was loaded.
 [[nodiscard]] bool is_valid(const Player& player);

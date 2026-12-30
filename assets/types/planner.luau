@@ -3,12 +3,19 @@
 -- `ersatsz-luaucheck --write` generates this file from src/game/planner.cpp,
 -- so make changes there.
 
+local types = require("@sim")
+
 -- A position in the world. Scripts can pass it on but not look inside: the
 -- field does not exist, and only keeps other tables from being accepted.
-export type Position = { read __position: true }
+export type Position = types.Position
+
+-- An object, as the scripts of kinds see others. It only has values while it is awake.
+export type Object = types.Object
 
 -- A place that is in the world.
 export type Place = {
+    -- The object that brought it.
+    read object: Object,
     -- The plan of its dungeon.
     read plan: string,
     -- The middle of the place.
@@ -34,16 +41,12 @@ export type Spot = {
     read uneven: number,
 }
 
--- The player whose turn it is. Fields give their current values, which can
--- change while a turn waits.
+-- Fields give their current values, which can change while a turn waits.
 export type Player = {
     read at: Position,
-    -- Only admins can fly.
-    read flying: boolean,
+    read character: Object,
     -- The place that the player is inside, if any.
     read inside: Place?,
-    -- Returns true if the player has ever entered the place.
-    read has_entered: (self: Player, place: Place) -> boolean,
 }
 
 export type World = {
@@ -59,6 +62,18 @@ export type World = {
     -- Makes the object that the spot was found for, which brings its ground. Returns nil if the
     -- ground is unsuitable or something else has been placed there since.
     read place: (self: World, spot: Spot) -> Place?,
+    -- Returns everyone who is in the world, longest first.
+    read get_players: (self: World) -> { Player },
+    -- Returns the nearest free position to a player that one can walk to from there.
+    read find_free_beside: (self: World, player: Player) -> Position,
+    -- Returns where new players start if the program was told, with --start.
+    read get_given_start: (self: World) -> Position?,
+    -- Returns a position on the ground, in metres from the middle of the map.
+    read get_land_position: (self: World, east: number, south: number) -> Position,
+    -- Returns the height of the ground in metres above the sea.
+    read get_height: (self: World, at: Position) -> number,
+    -- Returns a random whole number, including both ends.
+    read choose_number: (self: World, least: number, most: number) -> number,
 }
 
 -- The script returns one of these.
@@ -66,6 +81,9 @@ export type Planner = {
     -- Runs a player's turn. Returns the seconds until their next one, which
     -- is 1 if omitted.
     step: (player: Player, world: World) -> number?,
+    -- Returns where a new player starts, who is not in the world yet. Everyone waits for
+    -- this, and what it places is there at once.
+    start: (world: World) -> Position,
 }
 
 return nil

@@ -67,6 +67,11 @@ void push_value(lua_State* L, const Value& value) {
     std::visit(ValuePusher{L}, value);
 }
 
+ObjectId get_object(lua_State* L, int index) {
+    luaL_checktype(L, index, LUA_TLIGHTUSERDATA);
+    return {reinterpret_cast<std::uintptr_t>(lua_tolightuserdata(L, index))};
+}
+
 namespace {
 
 Turn& get_turn(lua_State* L) {
@@ -104,11 +109,6 @@ float get_radius(lua_State* L, int index) {
         luaL_error(L, "a radius must be above 0");
     }
     return radius;
-}
-
-ObjectId get_object(lua_State* L, int index) {
-    luaL_checktype(L, index, LUA_TLIGHTUSERDATA);
-    return {reinterpret_cast<std::uintptr_t>(lua_tolightuserdata(L, index))};
 }
 
 Value get_value(lua_State* L, int index) {
@@ -511,14 +511,6 @@ int send_message(lua_State* L) {
     return 0;
 }
 
-// sim:send_to_world(what, with)
-int send_to_world(lua_State* L) {
-    Turn& turn = get_turn(L);
-    std::string name = luaL_checkstring(L, 2);
-    turn.send_to_world(std::move(name), get_values(L, 3));
-    return 0;
-}
-
 // The object would be lost.
 void check_holder(lua_State* L, const Turn& turn, ObjectId id, const Destination& destination) {
     const auto* holder = std::get_if<ObjectId>(&destination);
@@ -561,7 +553,7 @@ int destroy_object(lua_State* L) {
     return 0;
 }
 
-constexpr std::array<ScriptFunction, 34> kFunctions = {
+constexpr std::array<ScriptFunction, 33> kFunctions = {
     ScriptFunction{
         .name = "find_near",
         .function = find_near,
@@ -773,12 +765,6 @@ constexpr std::array<ScriptFunction, 34> kFunctions = {
                  "This is how to change something about another object.",
     },
     ScriptFunction{
-        .name = "send_to_world",
-        .function = send_to_world,
-        .type = "(self: Sim, what: string, with: Values?) -> ()",
-        .about = "Sends a message to the host, which reads it after the tick.",
-    },
-    ScriptFunction{
         .name = "make",
         .function = make_object,
         .type = "(self: Sim, kind: string, where: Where, carrying: Values?) -> Object?",
@@ -806,13 +792,22 @@ std::span<const ScriptFunction> get_script_functions() {
 }
 
 void add_object_fields(lua_State* L) {
+    add_object_fields(L, read_object_field);
+    lua_pushlightuserdata(L, nullptr);
+    lua_getmetatable(L, -1);
+    lua_setreadonly(L, -1, 0);
+    lua_pushcfunction(L, write_object_field, "newindex");
+    lua_setfield(L, -2, "__newindex");
+    lua_setreadonly(L, -1, 1);
+    lua_pop(L, 2);
+}
+
+void add_object_fields(lua_State* L, lua_CFunction read) {
     // All light userdata share one metatable.
     lua_pushlightuserdata(L, nullptr);
     lua_createtable(L, 0, 3);
-    lua_pushcfunction(L, read_object_field, "index");
+    lua_pushcfunction(L, read, "index");
     lua_setfield(L, -2, "__index");
-    lua_pushcfunction(L, write_object_field, "newindex");
-    lua_setfield(L, -2, "__newindex");
     lua_pushcfunction(L, format_object, "tostring");
     lua_setfield(L, -2, "__tostring");
     lua_setreadonly(L, -1, 1);

@@ -175,8 +175,6 @@ void Joining::fill_facts(interface::Facts& facts) const {
         joining.characters.push_back({
             .number = character.number.value,
             .name = character.name,
-            .done = character.places_finished,
-            .played = character.seconds_played,
             .playing = character.in_use,
         });
     }

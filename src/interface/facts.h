@@ -13,20 +13,15 @@
 // types are generated from here, so new fields need nothing else.
 namespace interface {
 
-// `done` counts the places it has completed, and `played` is in seconds.
 struct Character {
     static constexpr std::string_view kType = "Character";
     std::uint64_t number = 0;
     std::string name;
-    std::uint64_t done = 0;
-    std::uint64_t played = 0;
     bool playing = false;
 };
 template <typename Fields> void describe(Fields& fields, Character& character) {
     fields("number", character.number);
     fields("name", character.name);
-    fields("done", character.done);
-    fields("played", character.played);
     fields("playing", character.playing);
 }
 

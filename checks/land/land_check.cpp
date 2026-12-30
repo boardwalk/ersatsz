@@ -1,4 +1,5 @@
 #include "land_check.h"
+#include "common/maps.h"
 #include "common/scripts.h"
 
 #include "game/host.h"
@@ -418,7 +419,7 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     }
     const auto map = std::make_shared<const land::MapLand>(std::move(*read));
     std::optional<game::WorldState> opened = game::open_world(std::nullopt, start);
-    world::Level level = land::make_map_level(map, start.value_or(game::kWorldStart),
+    world::Level level = land::make_map_level(map, start.value_or(check::kLandStart),
                                               game::kLandReach, block, levels);
     if (!opened || !level.land) {
         return false;

@@ -211,8 +211,6 @@ export type Sim = {
     -- Sends a message to another object, for its next turn. It may never be read.
     -- This is how to change something about another object.
     read send: (self: Sim, to: Handle, what: string, with: Values?) -> (),
-    -- Sends a message to the host, which reads it after the tick.
-    read send_to_world: (self: Sim, what: string, with: Values?) -> (),
     -- Creates an object, which exists from the next tick. Returns nil if the kind
     -- does not exist.
     read make: (self: Sim, kind: string, where: Where, carrying: Values?) -> Object?,

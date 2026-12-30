@@ -1655,12 +1655,6 @@ void check_places() {
                 .empty(),
         "a search over a square finds exactly what is placed there");
 
-    expect(places::add_entered_place(player, {2}) && !places::add_entered_place(player, {2}) &&
-               places::add_finished_place(player, {1}) &&
-               !places::add_finished_place(player, {1}) &&
-               player.places_entered == std::vector<sim::ObjectId>{{2}, {1}} &&
-               player.places_finished == std::vector<sim::ObjectId>{sim::ObjectId{1}},
-           "entering a place counts as visiting it, and so does finishing it");
     places::add_to_trail(player.trail, first.outside.entrance);
     places::add_to_trail(player.trail, first.outside.entrance);
 
@@ -1707,8 +1701,6 @@ void check_saving(const places::Places& places, places::Player player) {
     expect(!places::read_stays(numbers, damaged) && !places::read_stays({1, 2, 3}, damaged),
            "a damaged trail is refused");
     expect(again && again->number == sim::CharacterId{7} &&
-               again->places_entered == player.places_entered &&
-               again->places_finished == player.places_finished &&
                again->trail.seconds_played == player.trail.seconds_played &&
                again->trail.stays.size() == player.trail.stays.size() &&
                !player.trail.stays.empty() &&
@@ -1716,13 +1708,10 @@ void check_saving(const places::Places& places, places::Player player) {
                again->trail.stays.back().seconds == player.trail.stays.back().seconds &&
                places::is_valid(*again) && record::make_value(*again) == record::make_value(player),
            "a saved player is read back, with the trail");
-    places::Player unsound = player;
-    unsound.places_finished.push_back({3});
     places::Player overlong = player;
     overlong.trail.stays.back().seconds = overlong.trail.seconds_played + 1;
-    expect(!places::is_valid(unsound) && !places::is_valid(overlong),
-           "a player that finished a place without entering it, or stayed longer than the time "
-           "played, is invalid");
+    expect(!places::is_valid(overlong),
+           "a player that stayed longer than the time played is invalid");
 }
 
 } // namespace

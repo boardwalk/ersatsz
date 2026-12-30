@@ -5,6 +5,7 @@
 #include "lua.h"
 #include "lualib.h"
 #include "script/machine.h"
+#include "sim/script_functions.h"
 
 #include <algorithm>
 #include <array>
@@ -107,29 +108,32 @@ struct Planner::ScriptApi {
         return *static_cast<Planner*>(lua_callbacks(L)->userdata);
     }
 
-    static Player get_player(lua_State* L, int index) {
-        const sim::CharacterId number =
-            get_value<sim::CharacterId>(L, index, kPlayerTag, "a player");
-        const std::optional<Player> player = get_planner(L).access_.find_player(number);
-        if (!player) {
-            luaL_error(L, "the player has left");
+    // object.NAME
+    static int read_object_field(lua_State* L) {
+        const sim::Value value =
+            get_planner(L).access_.read_object(sim::get_object(L, 1), luaL_checkstring(L, 2));
+        if (const auto* position = std::get_if<world::Position>(&value)) {
+            push_position(L, *position);
+        } else {
+            sim::push_value(L, value);
         }
-        return *player;
+        return 1;
     }
 
     static int get_player_field(lua_State* L) {
+        const auto player = get_value<sim::CharacterId>(L, 1, kPlayerTag, "a player");
         const std::string_view name = luaL_checkstring(L, 2);
-        if (name == "has_entered") {
-            lua_pushcfunction(L, check_has_entered, "has_entered");
-            return 1;
+        const std::optional<world::Position> position =
+            get_planner(L).access_.find_position(player);
+        if (!position) {
+            luaL_error(L, "the player has left");
         }
-        const Player player = get_player(L, 1);
         if (name == "at") {
-            push_position(L, player.at);
-        } else if (name == "flying") {
-            lua_pushboolean(L, player.flying ? 1 : 0);
+            push_position(L, *position);
+        } else if (name == "character") {
+            sim::push_object(L, player);
         } else if (name == "inside") {
-            const world::Cell at = world::get_cell(player.at);
+            const world::Cell at = world::get_cell(*position);
             const Square here = make_square(at, 0);
             const std::vector<const places::KnownPlace*> over =
                 get_planner(L).access_.get_places().find_in_area(here.low, here.high);
@@ -147,14 +151,6 @@ struct Planner::ScriptApi {
         return 1;
     }
 
-    static int check_has_entered(lua_State* L) {
-        const Player player = get_player(L, 1);
-        const auto place = get_value<sim::ObjectId>(L, 2, kPlaceTag, "a place");
-        const std::vector<sim::ObjectId>& been = player.saved->places_entered;
-        lua_pushboolean(L, std::ranges::find(been, place) != been.end() ? 1 : 0);
-        return 1;
-    }
-
     static int get_place_field(lua_State* L) {
         const auto id = get_value<sim::ObjectId>(L, 1, kPlaceTag, "a place");
         const std::string_view name = luaL_checkstring(L, 2);
@@ -163,7 +159,9 @@ struct Planner::ScriptApi {
         if (place == nullptr) {
             luaL_error(L, "the place does not exist any more");
         }
-        if (name == "plan") {
+        if (name == "object") {
+            sim::push_object(L, id);
+        } else if (name == "plan") {
             lua_pushstring(L, place->placement.plan.c_str());
         } else if (name == "at") {
             push_position(L, planner.get_middle(*place));
@@ -254,9 +252,9 @@ struct Planner::ScriptApi {
         std::vector<world::Area> occupied =
             planner.access_.get_places().get_areas(area.low, area.high);
         for (const sim::CharacterId number : planner.access_.get_players()) {
-            if (const std::optional<Player> player = planner.access_.find_player(number)) {
+            if (const auto position = planner.access_.find_position(number)) {
                 // Nothing should appear on top of somebody.
-                const Square around = make_square(world::get_cell(player->at), kPlayerReach);
+                const Square around = make_square(world::get_cell(*position), kPlayerReach);
                 occupied.push_back({
                     .low = get_flat(around.low),
                     .size = get_flat(around.high - around.low),
@@ -327,6 +325,68 @@ struct Planner::ScriptApi {
         return 1;
     }
 
+    static int get_players(lua_State* L) {
+        const std::vector<sim::CharacterId> players = get_planner(L).access_.get_players();
+        lua_createtable(L, static_cast<int>(players.size()), 0);
+        for (const auto& [index, player] : std::views::enumerate(players)) {
+            push(L, kPlayerTag, player);
+            lua_rawseti(L, -2, static_cast<int>(index) + 1);
+        }
+        return 1;
+    }
+
+    static int find_free_beside(lua_State* L) {
+        push_position(L, get_planner(L).access_.find_free_beside(
+                             get_value<sim::CharacterId>(L, 2, kPlayerTag, "a player")));
+        return 1;
+    }
+
+    static int get_given_start(lua_State* L) {
+        if (const auto start = get_planner(L).access_.get_given_start()) {
+            push_position(L, *start);
+        } else {
+            lua_pushnil(L);
+        }
+        return 1;
+    }
+
+    // Stops a position off the world.
+    static std::int32_t get_map_cell(lua_State* L, int index) {
+        constexpr double kFurthest = world::kCellsAround / 2.0;
+        const double cells = luaL_checknumber(L, index) * world::kCellsPerMetre;
+        if (!(std::abs(cells) < kFurthest)) {
+            luaL_error(L, "there is no land that far from the middle of the map");
+        }
+        return static_cast<std::int32_t>(std::lround(cells));
+    }
+
+    static int get_land_position(lua_State* L) {
+        const world::Cell cell(get_map_cell(L, 2), 0, get_map_cell(L, 3));
+        const std::int32_t ground =
+            land::get_ground_height(get_planner(L).access_.get_land(), world::make_position(cell));
+        push_position(L,
+                      world::make_position(
+                          {cell.x, world::divide_down(ground, world::kStepsPerCell) + 1, cell.z}));
+        return 1;
+    }
+
+    static int get_height(lua_State* L) {
+        const std::int32_t ground =
+            land::get_ground_height(get_planner(L).access_.get_land(), get_position_at(L, 2));
+        lua_pushnumber(L, static_cast<double>(ground) / static_cast<double>(world::kStepsPerMetre));
+        return 1;
+    }
+
+    static int choose_number(lua_State* L) {
+        const int least = luaL_checkinteger(L, 2);
+        const int most = luaL_checkinteger(L, 3);
+        if (least > most) {
+            luaL_error(L, "there is no number from %d to %d", least, most);
+        }
+        lua_pushnumber(L, get_planner(L).chance_.choose_between(least, most));
+        return 1;
+    }
+
     // `type` and `about` go into the generated type file.
     struct Function {
         const char* name;
@@ -334,7 +394,7 @@ struct Planner::ScriptApi {
         const char* type;
         std::string_view about;
     };
-    static constexpr std::array<Function, 4> kFunctions = {
+    static constexpr std::array<Function, 10> kFunctions = {
         Function{
             .name = "find_near",
             .function = find_near,
@@ -368,6 +428,43 @@ struct Planner::ScriptApi {
                      "Returns nil if the\n"
                      "ground is unsuitable or something else has been placed there since.",
         },
+        Function{
+            .name = "get_players",
+            .function = get_players,
+            .type = "(self: World) -> { Player }",
+            .about = "Returns everyone who is in the world, longest first.",
+        },
+        Function{
+            .name = "find_free_beside",
+            .function = find_free_beside,
+            .type = "(self: World, player: Player) -> Position",
+            .about = "Returns the nearest free position to a player that one can walk to from "
+                     "there.",
+        },
+        Function{
+            .name = "get_given_start",
+            .function = get_given_start,
+            .type = "(self: World) -> Position?",
+            .about = "Returns where new players start if the program was told, with --start.",
+        },
+        Function{
+            .name = "get_land_position",
+            .function = get_land_position,
+            .type = "(self: World, east: number, south: number) -> Position",
+            .about = "Returns a position on the ground, in metres from the middle of the map.",
+        },
+        Function{
+            .name = "get_height",
+            .function = get_height,
+            .type = "(self: World, at: Position) -> number",
+            .about = "Returns the height of the ground in metres above the sea.",
+        },
+        Function{
+            .name = "choose_number",
+            .function = choose_number,
+            .type = "(self: World, least: number, most: number) -> number",
+            .about = "Returns a random whole number, including both ends.",
+        },
     };
 };
 
@@ -377,12 +474,19 @@ std::string Planner::get_script_types() {
 -- `ersatsz-luaucheck --write` generates this file from src/game/planner.cpp,
 -- so make changes there.
 
+local types = require("@sim")
+
 -- A position in the world. Scripts can pass it on but not look inside: the
 -- field does not exist, and only keeps other tables from being accepted.
-export type Position = { read __position: true }
+export type Position = types.Position
+
+-- An object, as the scripts of kinds see others. It only has values while it is awake.
+export type Object = types.Object
 
 -- A place that is in the world.
 export type Place = {
+    -- The object that brought it.
+    read object: Object,
     -- The plan of its dungeon.
     read plan: string,
     -- The middle of the place.
@@ -408,16 +512,12 @@ export type Spot = {
     read uneven: number,
 }
 
--- The player whose turn it is. Fields give their current values, which can
--- change while a turn waits.
+-- Fields give their current values, which can change while a turn waits.
 export type Player = {
     read at: Position,
-    -- Only admins can fly.
-    read flying: boolean,
+    read character: Object,
     -- The place that the player is inside, if any.
     read inside: Place?,
-    -- Returns true if the player has ever entered the place.
-    read has_entered: (self: Player, place: Place) -> boolean,
 }
 
 export type World = {
@@ -443,6 +543,9 @@ export type Planner = {
     -- Runs a player's turn. Returns the seconds until their next one, which
     -- is 1 if omitted.
     step: (player: Player, world: World) -> number?,
+    -- Returns where a new player starts, who is not in the world yet. Everyone waits for
+    -- this, and what it places is there at once.
+    start: (world: World) -> Position,
 }
 
 return nil
@@ -455,7 +558,7 @@ Planner::Planner(WorldAccess& access, script::SharedScripts scripts,
     : access_(access), dungeons_(std::move(dungeons)),
       machine_(std::make_unique<script::Machine>(
           kLog, std::make_shared<const script::CompiledScripts>(std::move(scripts)),
-          std::vector<std::string>{"@planner"})) {
+          std::vector<std::string>{"@planner", "@sim"})) {
     load_script();
 }
 
@@ -490,15 +593,13 @@ std::optional<sim::ObjectId> Planner::fill_spot(SpotState& held) {
     const sim::ObjectId id = access_.add_place(placement, *held.outside);
     logging::log_info(kLog, "placed the {} {} with the plan {}, on ground in view for {:.0f} s",
                       placement.kind, id, placement.plan, held.spot.noticed_seconds);
-    if (turn_) {
-        turn_->placed_count += 1;
-    }
     return id;
 }
 
 void Planner::load_script() {
     lua_State* L = machine_->get_state();
     lua_callbacks(L)->userdata = this;
+    sim::add_object_fields(L, ScriptApi::read_object_field);
     lua_setuserdatadtor(L, kSpotTag, [](lua_State* /*L*/, void* spot) {
         static_cast<std::shared_ptr<SpotState>*>(spot)->~shared_ptr();
     });
@@ -527,31 +628,40 @@ void Planner::load_script() {
     lua_pop(L, 1);
 
     machine_->run(std::string(kScript));
-    if (lua_istable(L, -1)) {
-        lua_getfield(L, -1, "step");
+    if (!lua_istable(L, -1)) {
+        machine_->stop("planner.luau does not return a table");
     }
-    if (!lua_isfunction(L, -1)) {
-        machine_->stop("planner.luau does not return a table with a step function");
-    }
-    step_ref_ = lua_ref(L, -1);
+    const auto get_function = [&](const char* name) {
+        lua_getfield(L, -1, name);
+        if (!lua_isfunction(L, -1)) {
+            machine_->stop(std::string("planner.luau has no function ") + name);
+        }
+        const int ref = lua_ref(L, -1);
+        lua_pop(L, 1);
+        return ref;
+    };
+    step_ref_ = get_function("step");
+    start_ref_ = get_function("start");
     lua_settop(L, 0);
 }
 
-void Planner::start_turn(sim::CharacterId player) {
+void Planner::start_turn(int function_ref, std::optional<sim::CharacterId> player) {
     lua_State* thread = lua_newthread(machine_->get_state());
     turn_ = std::make_unique<Turn>(Turn{
-        .player = player,
+        .player = player.value_or(sim::CharacterId()),
         .thread = thread,
         .ref = lua_ref(machine_->get_state(), -1),
         .pending = {},
         .way_target = nullptr,
-        .placed_count = 0,
+        .start = {},
     });
     lua_pop(machine_->get_state(), 1);
-    lua_getref(thread, step_ref_);
-    push(thread, kPlayerTag, player);
+    lua_getref(thread, function_ref);
+    if (player) {
+        push(thread, kPlayerTag, *player);
+    }
     lua_getref(thread, world_ref_);
-    resume(2);
+    resume(player ? 2 : 1);
 }
 
 // Runs the script until it finishes or waits. `values` is how many it has on
@@ -559,6 +669,16 @@ void Planner::start_turn(sim::CharacterId player) {
 void Planner::resume(int values) {
     lua_State* thread = turn_->thread;
     if (!machine_->resume(thread, values)) {
+        return;
+    }
+    if (!turn_->player) {
+        const void* start = lua_touserdatatagged(thread, -1, kPositionTag);
+        if (start == nullptr) {
+            machine_->stop("start in planner.luau must return a position");
+        }
+        turn_->start = *static_cast<const world::Position*>(start);
+        lua_unref(machine_->get_state(), turn_->ref);
+        turn_->thread = nullptr;
         return;
     }
     end_turn(lua_gettop(thread) > 0 && lua_isnumber(thread, -1) != 0 ? lua_tonumber(thread, -1)
@@ -623,7 +743,7 @@ void Planner::run_tick() {
         if (!next) {
             return;
         }
-        start_turn(next->second);
+        start_turn(step_ref_, next->second);
     } else if (is_ready()) {
         continue_turn();
     }
@@ -632,24 +752,20 @@ void Planner::run_tick() {
     }
 }
 
-int Planner::run_turns_for(sim::CharacterId player) {
-    int placed = 0;
-    // Let another player's turn finish first.
-    while (true) {
-        const bool is_own_turn = !turn_ || turn_->player == player;
-        if (!turn_) {
-            start_turn(player);
-        }
-        while (turn_->thread != nullptr) {
-            continue_turn();
-        }
-        const int placed_now = std::exchange(turn_, nullptr)->placed_count;
-        placed += is_own_turn ? placed_now : 0;
-        if (is_own_turn && placed_now == 0) {
-            break;
-        }
+void Planner::finish_turn() {
+    while (turn_ && turn_->thread != nullptr) {
+        continue_turn();
     }
-    return placed;
+}
+
+world::Position Planner::find_start(std::uint64_t seed) {
+    // One turn runs at a time.
+    finish_turn();
+    chance_ = chance::Stream(chance::scramble(seed));
+    start_turn(start_ref_, std::nullopt);
+    finish_turn();
+    const std::unique_ptr<Turn> done = std::exchange(turn_, nullptr);
+    return done->start;
 }
 
 void Planner::remove_player(sim::CharacterId player) {

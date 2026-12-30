@@ -48,8 +48,9 @@ std::unique_ptr<session::Server> create_level_host(const game::Recipe& recipe, b
 }
 
 std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool* already_open) {
+    // Clients make the land around their players, so any middle will do.
     const game::Recipe recipe = game::make_world_recipe(
-        setup.flat, setup.start.value_or(game::kWorldStart), land::kLandBlock, setup.levels);
+        setup.flat, setup.start.value_or(world::Cell()), land::kLandBlock, setup.levels);
     const script::SharedScripts scripts = script::read_scripts();
     std::optional<world::Level> made = game::make_level(recipe, setup.map, scripts);
     if (!made || !made->land) {

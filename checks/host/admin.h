@@ -1,6 +1,7 @@
 #pragma once
 
 #include "account/account.h"
+#include "common/maps.h"
 #include "game/host.h"
 #include "game/level.h"
 #include "land/land.h"
@@ -38,7 +39,7 @@ constexpr int kWorldLevels = 11;
 
 // The land of a new world, which the map must be able to make.
 inline world::Level make_land_level(const std::shared_ptr<const land::MapLand>& map) {
-    return land::make_map_level(map, game::kWorldStart, game::kLandReach, land::kLandBlock,
+    return land::make_map_level(map, check::kLandStart, game::kLandReach, land::kLandBlock,
                                 kWorldLevels);
 }
 

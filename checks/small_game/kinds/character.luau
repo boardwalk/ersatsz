@@ -107,6 +107,11 @@ local character: types.Kind<Character> = {
             start = sim:get_position(self)
             self.start = start
         end
+        -- Holds a value for each tower that it has entered.
+        for _, message in sim:get_messages(self) do
+            local values: any = self
+            values[`{message.what} {message.from}`] = true
+        end
         for _, request in sim:get_requests(self) do
             drop(self, sim, request.object)
         end

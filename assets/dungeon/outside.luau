@@ -250,7 +250,6 @@ function outside.make(place: types.Place, land: types.Land, shape: vector, has_b
         objects = objects,
         -- For the dungeon's object, in metres from it.
         values = {
-            exit = exit * lattice.CELL_METRES,
             inside_from = inside.low * lattice.CELL_METRES,
             inside_size = rooms * lattice.CELL_METRES,
         },

@@ -13,6 +13,9 @@
 // Maps that checks make in code, so that they are the same on every machine.
 namespace check {
 
+// The checks have their land here, and new players of the small game start here.
+inline constexpr world::Cell kLandStart(-32'694'200, 0, -14'393'400);
+
 // A valid map: one column of squares is sea, and the water of all others runs
 // west to it. A river of three nodes runs along row 8.
 constexpr std::int32_t kSeaColumn = 12;

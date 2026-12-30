@@ -10,7 +10,6 @@
 #include <functional>
 #include <optional>
 #include <ranges>
-#include <string>
 #include <variant>
 
 namespace client {
@@ -104,19 +103,7 @@ private:
 
 interface::ObjectValue read_object(const sim::Simulation& simulation, sim::ObjectId object,
                                    std::string_view name) {
-    const sim::Objects& objects = simulation.get_objects();
-    if (name == "kind" || name == "owner" || name == "velocity") {
-        const std::optional<sim::ObjectInfo> info = objects.find_info(object);
-        if (!info || (name == "owner" && !info->owner)) {
-            return {};
-        }
-        if (name == "kind") {
-            return std::string(info->kind);
-        }
-        return name == "owner" ? ValueConverter()(info->owner) : ValueConverter()(info->velocity);
-    }
-    const sim::Value* value = objects.get_value(object, name);
-    return value != nullptr ? std::visit(ValueConverter(), *value) : interface::ObjectValue();
+    return std::visit(ValueConverter(), simulation.get_objects().read_value(object, name));
 }
 
 interface::ObjectValues read_object_values(const sim::Simulation& simulation,
