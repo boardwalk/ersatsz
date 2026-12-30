@@ -1,6 +1,6 @@
--- The window that lists what a player's character holds, with buttons to use
--- or drop each object. It is open while the game gives it an inventory, and
--- the game goes on behind it.
+-- The window that lists what a player's character holds, with buttons to use or drop each
+-- object. The game goes on behind it. Only one player at a time can have it open, and
+-- nobody else can use the interface meanwhile.
 
 local host = require("@host")
 local ui = require("@game/interface/ui")
@@ -11,115 +11,174 @@ local WIDTH = 230
 local BUTTON_WIDTH = 110
 local DETAIL_SIZE = 12
 
-local current: host.Inventory = { whose = "", character = 0, objects = {} }
--- The kind of the object that the character faces, if it can be used.
-local faced: string? = nil
+-- `id` is the number of the object, and `values` has a line for each of its values.
+type Row = { id: string, object: host.Object, kind: string, values: { string } }
+-- `faced` is the kind of the object that the character would use, if there is one.
+type Shown = { title: string, faced: string?, rows: { Row } }
+
+local shown: Shown = { title = "Inventory", rows = {} }
+-- The character whose inventory is open.
+local owner: host.Object? = nil
+local facts: host.Facts? = nil
 
 local window: ui.Window
 
-local function get_use_key(object: host.HeldObject): string
-    return `use {object.id}`
+local function get_use_key(row: Row): string
+    return `use {row.id}`
 end
-local function get_drop_key(object: host.HeldObject): string
-    return `drop {object.id}`
+local function get_drop_key(row: Row): string
+    return `drop {row.id}`
 end
 
-local function make_row(object: host.HeldObject): ui.Node
+local function make_row(row: Row): ui.Node
     local about: ui.GroupProps = {
         gap = 2,
         width = WIDTH,
         ui.row({
             gap = 8,
-            ui.text({ object.kind }),
-            ui.text({ `#{object.id}`, size = DETAIL_SIZE, color = ui.theme.dim }),
+            ui.text({ row.kind }),
+            ui.text({ `#{row.id}`, size = DETAIL_SIZE, color = ui.theme.dim }),
         }),
     }
-    for _, attribute in object.carrying do
-        local words = `{attribute.name}: {attribute.value}`
-        table.insert(about, ui.text({ words, size = DETAIL_SIZE, color = ui.theme.dim }))
+    for _, line in row.values do
+        table.insert(about, ui.text({ line, size = DETAIL_SIZE, color = ui.theme.dim }))
+    end
+    local function ask(what: string): (ui.Node) -> ()
+        return function(_)
+            if owner then
+                host.send_request(owner, what, { object = row.object })
+            end
+        end
     end
     return ui.row({
-        key = object.id,
+        key = row.id,
         gap = 8,
         ui.column(about),
         ui.button({
-            if faced then `Use on {faced}` else "Use",
-            key = get_use_key(object),
+            if shown.faced then `Use on {shown.faced}` else "Use",
+            key = get_use_key(row),
             width = BUTTON_WIDTH,
-            on_click = function()
-                host.request({ what = "use_object", id = object.id })
-            end,
+            on_click = ask("use"),
         }),
-        ui.button({
-            "Drop",
-            key = get_drop_key(object),
-            on_click = function()
-                host.request({ what = "drop_object", id = object.id })
-            end,
-        }),
+        ui.button({ "Drop", key = get_drop_key(row), on_click = ask("drop") }),
     })
 end
 
 local function make_view(): ui.Node
-    if #current.objects == 0 then
+    if #shown.rows == 0 then
         return ui.text({ "Nothing", width = WIDTH, color = ui.theme.dim })
     end
     local rows: ui.ListProps = { max_height = 420, gap = 10 }
-    for _, object in current.objects do
-        table.insert(rows, make_row(object))
+    for _, row in shown.rows do
+        table.insert(rows, make_row(row))
     end
     return ui.list(rows)
 end
 
-local function ask_to_close()
-    host.request({ what = "close_inventory" })
+local function close()
+    owner = nil
+    host.limit_input(nil)
+    window:close()
 end
 
 window = ui.window({
-    title = "Inventory",
+    title = shown.title,
     -- Off centre, so that the character can be seen.
     anchor = "right",
     margin = 24,
     modal = true,
     level = 15,
     view = make_view,
-    on_close = ask_to_close,
-    on_back = ask_to_close,
+    on_close = close,
+    on_back = close,
 })
 
--- Returns false if it was not open.
-function panel.close(): boolean
-    if not window:is_open() then
+local function format_value(value: any): string
+    if type(value) == "boolean" then
+        return if value then "yes" else "no"
+    elseif type(value) == "vector" then
+        return string.format("%.2f, %.2f, %.2f", value.x, value.y, value.z)
+    elseif type(value) == "userdata" then
+        return `object {value}`
+    end
+    return tostring(value)
+end
+
+local function read_row(object: host.Object): Row
+    local values: { string } = {}
+    for name, value in host.get_values(object) do
+        table.insert(values, `{name}: {format_value(value)}`)
+    end
+    table.sort(values)
+    return { id = tostring(object), object = object, kind = object.kind, values = values }
+end
+
+local function read_shown(character: host.Object, players: number): Shown
+    local rows: { Row } = {}
+    for _, object in host.get_held(character) do
+        table.insert(rows, read_row(object))
+    end
+    local usable: host.Object? = character.usable
+    local name: string? = character.name
+    return {
+        title = if players > 1 then `{name or "Player"}'s inventory` else "Inventory",
+        faced = if usable then usable.kind else nil,
+        rows = rows,
+    }
+end
+
+-- Returns nil if they are not here, or cannot have it open now.
+local function find_player(character: host.Object): host.LocalPlayer?
+    if facts and not facts.joining then
+        for _, player in facts.players do
+            if host.get_object(player.character) == character and not player.is_map_open then
+                return player
+            end
+        end
+    end
+    return nil
+end
+
+-- Opens it for the player of a character, or closes it. Returns false if it did nothing.
+function panel.toggle(character: number?): boolean
+    if owner then
+        close()
+        return true
+    end
+    local object = if character then host.get_object(character) else nil
+    if not object or not find_player(object) then
         return false
     end
-    ask_to_close()
+    -- It opens in the next frame, because only a frame can read objects.
+    owner = object
+    host.limit_input(object)
     return true
 end
 
-function panel.update(inventory: host.Inventory?)
-    if inventory == nil then
-        if window:is_open() then
-            window:close()
-        end
+function panel.update(given: host.Facts)
+    facts = given
+    if not owner then
         return
     end
-    local opening = not window:is_open()
-    local usable: host.Object? = host.get_object(inventory.character).usable
-    local kind = if usable then usable.kind else nil
-    if not opening and kind == faced and ui.is_equal(inventory, current) then
+    if not find_player(owner) then
+        close()
         return
     end
-    faced = kind
-    local fewer = #inventory.objects < #current.objects
-    current = inventory
-    window.title = if current.whose ~= "" then `{current.whose}'s inventory` else "Inventory"
-    if opening then
+    local now = read_shown(owner, #given.players)
+    local is_opening = not window:is_open()
+    if not is_opening and ui.is_equal(now, shown) then
+        return
+    end
+    local is_fewer = #now.rows < #shown.rows
+    shown = now
+    window.title = now.title
+    if is_opening then
         window:open()
         window:focus_first()
         return
     end
     window:refresh()
-    if fewer then
+    if is_fewer then
         window:focus_first()
     end
 end

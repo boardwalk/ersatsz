@@ -65,10 +65,15 @@ public:
         return false;
     }
 
-    // In split screen only the player using a menu may control it, though any
+    // While someone joins in split screen, only they may use the interface, though any
     // keyboard may type into it.
     [[nodiscard]] virtual bool can_interface_take(const SDL_Event& /*event*/) const {
         return true;
+    }
+
+    // Returns the character of the player whose device it came from, or zero.
+    [[nodiscard]] virtual sim::ObjectId find_character(const SDL_Event& /*event*/) const {
+        return {};
     }
 
     virtual void fill_facts(interface::Facts& /*facts*/) const {}

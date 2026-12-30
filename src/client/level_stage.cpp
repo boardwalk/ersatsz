@@ -143,7 +143,6 @@ public:
         if (event.type == SDL_EVENT_GAMEPAD_REMOVED && seat->get_device() == device) {
             seat->set_device(std::nullopt);
         }
-        open_requested_inventory();
     }
 
     // With several players, each line says whose it is.
@@ -167,14 +166,11 @@ public:
                     .width = static_cast<double>(pane.width),
                     .height = static_cast<double>(pane.height),
                     .has_device = seats_.size() == 1 || seat->get_device().has_value(),
+                    .is_map_open = seat->is_showing_map(),
                 });
             }
         }
         facts.may_add_player = joining_.can_add_player();
-        if (const Seat* seat = get_inventory_seat()) {
-            facts.inventory = seat->get_inventory();
-            facts.inventory->whose = seats_.size() > 1 ? seat->get_display_name() : "";
-        }
         joining_.fill_facts(facts);
     }
 
@@ -185,6 +181,15 @@ public:
     [[nodiscard]] interface::ObjectValue read_object(sim::ObjectId object,
                                                      std::string_view name) const override {
         return client::read_object(state_.connection->get_simulation(), object, name);
+    }
+
+    [[nodiscard]] interface::ObjectValues read_values(sim::ObjectId object) const override {
+        return read_object_values(state_.connection->get_simulation(), object);
+    }
+
+    [[nodiscard]] std::vector<sim::ObjectId>
+    find_held_objects(sim::ObjectId holder) const override {
+        return client::find_held_objects(state_.connection->get_simulation(), holder);
     }
 
     [[nodiscard]] std::vector<interface::ObjectInView>
@@ -207,31 +212,30 @@ public:
     }
 
     [[nodiscard]] bool can_interface_take(const SDL_Event& event) const override {
-        if (joining_.is_window_open()) {
-            return joining_.can_interface_take(event);
-        }
-        // Only the player who opened the inventory controls it. The others play on.
-        const Seat* seat = get_inventory_seat();
-        return seat == nullptr || seats_.size() == 1 || !seat->get_device() ||
-               get_device(event) == seat->get_device();
+        return !joining_.is_window_open() || joining_.can_interface_take(event);
+    }
+
+    [[nodiscard]] sim::ObjectId find_character(const SDL_Event& event) const override {
+        const std::optional<Device> device = get_device(event);
+        const Seat* seat = device ? find_seat_for(*device, false) : nullptr;
+        return seat != nullptr ? seat->get_character_id() : sim::ObjectId();
     }
 
     void handle_request(const interface::Request& request) override {
         if (std::holds_alternative<interface::AddPlayer>(request)) {
             if (joining_.can_add_player()) {
-                inventory_seat_.reset();
                 joining_.add_player();
             }
             return;
         }
-        if (Seat* seat = get_inventory_seat()) {
-            if (const auto* used = std::get_if<interface::UseObject>(&request)) {
-                seat->use_held_object({used->id});
-            } else if (const auto* dropped = std::get_if<interface::DropObject>(&request)) {
-                seat->drop_object({dropped->id});
-            } else if (std::holds_alternative<interface::CloseInventory>(request)) {
-                inventory_seat_.reset();
+        if (const auto* asked = std::get_if<interface::CharacterRequest>(&request)) {
+            const auto seat = std::ranges::find_if(seats_, [&](const auto& each) {
+                return each->get_character_id() == asked->character;
+            });
+            if (seat != seats_.end()) {
+                (*seat)->send_request(asked->name, convert_to_sim(asked->values));
             }
+            return;
         }
         joining_.handle_request(request);
     }
@@ -294,7 +298,6 @@ public:
         }
         update_bodies(elapsed.game, drawn_fraction);
         state_.lying_objects.update_frame(drawn_fraction, get_tick_rate());
-        open_requested_inventory();
         // The last player cannot leave this way.
         const auto leaver = std::ranges::find_if(
             seats_, [](const auto& seat) { return seat->take_leave_request(); });
@@ -343,23 +346,6 @@ private:
         return (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) ||
                event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
                event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-    }
-
-    // One at a time, and not while someone is joining: the screen has one
-    // interface.
-    void open_requested_inventory() {
-        for (const std::unique_ptr<Seat>& seat : seats_) {
-            if (seat->take_inventory_request() && !joining_.is_window_open() &&
-                get_inventory_seat() == nullptr) {
-                inventory_seat_ = seat->get_seat();
-            }
-        }
-    }
-
-    [[nodiscard]] Seat* get_inventory_seat() const {
-        const auto found = std::ranges::find_if(
-            seats_, [&](const auto& seat) { return seat->get_seat() == inventory_seat_; });
-        return found == seats_.end() ? nullptr : found->get();
     }
 
     // A press gives the device to a player without one. Returns nothing for
@@ -535,7 +521,6 @@ private:
     std::vector<std::unique_ptr<Seat>> seats_;
     ShownPlaces places_;
     Joining joining_;
-    std::optional<session::Seat> inventory_seat_;
     std::vector<session::HostMessage> messages_;
     CollisionView collision_view_{state_.renderer};
 };

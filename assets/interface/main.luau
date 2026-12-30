@@ -120,7 +120,7 @@ local entry: host.Entry = {
         controls_panel.update(given.controls)
         local away = settings_panel.is_open() or controls_panel.is_open()
         game_menu.update(given, away)
-        inventory_panel.update(given.inventory)
+        inventory_panel.update(given)
         join_panel.update(given.joining)
         main_menu.update(given.menu, away)
         keyboard.update()
@@ -138,7 +138,7 @@ local entry: host.Entry = {
             toggle_menu()
             return true
         elseif e.kind == "action" and e.name == "toggle_inventory" then
-            return inventory_panel.close()
+            return inventory_panel.toggle(e.character)
         end
         return keyboard.handle_event(e) or ui.handle_event(e)
     end,

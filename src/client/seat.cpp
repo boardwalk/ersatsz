@@ -11,12 +11,10 @@
 #include <cmath>
 #include <cstdio>
 #include <exception>
-#include <format>
 #include <numbers>
 #include <ranges>
 #include <string_view>
 #include <utility>
-#include <variant>
 
 namespace client {
 
@@ -27,36 +25,6 @@ const logging::Tag kLog("client.seat");
 // The name of the control that says where the camera points.
 constexpr std::string_view kCameraControl = "camera";
 constexpr render::Color kShadow{0.012F, 0.012F, 0.016F};
-
-struct ValueFormatter {
-    std::string operator()(std::monostate /*nothing*/) const {
-        return "nothing";
-    }
-    std::string operator()(bool boolean) const {
-        return boolean ? "yes" : "no";
-    }
-    std::string operator()(double number) const {
-        return std::format("{}", number);
-    }
-    std::string operator()(const std::string& text) const {
-        return text;
-    }
-    std::string operator()(const world::Vec3& metres) const {
-        return std::format("{:.2f}, {:.2f}, {:.2f}", metres.x, metres.y, metres.z);
-    }
-    std::string operator()(sim::ObjectId object) const {
-        return std::format("object {}", object);
-    }
-    std::string operator()(const world::Position& place) const {
-        return std::format("sector ({}, {}, {}) + ({:.1f}, {:.1f}, {:.1f})", place.sector.x,
-                           place.sector.y, place.sector.z, place.offset.x, place.offset.y,
-                           place.offset.z);
-    }
-};
-
-std::string format_value(const sim::Value& value) {
-    return std::visit(ValueFormatter(), value);
-}
 
 // In metres.
 constexpr float kDoorwayThickness = 0.04F;
@@ -223,32 +191,6 @@ void Seat::release_device(Device device) {
 
 bool Seat::take_leave_request() {
     return std::exchange(wants_to_leave_, false) && !leave_requested_;
-}
-
-bool Seat::take_inventory_request() {
-    return std::exchange(inventory_requested_, false);
-}
-
-interface::Inventory Seat::get_inventory() const {
-    const sim::Simulation& simulation = connection_->get_simulation();
-    interface::Inventory inventory;
-    if (!simulation.has_body(character_id_)) {
-        return inventory;
-    }
-    inventory.character = character_id_.value;
-    for (const sim::Object& object : simulation.get_objects().copy_held_objects(character_id_)) {
-        // Skip what is inside a held object.
-        if (object.owner != character_id_) {
-            continue;
-        }
-        interface::HeldObject& held = inventory.objects.emplace_back();
-        held.id = object.id.value;
-        held.kind = object.kind;
-        for (const auto& [name, value] : object.values) {
-            held.carrying.push_back({.name = name, .value = format_value(value)});
-        }
-    }
-    return inventory;
 }
 
 bool Seat::is_capturing_mouse() const {
@@ -1025,9 +967,6 @@ void Seat::handle_press(const bindings::Press& press) {
     } else if (action == &kReturnToStart && !bot_ && can_fly_()) {
         // Only those who may fly may move themselves.
         reset_to_start();
-    } else if (action == &kToggleInventory) {
-        // The interface takes the press that closes it.
-        inventory_requested_ = !map_open_;
     } else if (action == &kLeave) {
         wants_to_leave_ = true;
     }
@@ -1074,19 +1013,11 @@ sim::Input Seat::read_player_input() {
     return input;
 }
 
-void Seat::use_held_object(sim::ObjectId object) {
+void Seat::send_request(std::string name, sim::Values values) {
     connection_->ask(game::AskCharacter{
         .seat = seat_,
-        .name = "use",
-        .values = {{"object", object}},
-    });
-}
-
-void Seat::drop_object(sim::ObjectId object) {
-    connection_->ask(game::AskCharacter{
-        .seat = seat_,
-        .name = "drop",
-        .values = {{"object", object}},
+        .name = std::move(name),
+        .values = std::move(values),
     });
 }
 

@@ -168,8 +168,8 @@ LINE_CEILINGS = {
     "build.py": 1150,
     "assets/interface/ui.luau": 1650,
     "src/game/host.cpp": 1140,
-    "src/client/seat.cpp": 1100,
-    "src/interface/host.cpp": 1100,
+    "src/client/seat.cpp": 1040,
+    "src/interface/host.cpp": 1080,
     "src/land/map_land.cpp": 1150,
 }
 # A ceiling must come down once a file is this far below it.

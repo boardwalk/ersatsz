@@ -34,8 +34,12 @@ Every client reads the scripts from its own files, and never gets them from a se
 | `unclip()` | Goes back to the box before. |
 | `set_text_input(wanted)` | Turns typing on or off. |
 | `get_object(id)` | Returns the object with an id, such as a player's character (`facts.players`). |
+| `get_held(object)` | Returns what an object holds. |
+| `get_values(object)` | Returns the values of an object by name, without positions. |
 | `get_objects_in_view(character, reach)` | Returns the objects that the player of a character has on the screen within `reach` metres of it. What is furthest from the camera comes first. Each has `object`, `x` and `y` (the top of the object, which can be just outside the player's part of the window), `distance` from the character in metres, and `hidden`, which is true behind a wall or another solid thing. Objects without a look are left out, and so is what is only seen through a portal. It is empty while the player looks at the map. |
 | `add_style(character, object, style)` | Changes how an object is drawn for this frame, on the screen of the character's player. A style can have a `tint`, a colour that is mixed in, with `a` as how much. An object can get several styles, which are applied in order. It does nothing on the map. |
+| `send_request(character, name, values)` | Asks a character of a player here for something. Its script gets it with `sim:get_requests`, if its kind declares it (`requests`). |
+| `limit_input(character)` | From now on only the player of this character can use the interface, and the others play on. Without a character, everyone can again. |
 | `request({ what = NAME, ... })` | Asks the game to do something (`src/interface/requests.h`). |
 
 Objects read as they do in the scripts of kinds: `object.kind`, `object.owner`, `object.velocity` and the values that their kind gives them, such as `object.health`. A value is nil if there is no such object or value, or if it is a position. Scripts can only read them in `frame`, and cannot change them. The same object is equal each time, so it can be a key of a table.
@@ -57,6 +61,10 @@ They can reach a quarter of the text size, or an eighth for text of 40 pixels an
 ## Labels
 
 `labels.luau` draws a label over characters and baddies: a name, a stripe whose colour says what the object is to the player, and its health. `make_label` decides which objects have one and what it says. A player's own label only shows with less than 90% of their health. Labels fade when something is in the way, and from 25 to 30 m.
+
+## Inventory
+
+`inventory_panel.luau` lists what a character holds, with buttons that send it the requests `use` and `drop`. The engine knows nothing about it. It is limited to the player who opened it, and closes when they open the map or someone joins.
 
 ## Highlights
 
@@ -84,7 +92,7 @@ They can reach a quarter of the text size, or an eighth for text of 40 pixels an
 | `key_down`, `key_up` | `name` (SDL's name in lower case, such as `left_shift`), `repeated`, `shift`, `ctrl`, `alt` |
 | `pad_down`, `pad_up` | `name` (`south`, `east`, `west`, `north`, `dpad_up`, `start`, `left_shoulder` and so on) |
 | `pad_axis` | `name` (`left_x`, `left_y`, `right_x`, `right_y`, `left_trigger`, `right_trigger`), `value` from -1 to 1, with down and right positive |
-| `action` | `name`: something the player has bound to a button: `select`, `go_back`, `toggle_menu` or `toggle_inventory`. `select` and `go_back` come first, and if the script returns false, the button does whatever else it is bound to |
+| `action` | `name`: something the player has bound to a button: `select`, `go_back`, `toggle_menu` or `toggle_inventory`; and `character`, the id of the character whose player did it, if there is one. `select` and `go_back` come first, and if the script returns false, the button does whatever else it is bound to |
 | `text` | `text`: what was typed, only while typing is on |
 
 ## Modules

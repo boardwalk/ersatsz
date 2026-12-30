@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,7 +32,8 @@ struct Event {
     bool shift = false;
     bool ctrl = false;
     bool alt = false;
-    bool pad = false; // from a gamepad
+    bool pad = false;             // from a gamepad
+    sim::ObjectId character = {}; // of the player who did it, or zero
 };
 
 class Host {
@@ -60,6 +62,9 @@ public:
     bool handle_event(const Event& event);
 
     [[nodiscard]] bool is_text_wanted() const;
+
+    // If set, only this character's player may use the interface.
+    [[nodiscard]] std::optional<sim::ObjectId> get_input_owner() const;
 
     // Returns the requests since the last call.
     [[nodiscard]] std::vector<Request> take_requests();

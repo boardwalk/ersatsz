@@ -30,9 +30,18 @@ bool is_typing(const interface::Host* host, const SDL_Event& event) {
             event.key.key != SDLK_DELETE);
 }
 
+// Scripts can limit the interface to one player.
+bool can_interface_take(const interface::Host* host, const Stage& stage, const SDL_Event& event) {
+    if (host == nullptr || !stage.can_interface_take(event)) {
+        return false;
+    }
+    const sim::ObjectId from = stage.find_character(event);
+    return !from || host->get_input_owner().value_or(from) == from;
+}
+
 bindings::MenuPad::Send make_sender(interface::Host* host, const Stage& stage) {
     return [host, &stage](const SDL_Event& event, bool repeated) {
-        if (host == nullptr || !stage.can_interface_take(event)) {
+        if (!can_interface_take(host, stage, event)) {
             return false;
         }
         std::optional<interface::Event> given = convert_event(event, 1.0F / kInterfaceScale.get());
@@ -169,12 +178,13 @@ bool WindowControls::handle_presses(interface::Host* host, const Stage& stage,
             used = true;
         } else if ((press.action == &kSelect || press.action == &kGoBack ||
                     press.action == &kToggleMenu || press.action == &kToggleInventory) &&
-                   host != nullptr && stage.can_interface_take(device.last_event)) {
+                   can_interface_take(host, stage, device.last_event)) {
             used = host->handle_event({
                        .kind = "action",
                        .name = press.action->get_key(),
                        .text = "",
                        .pad = bindings::get_device(device.last_event) != bindings::kKeyboard,
+                       .character = stage.find_character(device.last_event),
                    }) ||
                    used;
         }

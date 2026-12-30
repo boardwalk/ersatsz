@@ -34,6 +34,15 @@ struct ValueConverter {
     }
 };
 
+struct SimConverter {
+    sim::Value operator()(const render::Vec3& vector) const {
+        return world::Vec3(vector.x, vector.y, vector.z);
+    }
+    template <typename Same> sim::Value operator()(const Same& value) const {
+        return value;
+    }
+};
+
 float measure_length(world::Vec3 offset) {
     return std::hypot(offset.x, offset.y, offset.z);
 }
@@ -108,6 +117,31 @@ interface::ObjectValue read_object(const sim::Simulation& simulation, sim::Objec
     }
     const sim::Value* value = objects.get_value(object, name);
     return value != nullptr ? std::visit(ValueConverter(), *value) : interface::ObjectValue();
+}
+
+interface::ObjectValues read_object_values(const sim::Simulation& simulation,
+                                           sim::ObjectId object) {
+    interface::ObjectValues values;
+    if (const sim::Values* found = simulation.get_objects().get_values(object)) {
+        for (const auto& [name, value] : *found) {
+            values.emplace_back(name, std::visit(ValueConverter(), value));
+        }
+    }
+    return values;
+}
+
+sim::Values convert_to_sim(const interface::ObjectValues& values) {
+    sim::Values converted;
+    for (const auto& [name, value] : values) {
+        sim::set_value(converted, name, std::visit(SimConverter(), value));
+    }
+    return converted;
+}
+
+std::vector<sim::ObjectId> find_held_objects(const sim::Simulation& simulation,
+                                             sim::ObjectId holder) {
+    return simulation.get_objects().get_held_objects(holder) |
+           std::views::transform(&sim::ObjectInfo::id) | std::ranges::to<std::vector>();
 }
 
 std::vector<interface::ObjectInView> find_objects_in_view(const StageState& state, const Seat& seat,

@@ -72,41 +72,6 @@ template <typename Fields> void describe(Fields& fields, Menu& menu) {
     fields("address", menu.address);
 }
 
-struct Attribute {
-    static constexpr std::string_view kType = "Attribute";
-    std::string name;
-    std::string value;
-};
-template <typename Fields> void describe(Fields& fields, Attribute& attribute) {
-    fields("name", attribute.name);
-    fields("value", attribute.value);
-}
-
-struct HeldObject {
-    static constexpr std::string_view kType = "HeldObject";
-    std::uint64_t id = 0;
-    std::string kind;
-    std::vector<Attribute> carrying;
-};
-template <typename Fields> void describe(Fields& fields, HeldObject& object) {
-    fields("id", object.id);
-    fields("kind", object.kind);
-    fields("carrying", object.carrying);
-}
-
-// `whose` is only set if several people play here. `character` is an id for `get_object`.
-struct Inventory {
-    static constexpr std::string_view kType = "Inventory";
-    std::string whose;
-    std::uint64_t character = 0;
-    std::vector<HeldObject> objects;
-};
-template <typename Fields> void describe(Fields& fields, Inventory& inventory) {
-    fields("whose", inventory.whose);
-    fields("character", inventory.character);
-    fields("objects", inventory.objects);
-}
-
 // `way` is "press", "tap" or "hold", or empty if it cannot be changed.
 // `shared` lists other actions on this button. `needed` ones must stay.
 struct Bound {
@@ -223,6 +188,7 @@ struct LocalPlayer {
     double height = 1.0;
     // False once their gamepad has gone. The next one that is used is theirs.
     bool has_device = true;
+    bool is_map_open = false;
 };
 template <typename Fields> void describe(Fields& fields, LocalPlayer& player) {
     fields("character", player.character);
@@ -231,6 +197,7 @@ template <typename Fields> void describe(Fields& fields, LocalPlayer& player) {
     fields("width", player.width);
     fields("height", player.height);
     fields("has_device", player.has_device);
+    fields("is_map_open", player.is_map_open);
 }
 
 // Optional parts are only there while they are being shown. `frame` is the
@@ -243,7 +210,6 @@ struct Facts {
     std::vector<LocalPlayer> players;
     std::optional<Menu> menu;
     std::optional<Joining> joining;
-    std::optional<Inventory> inventory;
     bool may_add_player = false;
     bool may_leave = false;
     std::optional<Controls> controls;
@@ -256,7 +222,6 @@ template <typename Fields> void describe(Fields& fields, Facts& facts) {
     fields("players", facts.players);
     fields("menu", facts.menu);
     fields("joining", facts.joining);
-    fields("inventory", facts.inventory);
     fields("may_add_player", facts.may_add_player);
     fields("may_leave", facts.may_leave);
     fields("controls", facts.controls);

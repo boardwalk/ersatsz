@@ -30,6 +30,7 @@ export type LocalPlayer = {
     width: number,
     height: number,
     has_device: boolean,
+    is_map_open: boolean,
 }
 export type Menu = {
     told: string,
@@ -52,20 +53,6 @@ export type Joining = {
     name: string,
     accounts: { string },
     characters: { Character },
-}
-export type Attribute = {
-    name: string,
-    value: string,
-}
-export type HeldObject = {
-    id: number,
-    kind: string,
-    carrying: { Attribute },
-}
-export type Inventory = {
-    whose: string,
-    character: number,
-    objects: { HeldObject },
 }
 export type Bound = {
     label: string,
@@ -115,7 +102,6 @@ export type Facts = {
     players: { LocalPlayer },
     menu: Menu?,
     joining: Joining?,
-    inventory: Inventory?,
     may_add_player: boolean,
     may_leave: boolean,
     controls: Controls?,
@@ -149,9 +135,6 @@ export type Request =
     | { what: "reset_control", layer: string, name: string, device: string }
     | { what: "reset_controls", device: string }
     | { what: "swap_sticks" }
-    | { what: "use_object", id: number }
-    | { what: "drop_object", id: number }
-    | { what: "close_inventory" }
 
 -- Events from the player's devices.
 export type MouseMove = { kind: "mouse_move", x: number, y: number }
@@ -163,7 +146,7 @@ export type KeyUp = { kind: "key_up", name: string, shift: boolean, ctrl: boolea
 export type PadDown = { kind: "pad_down", name: string, repeated: boolean }
 export type PadUp = { kind: "pad_up", name: string }
 export type PadAxis = { kind: "pad_axis", name: string, value: number }
-export type Action = { kind: "action", name: string, pad: boolean }
+export type Action = { kind: "action", name: string, pad: boolean, character: number? }
 export type Text = { kind: "text", text: string }
 export type Event =
     MouseMove
@@ -193,6 +176,10 @@ export type Host = {
     unclip: () -> (),
     set_text_input: (wanted: boolean) -> (),
     get_object: (id: number) -> Object,
+    get_held: (holder: Object) -> { Object },
+    get_values: (object: Object) -> { [string]: any },
+    send_request: (character: Object, what: string, with: types.Values?) -> (),
+    limit_input: (character: Object?) -> (),
     get_objects_in_view: (character: Object, reach: number) -> { InView },
     add_style: (character: Object, object: Object, style: Style) -> (),
     request: (asked: Request) -> (),

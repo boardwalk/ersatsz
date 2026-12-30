@@ -63,15 +63,8 @@ public:
     // True once per request.
     [[nodiscard]] bool take_leave_request();
 
-    // True once per request.
-    [[nodiscard]] bool take_inventory_request();
-
-    [[nodiscard]] interface::Inventory get_inventory() const;
-
-    // Asks the character to use a held object, on whatever it faces if
-    // anything, or to drop it.
-    void use_held_object(sim::ObjectId object);
-    void drop_object(sim::ObjectId object);
+    // Asks the character's script for something.
+    void send_request(std::string name, sim::Values values);
     [[nodiscard]] bool is_capturing_mouse() const;
 
     // The player stays until the host confirms.
@@ -108,6 +101,8 @@ public:
     [[nodiscard]] std::vector<render::Instance>
     create_instances_for_others(const world::Position& view) const;
 
+    [[nodiscard]] bool is_showing_map() const;
+
     struct ViewPoint {
         world::Position eye;
         world::Position aim;
@@ -127,7 +122,6 @@ public:
     }
 
 private:
-    [[nodiscard]] bool is_showing_map() const;
     [[nodiscard]] bool is_roofed(const world::Position& feet) const;
     [[nodiscard]] std::optional<world::Portal>
     find_visible_doorway(const world::Position& eye, const world::Position& target) const;
@@ -197,7 +191,6 @@ private:
     bool deterministic_;
     bool bot_;
     // Requests for the next tick.
-    bool inventory_requested_ = false;
     world::Position start_;
     world::Position feet_before_;
     // `progress` goes from 0 to 1.

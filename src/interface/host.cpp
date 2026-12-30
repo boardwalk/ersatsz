@@ -3,6 +3,7 @@
 #include "files/files.h"
 #include "interface/script_values.h"
 #include "interface/settings_script.h"
+#include "interface/types.h"
 #include "logging/logging.h"
 #include "record/fields.h"
 #include "record/value.h"
@@ -114,6 +115,7 @@ enum EventField : std::uint8_t {
     kKeys = 1U << 4U, // shift, ctrl and alt
     kPad = 1U << 5U,
     kRepeated = 1U << 6U,
+    kCharacter = 1U << 7U,
 };
 struct EventKind {
     std::string_view kind;
@@ -130,7 +132,7 @@ constexpr std::array kEventKinds{
     EventKind{.kind = "pad_down", .type = "PadDown", .fields = kName | kRepeated},
     EventKind{.kind = "pad_up", .type = "PadUp", .fields = kName},
     EventKind{.kind = "pad_axis", .type = "PadAxis", .fields = kName | kValue},
-    EventKind{.kind = "action", .type = "Action", .fields = kName | kPad},
+    EventKind{.kind = "action", .type = "Action", .fields = 0U | kName | kPad | kCharacter},
     EventKind{.kind = "text", .type = "Text", .fields = kText},
 };
 
@@ -143,9 +145,11 @@ const EventKind* find_event_kind(std::string_view kind) {
 template <typename One>
 void try_request(std::string_view name, const record::Value& fields,
                  std::optional<Request>& request) {
-    One item;
-    if (!request && name == One::kWhat && record::read_value(fields, item)) {
-        request = std::move(item);
+    if constexpr (requires { One::kWhat; }) {
+        One item;
+        if (!request && name == One::kWhat && record::read_value(fields, item)) {
+            request = std::move(item);
+        }
     }
 }
 template <typename... Each>
@@ -154,87 +158,6 @@ std::optional<Request> parse_request(const std::variant<Each...>* /*which*/, std
     std::optional<Request> request;
     (try_request<Each>(name, fields, request), ...);
     return request;
-}
-
-// Writes Luau types for structs with a describe() function.
-class Types {
-public:
-    template <typename T> [[nodiscard]] std::string get_type() {
-        if constexpr (std::same_as<T, bool>) {
-            return "boolean";
-        } else if constexpr (std::is_arithmetic_v<T>) {
-            return "number";
-        } else if constexpr (std::same_as<T, std::string>) {
-            return "string";
-        } else if constexpr (record::detail::IsVector<T>::value) {
-            return "{ " + get_type<typename T::value_type>() + " }";
-        } else if constexpr (record::detail::IsOptional<T>::value) {
-            return get_type<typename T::value_type>() + "?";
-        } else {
-            const std::string name(T::kType);
-            if (std::ranges::find(named_, name) == named_.end()) {
-                named_.push_back(name);
-                std::string declaration = "export type " + name + " = {\n";
-                for (const auto& [field, type] : get_fields<T>()) {
-                    declaration += "    ";
-                    declaration += field;
-                    declaration += ": ";
-                    declaration += type;
-                    declaration += ",\n";
-                }
-                declarations_ += declaration;
-                declarations_ += "}\n";
-            }
-            return name;
-        }
-    }
-
-    template <typename T>
-    [[nodiscard]] std::vector<std::pair<std::string, std::string>> get_fields() {
-        if constexpr (std::is_empty_v<T>) {
-            return {};
-        } else {
-            FieldCollector collector{.types = *this, .fields = {}};
-            T thing{};
-            describe(collector, thing);
-            return collector.fields;
-        }
-    }
-
-    [[nodiscard]] const std::string& get_declarations() const {
-        return declarations_;
-    }
-
-private:
-    struct FieldCollector {
-        Types& types;
-        std::vector<std::pair<std::string, std::string>> fields;
-
-        template <typename T> void operator()(std::string_view name, T& /*field*/) {
-            fields.emplace_back(std::string(name), types.get_type<T>());
-        }
-    };
-
-    std::vector<std::string> named_;
-    std::string declarations_;
-};
-
-template <typename... Each>
-std::string write_request_type(Types& types, const std::variant<Each...>* /*which*/) {
-    std::string text;
-    const auto add = [&](std::string_view name,
-                         const std::vector<std::pair<std::string, std::string>>& fields) {
-        text += "    | { what: \"" + std::string(name) + "\"";
-        for (const auto& [field, type] : fields) {
-            text += ", ";
-            text += field;
-            text += ": ";
-            text += type;
-        }
-        text += " }\n";
-    };
-    (add(Each::kWhat, types.get_fields<Each>()), ...);
-    return text;
 }
 
 } // namespace
@@ -282,6 +205,7 @@ struct Host::Scripts {
     std::vector<Box> clips;
     bool wants_text = false;
     std::vector<Request> requests;
+    std::optional<sim::ObjectId> input_owner;
 
     std::string error;
     std::string reported;
@@ -296,6 +220,7 @@ struct Host::Scripts {
 
     // Logs each error only once.
     void fail(std::string why) {
+        input_owner.reset();
         error = std::move(why);
         if (error != reported) {
             logging::log_error(kLog, "{}", error);
@@ -307,6 +232,7 @@ struct Host::Scripts {
         state.reset();
         entry_ref = LUA_NOREF;
         wants_text = false;
+        input_owner.reset();
         error.clear();
         state.reset(luaL_newstate());
         lua_State* L = state.get();
@@ -456,6 +382,10 @@ struct Host::Scripts {
         }
         if ((fields & kRepeated) != 0U) {
             boolean("repeated", event.repeated);
+        }
+        if ((fields & kCharacter) != 0U && event.character) {
+            lua_pushnumber(L, static_cast<double>(event.character.value));
+            lua_setfield(L, -2, "character");
         }
     }
 
@@ -714,6 +644,21 @@ struct Host::Scripts {
         return 0;
     }
 
+    static int send_request(lua_State* L) {
+        get_scripts(L).requests.emplace_back(CharacterRequest{
+            .character = get_object(L, 1),
+            .name = luaL_checkstring(L, 2),
+            .values = get_object_values(L, 3),
+        });
+        return 0;
+    }
+
+    static int limit_input(lua_State* L) {
+        get_scripts(L).input_owner =
+            lua_isnoneornil(L, 1) ? std::nullopt : std::optional(get_object(L, 1));
+        return 0;
+    }
+
     static render::Rgba read_effect_color(lua_State* L, int index) {
         lua_getfield(L, index, "color");
         if (lua_isnil(L, -1)) {
@@ -917,7 +862,7 @@ struct Host::Scripts {
         lua_CFunction function;
         const char* type;
     };
-    static constexpr std::array<HostFunction, 11> kFunctions = {
+    static constexpr std::array<HostFunction, 15> kFunctions = {
         HostFunction{
             .name = "fill",
             .function = fill,
@@ -955,6 +900,26 @@ struct Host::Scripts {
             .name = "get_object",
             .function = find_object,
             .type = "(id: number) -> Object",
+        },
+        HostFunction{
+            .name = "get_held",
+            .function = push_held_objects,
+            .type = "(holder: Object) -> { Object }",
+        },
+        HostFunction{
+            .name = "get_values",
+            .function = push_object_values,
+            .type = "(object: Object) -> { [string]: any }",
+        },
+        HostFunction{
+            .name = "send_request",
+            .function = send_request,
+            .type = "(character: Object, what: string, with: types.Values?) -> ()",
+        },
+        HostFunction{
+            .name = "limit_input",
+            .function = limit_input,
+            .type = "(character: Object?) -> ()",
         },
         HostFunction{
             .name = "get_objects_in_view",
@@ -1030,6 +995,7 @@ export type Request =
         field(kKeys, ", shift: boolean, ctrl: boolean, alt: boolean");
         field(kPad, ", pad: boolean");
         field(kRepeated, ", repeated: boolean");
+        field(kCharacter, ", character: number?");
         types += " }\n";
     }
     types += "export type Event =\n";
@@ -1084,6 +1050,10 @@ bool Host::handle_event(const Event& event) {
 
 bool Host::is_text_wanted() const {
     return scripts_->state != nullptr && scripts_->wants_text;
+}
+
+std::optional<sim::ObjectId> Host::get_input_owner() const {
+    return scripts_->input_owner;
 }
 
 std::vector<Request> Host::take_requests() {

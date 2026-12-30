@@ -1,6 +1,8 @@
 #pragma once
 
+#include "interface/objects.h"
 #include "record/fields.h"
+#include "sim/ids.h"
 
 #include <cstdint>
 #include <string>
@@ -43,6 +45,14 @@ struct LeaveGame {
 
 struct AddPlayer {
     static constexpr std::string_view kWhat = "add_player";
+};
+
+// For the character's script, which reads it with sim:get_requests. It has no `kWhat`,
+// because scripts send it with host.send_request.
+struct CharacterRequest {
+    sim::ObjectId character;
+    std::string name;
+    ObjectValues values;
 };
 
 // ---- The controls screen (interface::Controls) ----
@@ -94,20 +104,6 @@ struct SwapSticks {
     static constexpr std::string_view kWhat = "swap_sticks";
 };
 
-// ---- The inventory (interface::Inventory) ----
-
-struct UseObject {
-    static constexpr std::string_view kWhat = "use_object";
-    std::uint64_t id = 0;
-};
-struct DropObject {
-    static constexpr std::string_view kWhat = "drop_object";
-    std::uint64_t id = 0;
-};
-struct CloseInventory {
-    static constexpr std::string_view kWhat = "close_inventory";
-};
-
 // ---- Logging in and choosing a character (interface::Joining) ----
 
 struct ShowLoginPage {
@@ -156,12 +152,6 @@ template <typename Fields> void describe(Fields& fields, HostServer& asked) {
 template <typename Fields> void describe(Fields& fields, Connect& asked) {
     fields("address", asked.address);
 }
-template <typename Fields> void describe(Fields& fields, UseObject& asked) {
-    fields("id", asked.id);
-}
-template <typename Fields> void describe(Fields& fields, DropObject& asked) {
-    fields("id", asked.id);
-}
 template <typename Fields> void describe(Fields& fields, UseSavedLogin& asked) {
     fields("name", asked.name);
 }
@@ -204,6 +194,6 @@ using Request =
     std::variant<Play, Quit, LeaveGame, HostServer, Connect, Cancel, AddPlayer, ShowLoginPage,
                  UseSavedLogin, LogIn, CreateAccount, Join, ShowNamePage, JoinNew, GoBack, StayOut,
                  ShowControls, CloseControls, Bind, StopBinding, SetWay, Unbind, ResetControl,
-                 ResetControls, SwapSticks, UseObject, DropObject, CloseInventory>;
+                 ResetControls, SwapSticks, CharacterRequest>;
 
 } // namespace interface

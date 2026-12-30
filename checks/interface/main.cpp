@@ -744,49 +744,79 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
            "the game's menu opens the settings, and comes back from them");
 }
 
+// Character 7 holds some balls. It can use a gate.
+class Holder : public interface::ObjectSource {
+public:
+    explicit Holder(std::vector<sim::ObjectId> held) : held_(std::move(held)) {}
+
+    [[nodiscard]] interface::ObjectValue read_object(sim::ObjectId object,
+                                                     std::string_view name) const override {
+        if (name == "usable" && object == sim::ObjectId{7}) {
+            return sim::ObjectId{9};
+        }
+        if (name == "kind") {
+            return std::string(object == sim::ObjectId{9} ? "gate" : "ball");
+        }
+        return {};
+    }
+    [[nodiscard]] interface::ObjectValues read_values(sim::ObjectId /*object*/) const override {
+        return {{"size", 2.0}, {"is_round", true}};
+    }
+    [[nodiscard]] std::vector<sim::ObjectId>
+    find_held_objects(sim::ObjectId holder) const override {
+        return holder == sim::ObjectId{7} ? held_ : std::vector<sim::ObjectId>();
+    }
+
+private:
+    std::vector<sim::ObjectId> held_;
+};
+
 void check_inventory(text::Fonts& fonts, text::FaceId face) {
     interface::Host main(assets::find("interface"), "main", fonts, face);
     interface::Facts untimed;
     untimed.frame = 12;
-    const std::size_t readout = draw_frame(main, untimed).size();
-    const auto select = [&] {
-        return main.handle_event({.kind = "action", .name = "select", .text = ""});
-    };
+    untimed.players = {{.character = 7}, {.character = 8}};
+    const Holder empty({});
+    const Holder full({{70}, {71}});
+    const std::size_t readout = draw_frame(main, untimed, empty).size();
     const auto press = [&](const char* button) {
-        return main.handle_event({.kind = "pad_down", .name = button, .text = ""});
+        static_cast<void>(main.handle_event({.kind = "pad_down", .name = button, .text = ""}));
     };
-    interface::Facts carrying = untimed;
-    carrying.inventory.emplace();
-    const std::size_t nothing = draw_frame(main, carrying).size();
+    // Returns whether the script asked for this of the object, for character 7.
+    const auto has_asked = [&](const char* what, sim::ObjectId object) {
+        static_cast<void>(main.take_requests());
+        static_cast<void>(main.handle_event({.kind = "action", .name = "select", .text = ""}));
+        const std::vector<interface::Request> requests = main.take_requests();
+        const auto* asked = get_only_request<interface::CharacterRequest>(requests);
+        return asked != nullptr && asked->character == sim::ObjectId{7} && asked->name == what &&
+               asked->values.size() == 1 && asked->values.front().first == "object" &&
+               std::get<sim::ObjectId>(asked->values.front().second) == object;
+    };
+    const auto toggle = [&](sim::ObjectId character) {
+        return main.handle_event(
+            {.kind = "action", .name = "toggle_inventory", .text = "", .character = character});
+    };
+    expect(!toggle({}) && !main.get_input_owner(), "a device without a player opens no inventory");
+    expect(toggle({7}) && main.get_input_owner() == sim::ObjectId{7},
+           "a player who opens their inventory has the interface to themselves");
+    const std::size_t nothing = draw_frame(main, untimed, empty).size();
     expect(main.get_error().empty() && nothing > readout, "main.luau shows an empty inventory");
-    carrying.inventory->objects = {
-        {.id = 70, .kind = "ball", .carrying = {{.name = "size", .value = "2"}}},
-        {.id = 71, .kind = "ball", .carrying = {{.name = "size", .value = "3"}}},
-    };
-    static_cast<void>(draw_frame(main, carrying));
-    expect(main.get_error().empty() && draw_frame(main, carrying).size() > nothing + 20,
+    static_cast<void>(draw_frame(main, untimed, full));
+    expect(main.get_error().empty() && draw_frame(main, untimed, full).size() > nothing + 20,
            "the inventory lists each object, with its values");
-    static_cast<void>(main.take_requests());
-    static_cast<void>(press("dpad_down"));
-    static_cast<void>(select());
-    std::vector<interface::Request> handling = main.take_requests();
-    const auto* used = get_only_request<interface::UseObject>(handling);
-    expect(used != nullptr && used->id == 70, "the first object can be used");
-    static_cast<void>(press("dpad_right"));
-    static_cast<void>(press("dpad_down"));
-    static_cast<void>(select());
-    handling = main.take_requests();
-    const auto* put_down = get_only_request<interface::DropObject>(handling);
-    expect(put_down != nullptr && put_down->id == 71, "another object can be put down");
-    const auto close_inventory = [&] {
-        return main.handle_event({.kind = "action", .name = "toggle_inventory", .text = ""});
-    };
-    expect(close_inventory(), "an open inventory takes the button that closes it");
-    handling = main.take_requests();
-    expect(get_only_request<interface::CloseInventory>(handling) != nullptr,
-           "the button asks to close the inventory");
-    expect(draw_frame(main, untimed).size() == readout && !close_inventory(),
-           "a closed inventory leaves that button to the game");
+    press("dpad_down");
+    expect(has_asked("use", {70}), "the first object can be used");
+    press("dpad_right");
+    press("dpad_down");
+    expect(has_asked("drop", {71}), "another object can be put down");
+    expect(toggle({7}) && !main.get_input_owner() &&
+               draw_frame(main, untimed, full).size() == readout,
+           "the button that opens the inventory closes it");
+    static_cast<void>(toggle({7}));
+    untimed.players[0].is_map_open = true;
+    expect(draw_frame(main, untimed, full).size() == readout && !main.get_input_owner() &&
+               !toggle({7}),
+           "the inventory closes when it cannot be open, and gives the interface back");
 }
 
 // Two balls: the first holds the second, which is in view.
