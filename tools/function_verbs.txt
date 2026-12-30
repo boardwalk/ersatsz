@@ -20,6 +20,7 @@ build
 calculate
 call
 cancel
+cast
 check
 choose
 clamp
@@ -180,6 +181,7 @@ upscale
 use
 validate
 wait
+wake
 walk
 wrap
 write

@@ -18,6 +18,8 @@ export type Handle = {
     read owner: Object?,
     -- In metres per second.
     read velocity: vector,
+    -- Around each direction of the world, in radians per second.
+    read angular_velocity: vector,
     -- The way it points, one metre long. `sim:set_orientation` changes it.
     read forward: vector,
 }
@@ -29,6 +31,7 @@ export type Object = {
     read kind: string,
     read owner: Object?,
     read velocity: vector,
+    read angular_velocity: vector,
     read forward: vector,
     read [string]: any,
 }
@@ -54,7 +57,7 @@ export type RequestValues = {
 -- What to draw for an object, as a list of parts. They are in its own directions: x is
 -- forward, y up and z to the right, and its orientation turns them.
 export type Look = { Part }
-export type Part = Box | Model
+export type Part = Box | Sphere | Model
 export type Box = {
     shape: "box",
     -- In metres.
@@ -64,6 +67,8 @@ export type Box = {
     -- Red, green and blue, from 0 to 1.
     color: vector,
 }
+
+export type Sphere = { shape: "sphere", radius: number, middle: vector?, color: vector }
 
 -- A model with bones, which `get_animations` moves. A look can have one, and only
 -- that of an object with a body.
@@ -116,15 +121,65 @@ export type Steps = {
     paces: { { clip: string, speed: number } },
 }
 
--- The shape of a body, in metres. Like a look, it is in the object's own directions, and its
--- orientation turns it.
-export type Body = BodyCapsule | BodyBox
--- Can walk and fall (`sim:move`). It goes around the line between two offsets from the
--- object's position, which is at the feet of whatever stands.
-export type BodyCapsule = { shape: "capsule", from: vector, to: vector, radius: number }
--- As solid as a wall. It stays where the object is put. `middle` is an offset from the
--- object's position, or zero.
-export type BodyBox = { shape: "box", size: vector, middle: vector? }
+-- The body of an object, in metres. Like a look, its shape is in the object's own directions,
+-- and the object's orientation turns it. Offsets are from the object's position.
+export type Body = {
+    -- A sphere needs a `radius`. A box needs a `size`. A capsule needs a `radius`, and goes
+    -- around the line between the offsets `from` and `to`.
+    shape: "sphere" | "capsule" | "box",
+    radius: number?,
+    size: vector?,
+    from: vector?,
+    to: vector?,
+    -- The offset to the middle of a sphere or a box, or zero.
+    middle: vector?,
+    -- "still" is as solid as a wall, and stays where the object is put. "driven" goes at the
+    -- velocity that its script sets, whatever is in the way, and carries what stands on it.
+    -- "dynamic" is moved by forces and by what it hits. Without one, it is still.
+    motion: ("still" | "driven" | "dynamic")?,
+    -- In kilograms. A dynamic body needs one.
+    mass: number?,
+    -- From 0, which slides forever, or 0.5.
+    friction: number?,
+    -- The share of the speed that is left after hitting something, or 0.
+    bounce: number?,
+    -- How much gravity pulls a dynamic body: 1 is 9.8 metres a second squared.
+    gravity: number?,
+    -- Nothing but `sim:set_orientation` turns it.
+    locks_rotation: boolean?,
+    -- With false, it goes through everything, and attacks miss it.
+    solid: boolean?,
+}
+
+-- What a body touched on one other object since the last turn.
+export type Contact = {
+    -- Nil for the ground.
+    read object: Object?,
+    read position: Position,
+    -- How hard the other pushed this body, in kg m/s. It is an estimate.
+    read impulse: vector,
+    -- How fast the other and this body moved there, just before.
+    read velocity: vector,
+    read own_velocity: vector,
+    -- That of the other, or nil if nothing can push it.
+    read mass: number?,
+}
+
+-- What `sim:cast` found.
+export type Hit = {
+    -- How far the ball got, in metres.
+    read distance: number,
+    -- Points from what was hit to the ball.
+    read normal: vector,
+    -- Where the ball touches it.
+    read position: Position,
+    -- How fast that moves there.
+    read velocity: vector,
+    -- Nil for the ground.
+    read object: Object?,
+    -- Nil if nothing can push it.
+    read mass: number?,
+}
 
 -- How the body of an object moves.
 export type Motion = {
@@ -132,16 +187,13 @@ export type Motion = {
     read speed: number,
     -- Up, in metres a second.
     read rise: number,
-    read on_ground: boolean,
-    -- How long it has been off the ground.
-    read air_seconds: number,
     -- The world time of the object's last turn in seconds, to show how far something has gone.
     read world_time: number,
 }
 
--- The simulation. A turn sees its own object's values and motion as they are
--- now, and all else as it was when the tick began. What it changes is applied
--- together when the tick ends, or not at all, but its body moves at once.
+-- The simulation. A turn sees its own object's values as they are now, and all else
+-- as it was when the tick began. What it changes is applied together when all turns
+-- are over, or not at all. Bodies move after that.
 export type Sim = {
     -- The time that this turn covers, in seconds: since the object's last one.
     read turn_seconds: number,
@@ -164,25 +216,30 @@ export type Sim = {
     read is_held: (self: Sim, me: Handle, name: string) -> boolean,
     -- Returns true in the first tick that a control is not at rest.
     read is_pressed: (self: Sim, me: Handle, name: string) -> boolean,
-    -- Returns true if this object has a capsule for a body by now. The functions
+    -- Returns true if this object has a body that can move by now. The functions
     -- below that take `me` need one, except `has_ground`, `find_path_hit` and
     -- `set_orientation`.
     read has_body: (self: Sim, me: Handle) -> boolean,
-    -- Returns true if the body stands on something.
-    read is_on_ground: (self: Sim, me: Handle) -> boolean,
-    -- Returns the way up from the ground under the body. It is straight up in the
-    -- air, and on ground too steep to stand on.
-    read get_ground_normal: (self: Sim, me: Handle) -> vector,
-    -- Moves the body for one tick at a velocity, stopped by anything solid. It
-    -- walks up ledges of up to `step_up` metres.
-    read move: (self: Sim, me: Handle, velocity: vector, gravity: number, step_up: number) -> (),
-    -- Drops the body onto ground up to `max_drop` metres below.
-    read stick_to_ground: (self: Sim, me: Handle, max_drop: number) -> (),
-    -- Sets `me.velocity`, which others see from the next tick.
+    -- Sets how fast the body goes, in metres a second. Forces and what it hits can
+    -- still change that, unless its motion is "driven".
     read set_velocity: (self: Sim, me: Handle, velocity: vector) -> (),
+    -- Sets how fast the body turns around each direction of the world, in radians a
+    -- second.
+    read set_angular_velocity: (self: Sim, me: Handle, velocity: vector) -> (),
+    -- Pushes the body of this object or of another one near it, once. The impulse is
+    -- in kg m/s: a force in newtons times `sim.turn_seconds`. With a position, the
+    -- push can turn the body. It does nothing to one that is not dynamic.
+    read push: (self: Sim, object: Handle, impulse: vector, at: Position?) -> (),
+    -- Returns what the body touched since the last turn: the ground first, and then
+    -- objects by id.
+    read get_contacts: (self: Sim, me: Handle) -> { Contact },
+    -- Finds the first solid thing that a ball hits along an offset, or a ray without a
+    -- radius. It passes through this object, and through dynamic bodies lighter than
+    -- `lightest` kilograms. Everything is where it was when the tick began.
+    read cast: (self: Sim, me: Handle, from: Position, offset: vector, radius: number?, lightest: number?) -> Hit?,
     -- Returns true once the body is below all the ground there is.
     read has_fallen: (self: Sim, me: Handle) -> boolean,
-    -- Puts the body's feet at a position, through anything in the way. Use `travel` for
+    -- Puts the object with its body at a position, through anything in the way. Use `travel` for
     -- a position that is not close by.
     read set_position: (self: Sim, me: Handle, position: Position) -> (),
     -- Sends the body to a position anywhere in the world, at rest, when the tick ends.
@@ -199,7 +256,7 @@ export type Sim = {
     read has_ground: (self: Sim, me: Handle) -> boolean,
     -- Finds the first thing that a ball hits along an offset: ground, a wall, a portal or
     -- a body. Returns the distance to it, or nil if nothing is in the way, and the object
-    -- if it is a body. For capsules, the ball has the size `body_radius`. Bodies are
+    -- if it is a body. For those that can move, the ball has the size `body_radius`. All are
     -- where they were when the tick began. The way must stay within 16 m of this object.
     read find_path_hit: (self: Sim, me: Handle, from: Position, offset: vector, radius: number, body_radius: number, ignored: Handle?) -> (number?, Object?),
     -- Returns the objects whose bodies a hit shape touches, lowest id first. The shape is
@@ -207,7 +264,7 @@ export type Sim = {
     -- directions. The others are where they were when the tick began, and this body is
     -- where it is now.
     read find_hits: (self: Sim, me: Handle, from: vector, to: vector, radius: number) -> { Object },
-    -- Returns the position of an object, at its feet.
+    -- Returns the position of an object. It is at the feet of whatever stands.
     read get_position: (self: Sim, object: Handle) -> Position?,
     -- Returns how an object is turned. `object.forward` is the way it points.
     read get_orientation: (self: Sim, object: Handle) -> Orientation,
@@ -250,7 +307,7 @@ export type Sim = {
     read send: (self: Sim, to: Handle, what: string, with: Values?) -> (),
     -- Creates an object, which exists from the next tick. Returns nil if the kind
     -- does not exist.
-    read make: (self: Sim, kind: string, where: Where, carrying: Values?, orientation: Orientation?) -> Object?,
+    read make: (self: Sim, kind: string, where: Where, carrying: Values?, orientation: Orientation?, velocity: vector?) -> Object?,
     -- Gives an object to another holder, or puts it down at a position.
     read give: (self: Sim, object: Handle, where: Where) -> (),
     -- Destroys an object and everything it holds.
@@ -279,9 +336,8 @@ export type Kind<Carrying = {}> = {
     -- seconds of world time. With `math.huge` it stays. Without this function,
     -- it is 10 minutes. An object can also set `self.decays_at` itself.
     get_decay_time: ((self: Carrying) -> number)?,
-    -- Returns the shape of the object's body, or nil for none. Others bump into it, and
-    -- attacks can hit it. It stays where it is unless the object's own turn moves it.
-    -- Nothing touches a capsule with a radius of zero.
+    -- Returns the object's body, or nil for none. Others bump into it, and attacks can hit
+    -- it. When the answer changes, the body is the new one from the next tick.
     get_body: ((self: Carrying) -> Body?)?,
     -- Returns what the object looks like. Only the program that draws calls it.
     -- Without this function, only a marker shows the object.

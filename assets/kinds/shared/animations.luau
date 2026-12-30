@@ -6,6 +6,8 @@ local animations = {}
 
 -- Slower than this, in metres a second, it stands.
 local STAND_SPEED = 0.2
+-- Faster than this up or down, it jumps or falls.
+local RISE_SPEED = 3
 -- Off the ground for less than this, in seconds, it does not fall: that is only a
 -- step or a bump.
 local FALL_DELAY = 0.12
@@ -38,16 +40,16 @@ local ATTACK_FADE = 0.05
 local UPPER_BODY = "spine_01"
 
 local function is_moving(motion: types.Motion): boolean
-    return not motion.on_ground or motion.speed > STAND_SPEED
+    return motion.speed > STAND_SPEED or math.abs(motion.rise) > RISE_SPEED
 end
 
--- For a body that `movement` moves. It also goes up for a tick when it runs off the top of
--- a ramp, which is no jump.
-function animations.get_moving(motion: types.Motion): types.Animation
-    if not motion.on_ground then
-        if motion.rise > 0 and motion.air_seconds > RAMP_DELAY then
+-- For a body that `movement` moves, with the value that says when it left the ground.
+function animations.get_moving(motion: types.Motion, in_air_since: number?): types.Animation
+    if in_air_since then
+        local seconds = motion.world_time - in_air_since
+        if motion.rise > 0 and seconds > RAMP_DELAY then
             return JUMP
-        elseif motion.air_seconds > FALL_DELAY then
+        elseif seconds > FALL_DELAY then
             return FALL
         end
     end

@@ -229,7 +229,7 @@ private:
     view::Place current_place_;
 
     render::MeshId cube_;
-    render::MeshId sphere_;
+    render::MeshId shadow_;
     // See render::Instance::views.
     std::uint32_t screen_bit_;
     std::uint32_t through_bit_;

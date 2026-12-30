@@ -134,7 +134,20 @@ std::vector<Animation::Pace> read_paces(const script::Reader& reader) {
 
 LookPart read_look_box(const script::Reader& reader) {
     return {
+        .is_round = false,
         .size = read_vector(reader, "size"),
+        .middle = reader.read_optional_field("middle", [&] { return read_vector(reader); })
+                      .value_or(world::Vec3()),
+        .color = read_vector(reader, "color"),
+    };
+}
+
+LookPart read_look_ball(const script::Reader& reader) {
+    const auto across =
+        static_cast<float>(reader.read_field("radius", [&] { return reader.read_number(); }) * 2.0);
+    return {
+        .is_round = true,
+        .size = {across, across, across},
         .middle = reader.read_optional_field("middle", [&] { return read_vector(reader); })
                       .value_or(world::Vec3()),
         .color = read_vector(reader, "color"),
@@ -191,8 +204,10 @@ Look read_look(const script::Reader& reader) {
             look.model = read_look_model(reader);
         } else if (shape == "box") {
             look.parts.push_back(read_look_box(reader));
+        } else if (shape == "sphere") {
+            look.parts.push_back(read_look_ball(reader));
         } else {
-            reader.stop(look.model ? "is a second model" : "is not a box or a model");
+            reader.stop(look.model ? "is a second model" : "is not a box, a sphere or a model");
         }
         return shape;
     }));
@@ -211,54 +226,107 @@ float get_length(world::Vec3 offset) {
     return std::hypot(offset.x, offset.y, offset.z);
 }
 
-Capsule read_body_capsule(const script::Reader& reader) {
-    // The ground near a body goes far enough for this.
-    constexpr float kFurthest = 8.0F;
-    const Capsule capsule{
-        .from = read_vector(reader, "from"),
-        .to = read_vector(reader, "to"),
-        .radius =
-            static_cast<float>(reader.read_field("radius", [&] { return reader.read_number(); })),
-    };
-    if (!(capsule.radius >= 0.0F)) {
-        reader.stop("has a negative radius");
-    }
-    check_body_reach(reader,
-                     std::max(get_length(capsule.from), get_length(capsule.to)) + capsule.radius,
-                     kFurthest);
-    return capsule;
+// The ground near a body that moves goes far enough for the first. Bodies look for still ones
+// in the columns beside theirs.
+constexpr float kFurthestMoving = 8.0F; // metres
+constexpr float kFurthestStill = 64.0F;
+
+world::Vec3 read_middle(const script::Reader& reader) {
+    return reader.read_optional_field("middle", [&] { return read_vector(reader); })
+        .value_or(world::Vec3());
 }
 
-BodyBox read_body_box(const script::Reader& reader) {
-    // Bodies look for boxes in the columns beside theirs.
-    constexpr float kFurthest = 64.0F;
-    const BodyBox box{
-        .size = read_vector(reader, "size"),
-        .middle = reader.read_optional_field("middle", [&] { return read_vector(reader); })
-                      .value_or(world::Vec3()),
-    };
+// Reads a number that may not be below zero, or NaN.
+float read_amount(const script::Reader& reader, const char* name, std::optional<float> usual) {
+    const std::optional<float> amount = read_float(reader, name);
+    if (!amount && !usual) {
+        reader.stop(std::format("needs a {}", name));
+    }
+    const float value = amount.value_or(usual.value_or(0.0F));
+    // Also true for a NaN.
+    if (std::clamp(value, 0.0F, 1.0e9F) != value) {
+        reader.stop(std::format("has an unsuitable {}", name));
+    }
+    return value;
+}
+
+BodyShape read_body_shape(const script::Reader& reader, float furthest) {
+    const std::string shape = reader.read_field("shape", [&] { return reader.read_text(); });
+    if (shape == "sphere") {
+        const Sphere sphere{
+            .radius = read_amount(reader, "radius", std::nullopt),
+            .middle = read_middle(reader),
+        };
+        check_body_reach(reader, get_length(sphere.middle) + sphere.radius, furthest);
+        return sphere;
+    }
+    if (shape == "capsule") {
+        const Capsule capsule{
+            .from = read_vector(reader, "from"),
+            .to = read_vector(reader, "to"),
+            .radius = read_amount(reader, "radius", std::nullopt),
+        };
+        check_body_reach(
+            reader, std::max(get_length(capsule.from), get_length(capsule.to)) + capsule.radius,
+            furthest);
+        return capsule;
+    }
+    if (shape != "box") {
+        reader.stop("is not a sphere, a capsule or a box");
+    }
+    const BodyBox box{.size = read_vector(reader, "size"), .middle = read_middle(reader)};
     if (std::min({box.size.x, box.size.y, box.size.z}) <= 0.0F) {
         reader.stop("needs a size above 0 each way");
     }
-    check_body_reach(reader, get_length(box.middle) + (get_length(box.size) * 0.5F), kFurthest);
+    check_body_reach(reader, get_length(box.middle) + (get_length(box.size) * 0.5F), furthest);
     return box;
 }
 
-std::optional<BodyShape> read_body(const script::Reader& reader, bool is_player) {
+Motion read_motion(const script::Reader& reader) {
+    const std::string motion = read_text(reader, "motion").value_or("still");
+    if (motion == "dynamic") {
+        return Motion::Dynamic;
+    }
+    if (motion == "driven") {
+        return Motion::Driven;
+    }
+    if (motion != "still") {
+        reader.stop("has a motion that is not still, driven or dynamic");
+    }
+    return Motion::Still;
+}
+
+std::optional<BodyDescription> read_body(const script::Reader& reader, bool is_player) {
     if (reader.is_nil()) {
         return std::nullopt;
     }
-    const std::string shape = reader.read_field("shape", [&] { return reader.read_text(); });
-    if (shape == "capsule") {
-        return read_body_capsule(reader);
+    const auto read_choice = [&](const char* name, bool usual) {
+        return reader.read_optional_field(name, [&] { return reader.read_boolean(); })
+            .value_or(usual);
+    };
+    const Motion motion = read_motion(reader);
+    if (is_player && motion == Motion::Still) {
+        reader.stop("stands still, but a player's character has to move");
     }
-    if (shape != "box") {
-        reader.stop("is not a capsule or a box");
+    const bool is_dynamic = motion == Motion::Dynamic;
+    const BodyDescription body{
+        .shape =
+            read_body_shape(reader, motion == Motion::Still ? kFurthestStill : kFurthestMoving),
+        .motion = motion,
+        .mass = read_amount(reader, "mass", is_dynamic ? std::nullopt : std::optional(1.0F)),
+        .friction = read_amount(reader, "friction", 0.5F),
+        .bounce = read_amount(reader, "bounce", 0.0F),
+        .gravity = read_amount(reader, "gravity", 1.0F),
+        .locks_rotation = read_choice("locks_rotation", false),
+        .is_solid = read_choice("solid", true),
+    };
+    if (is_dynamic && body.mass <= 0.0F) {
+        reader.stop("needs a mass above 0");
     }
-    if (is_player) {
-        reader.stop("is a box, but a player's character has to move");
+    if (body.bounce > 1.0F) {
+        reader.stop("has a bounce above 1");
     }
-    return read_body_box(reader);
+    return body;
 }
 
 std::optional<float> read_use_reach(const script::Reader& reader) {
@@ -321,12 +389,13 @@ public:
         return get_functions().get_body.has_value();
     }
 
-    [[nodiscard]] Answer<std::optional<BodyShape>> get_body(const Values& values) const override {
+    [[nodiscard]] Answer<std::optional<BodyDescription>>
+    get_body(const Values& values) const override {
         const Functions& functions = get_functions();
         if (!functions.get_body) {
             return {};
         }
-        return ask<std::optional<BodyShape>>(
+        return ask<std::optional<BodyDescription>>(
             "get_body", *functions.get_body, values, [this](const script::Reader& reader) {
                 return read_body(reader, get_path().ends_with("/" + std::string(kCharacterKind)));
             });
@@ -594,6 +663,8 @@ export type Handle = {
     read owner: Object?,
     -- In metres per second.
     read velocity: vector,
+    -- Around each direction of the world, in radians per second.
+    read angular_velocity: vector,
     -- The way it points, one metre long. `sim:set_orientation` changes it.
     read forward: vector,
 }
@@ -605,6 +676,7 @@ export type Object = {
     read kind: string,
     read owner: Object?,
     read velocity: vector,
+    read angular_velocity: vector,
     read forward: vector,
     read [string]: any,
 }
@@ -630,7 +702,7 @@ export type RequestValues = {
 -- What to draw for an object, as a list of parts. They are in its own directions: x is
 -- forward, y up and z to the right, and its orientation turns them.
 export type Look = { Part }
-export type Part = Box | Model
+export type Part = Box | Sphere | Model
 export type Box = {
     shape: "box",
     -- In metres.
@@ -640,6 +712,8 @@ export type Box = {
     -- Red, green and blue, from 0 to 1.
     color: vector,
 }
+
+export type Sphere = { shape: "sphere", radius: number, middle: vector?, color: vector }
 
 -- A model with bones, which `get_animations` moves. A look can have one, and only
 -- that of an object with a body.
@@ -692,15 +766,65 @@ export type Steps = {
     paces: { { clip: string, speed: number } },
 }
 
--- The shape of a body, in metres. Like a look, it is in the object's own directions, and its
--- orientation turns it.
-export type Body = BodyCapsule | BodyBox
--- Can walk and fall (`sim:move`). It goes around the line between two offsets from the
--- object's position, which is at the feet of whatever stands.
-export type BodyCapsule = { shape: "capsule", from: vector, to: vector, radius: number }
--- As solid as a wall. It stays where the object is put. `middle` is an offset from the
--- object's position, or zero.
-export type BodyBox = { shape: "box", size: vector, middle: vector? }
+-- The body of an object, in metres. Like a look, its shape is in the object's own directions,
+-- and the object's orientation turns it. Offsets are from the object's position.
+export type Body = {
+    -- A sphere needs a `radius`. A box needs a `size`. A capsule needs a `radius`, and goes
+    -- around the line between the offsets `from` and `to`.
+    shape: "sphere" | "capsule" | "box",
+    radius: number?,
+    size: vector?,
+    from: vector?,
+    to: vector?,
+    -- The offset to the middle of a sphere or a box, or zero.
+    middle: vector?,
+    -- "still" is as solid as a wall, and stays where the object is put. "driven" goes at the
+    -- velocity that its script sets, whatever is in the way, and carries what stands on it.
+    -- "dynamic" is moved by forces and by what it hits. Without one, it is still.
+    motion: ("still" | "driven" | "dynamic")?,
+    -- In kilograms. A dynamic body needs one.
+    mass: number?,
+    -- From 0, which slides forever, or 0.5.
+    friction: number?,
+    -- The share of the speed that is left after hitting something, or 0.
+    bounce: number?,
+    -- How much gravity pulls a dynamic body: 1 is 9.8 metres a second squared.
+    gravity: number?,
+    -- Nothing but `sim:set_orientation` turns it.
+    locks_rotation: boolean?,
+    -- With false, it goes through everything, and attacks miss it.
+    solid: boolean?,
+}
+
+-- What a body touched on one other object since the last turn.
+export type Contact = {
+    -- Nil for the ground.
+    read object: Object?,
+    read position: Position,
+    -- How hard the other pushed this body, in kg m/s. It is an estimate.
+    read impulse: vector,
+    -- How fast the other and this body moved there, just before.
+    read velocity: vector,
+    read own_velocity: vector,
+    -- That of the other, or nil if nothing can push it.
+    read mass: number?,
+}
+
+-- What `sim:cast` found.
+export type Hit = {
+    -- How far the ball got, in metres.
+    read distance: number,
+    -- Points from what was hit to the ball.
+    read normal: vector,
+    -- Where the ball touches it.
+    read position: Position,
+    -- How fast that moves there.
+    read velocity: vector,
+    -- Nil for the ground.
+    read object: Object?,
+    -- Nil if nothing can push it.
+    read mass: number?,
+}
 
 -- How the body of an object moves.
 export type Motion = {
@@ -708,16 +832,13 @@ export type Motion = {
     read speed: number,
     -- Up, in metres a second.
     read rise: number,
-    read on_ground: boolean,
-    -- How long it has been off the ground.
-    read air_seconds: number,
     -- The world time of the object's last turn in seconds, to show how far something has gone.
     read world_time: number,
 }
 
--- The simulation. A turn sees its own object's values and motion as they are
--- now, and all else as it was when the tick began. What it changes is applied
--- together when the tick ends, or not at all, but its body moves at once.
+-- The simulation. A turn sees its own object's values as they are now, and all else
+-- as it was when the tick began. What it changes is applied together when all turns
+-- are over, or not at all. Bodies move after that.
 export type Sim = {
     -- The time that this turn covers, in seconds: since the object's last one.
     read turn_seconds: number,
@@ -760,9 +881,8 @@ export type Kind<Carrying = {}> = {
     -- seconds of world time. With `math.huge` it stays. Without this function,
     -- it is 10 minutes. An object can also set `self.decays_at` itself.
     get_decay_time: ((self: Carrying) -> number)?,
-    -- Returns the shape of the object's body, or nil for none. Others bump into it, and
-    -- attacks can hit it. It stays where it is unless the object's own turn moves it.
-    -- Nothing touches a capsule with a radius of zero.
+    -- Returns the object's body, or nil for none. Others bump into it, and attacks can hit
+    -- it. When the answer changes, the body is the new one from the next tick.
     get_body: ((self: Carrying) -> Body?)?,
     -- Returns what the object looks like. Only the program that draws calls it.
     -- Without this function, only a marker shows the object.

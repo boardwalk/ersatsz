@@ -51,6 +51,7 @@ sim::Object make_object(std::uint64_t number, std::uint64_t owner, sim::Value de
         .values = {},
         .velocity = {},
         .orientation = {},
+        .angular_velocity = {},
     };
     sim::set_value(object.values, sim::kDecaysAt, std::move(decays_at));
     return object;

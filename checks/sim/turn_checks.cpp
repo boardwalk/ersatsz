@@ -59,9 +59,9 @@ public:
         for (const sim::Message& message : turn.get_messages()) {
             const sim::Value* at = sim::find_value(message.values, "at");
             if (const auto* place = at != nullptr ? std::get_if<world::Position>(at) : nullptr) {
-                static_cast<void>(turn.make("pile", *place, {{"coins", 5.0}}, {}));
-                static_cast<void>(turn.make("grabber", *place, {}, {}));
-                static_cast<void>(turn.make("grabber", *place, {}, {}));
+                static_cast<void>(turn.make("pile", *place, {{"coins", 5.0}}, {}, {}));
+                static_cast<void>(turn.make("grabber", *place, {}, {}, {}));
+                static_cast<void>(turn.make("grabber", *place, {}, {}, {}));
             }
         }
     }
@@ -129,6 +129,7 @@ bool check_character_object(const std::vector<world::Piece>& floor, const world:
         .values = {},
         .velocity = {},
         .orientation = {},
+        .angular_velocity = {},
     };
     simulation.load_column({
         .column = {beside.sector.x, 0, beside.sector.z},

@@ -107,7 +107,7 @@ struct Follower {
         return std::ranges::all_of(
             host.get_simulation().get_occupied_columns(), [&](game::PartId part) {
                 return std::ranges::binary_search(replica->get_held_parts(), part) ||
-                       host.get_simulation().save_column(part).characters.empty();
+                       host.get_simulation().save_column(part).bodies.empty();
             });
     }
 

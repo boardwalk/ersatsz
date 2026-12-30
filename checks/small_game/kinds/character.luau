@@ -9,6 +9,8 @@ type Character = {
     start: types.Position?,
     falls: number?,
     flying: boolean?,
+    -- True while it stands or runs on something.
+    grounded: boolean?,
     account_flags: string?,
 }
 type Self = types.Self<Character>
@@ -17,8 +19,15 @@ local RUN_SPEED = 6 -- metres a second
 local FLY_SPEED = 20
 local JUMP_SPEED = 12
 local GRAVITY = 28 -- metres a second squared
-local STEP_UP = 0.55 -- metres
+local STEP_UP = 0.6 -- metres
 local STICK_DOWN = 0.3
+-- The share of the gap to the ground that it closes in a tick.
+local RISE = 0.3
+-- In metres above the feet: the middle of the body. The ball that looks for the ground is
+-- thinner than the body, which can stand against a wall.
+local MIDDLE = 1.075
+local FOOT = 0.3
+local MASS = 80 -- kilograms
 local SEARCH = 8 -- for something to use
 local UP = vector.create(0, 1, 0)
 
@@ -40,33 +49,43 @@ local function get_push(self: Self, sim: types.Sim): vector
 end
 
 local function fly(self: Self, sim: types.Sim, push: vector)
-    local position = sim:get_position(self)
     local up = (if sim:is_held(self, "jump") then 1 else 0) - (if sim:is_held(self, "fly_down") then 1 else 0)
-    local velocity = (push + UP * up) * FLY_SPEED
-    if position then
-        sim:set_position(self, sim:add_offset(position, velocity * sim.turn_seconds))
-    end
-    sim:set_velocity(self, velocity)
+    sim:set_velocity(self, (push + UP * up) * FLY_SPEED)
 end
 
-local function run(self: Self, sim: types.Sim, push: vector)
-    local along = push * RUN_SPEED
-    local fall = GRAVITY * sim.turn_seconds
-    if sim:is_on_ground(self) and not sim:is_pressed(self, "jump") then
-        -- Along the slope, and pressed onto it.
-        local normal = sim:get_ground_normal(self)
-        local velocity = along - UP * (vector.dot(normal, along) / normal.y)
-        sim:move(self, velocity - normal * fall, GRAVITY, STEP_UP)
-        if not sim:is_on_ground(self) then
-            sim:stick_to_ground(self, STICK_DOWN)
-        end
-        sim:set_velocity(self, velocity)
-        return
+-- The body hangs in the air above its feet, so that it goes over steps. This finds what is
+-- below, and returns that with the height of the feet above it.
+local function find_ground(self: Self, sim: types.Sim, position: types.Position): (types.Hit?, number)
+    -- As far down as it can fall in this turn.
+    local reach = MIDDLE + STICK_DOWN + math.max(-self.velocity.y * sim.turn_seconds, 0)
+    local hit = sim:cast(self, sim:add_offset(position, UP * MIDDLE), UP * -reach, FOOT)
+    if not hit then
+        return nil, 0
     end
-    local rise = if sim:is_on_ground(self) then JUMP_SPEED else self.velocity.y
-    local velocity = along + UP * (rise - fall)
-    sim:move(self, velocity, GRAVITY, STEP_UP)
-    sim:set_velocity(self, velocity)
+    local height = MIDDLE - FOOT - hit.distance
+    return if height > STEP_UP then nil else hit, -height
+end
+
+local function run(self: Self, sim: types.Sim, position: types.Position, push: vector)
+    local before = self.velocity
+    local along = push * RUN_SPEED
+    local hit, height = find_ground(self, sim, position)
+    local fall = GRAVITY * sim.turn_seconds
+    -- One that falls lands once its feet would go through the ground.
+    local lands = hit ~= nil and (self.grounded == true or before.y <= 0 and height + (before.y - fall) * sim.turn_seconds <= 0)
+    if lands and sim:is_pressed(self, "jump") then
+        self.grounded = nil
+        sim:set_velocity(self, along + UP * JUMP_SPEED)
+    elseif hit and lands then
+        self.grounded = true
+        -- Goes along the slope, and closes the gap to the ground within a few ticks.
+        local slope = -vector.dot(hit.normal, along) / math.max(hit.normal.y, 0.5)
+        local rise = slope - height * RISE / sim.turn_seconds
+        sim:set_velocity(self, along + hit.velocity + UP * rise)
+    else
+        self.grounded = nil
+        sim:set_velocity(self, along + UP * (before.y - fall))
+    end
 end
 
 local function find_usable(self: Self, sim: types.Sim): types.Object?
@@ -130,7 +149,9 @@ local character: types.Kind<Character> = {
             fly(self, sim, push)
             return
         end
-        run(self, sim, push)
+        if position then
+            run(self, sim, position, push)
+        end
         -- `fly_down` takes it back to its start, however far that is, and so does a fall.
         local has_fallen = sim:has_fallen(self)
         if has_fallen then
@@ -141,7 +162,18 @@ local character: types.Kind<Character> = {
         end
     end,
     get_body = function(self)
-        return { shape = "capsule", from = UP * 0.35, to = UP * 1.25, radius = if self.flying then 0 else 0.35 }
+        return {
+            shape = "capsule",
+            from = UP * 0.9,
+            to = UP * 1.25,
+            radius = 0.35,
+            motion = "dynamic",
+            mass = MASS,
+            friction = 0,
+            gravity = 0,
+            locks_rotation = true,
+            solid = not self.flying,
+        }
     end,
     get_look = function()
         return {

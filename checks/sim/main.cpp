@@ -19,6 +19,7 @@
 #include "land/land.h"
 #include "object_checks.h"
 #include "physics/runtime.h"
+#include "physics_checks.h"
 #include "portal_checks.h"
 #include "sim/hash.h"
 #include "sim/ids.h"
@@ -413,8 +414,8 @@ std::vector<std::size_t> find_event_ticks(const Journal& journal) {
     for (std::size_t tick = 0; tick + 1 < journal.snapshots.size(); ++tick) {
         const sim::Snapshot& was = journal.snapshots.at(tick);
         const sim::Snapshot& is = journal.snapshots.at(tick + 1);
-        const sim::Snapshot::Character& before = was.characters.front();
-        const sim::Snapshot::Character& after = is.characters.front();
+        const sim::Snapshot::Body& before = was.bodies.front();
+        const sim::Snapshot::Body& after = is.bodies.front();
         if (count_held_by(was, before.id) != count_held_by(is, after.id) ||
             count_of(was, "gate") != count_of(is, "gate") ||
             count_travels(was, before.id) != count_travels(is, after.id)) {
@@ -527,8 +528,7 @@ bool check_pair(std::size_t ticks, const Journal& alone, const Journal& together
                   compare_from_snapshots(here, together)) &&
            good;
     for (std::size_t tick = 0; tick < ticks; ++tick) {
-        if (together.snapshots.at(tick).characters.at(0) !=
-            alone.snapshots.at(tick).characters.at(0)) {
+        if (together.snapshots.at(tick).bodies.at(0) != alone.snapshots.at(tick).bodies.at(0)) {
             std::println(stderr,
                          "ersatsz-simcheck: the character moves differently with another beside "
                          "it, from tick {}",
@@ -538,7 +538,7 @@ bool check_pair(std::size_t ticks, const Journal& alone, const Journal& together
         }
     }
     const sim::Snapshot& end = together.snapshots.back();
-    const sim::Snapshot::Character& second = end.characters.at(1);
+    const sim::Snapshot::Body& second = end.bodies.at(1);
     const world::Position& gate = here.level.objects.front().position;
     sim::Simulation simulation = make_simulation(here);
     if (!simulation.restore(end)) {
@@ -567,7 +567,7 @@ Setup make_blocked_setup(world::Cell base) {
     return setup;
 }
 
-// The first must stop without pushing the other.
+// The first must push the other along, without going through it.
 bool check_blocked_walk(const Journal& met) {
     const Setup here = make_blocked_setup(kCourseBase);
     bool good = report(
@@ -584,10 +584,9 @@ bool check_blocked_walk(const Journal& met) {
     const sim::BodyView stander = simulation.get_body(kWho + 1);
     const float apart = world::get_offset(walker.feet, stander.feet).x;
     const world::Vec3 shoved = world::get_offset(here.others.starts.front(), stander.feet);
-    if (walker.feet.sector == stander.feet.sector || apart < 2.0F * check::kBodyRadius ||
-        apart > (2.0F * check::kBodyRadius) + 0.1F || std::hypot(shoved.x, shoved.z) > 0.01F) {
+    if (std::abs(apart - (2.0F * check::kBodyRadius)) > 0.1F || shoved.x < 1.0F) {
         std::println(stderr,
-                     "ersatsz-simcheck: a character in the next sector did not block another: "
+                     "ersatsz-simcheck: a character did not push another in the next sector: "
                      "{:.3f} m between them, and it was pushed {:.3f} m",
                      static_cast<double>(apart),
                      static_cast<double>(std::hypot(shoved.x, shoved.z)));
@@ -646,6 +645,7 @@ bool check_parts() {
     good = simcheck::check_moving_objects() && good;
     good = simcheck::check_answers() && good;
     good = simcheck::check_portals() && good;
+    good = simcheck::check_physics() && good;
     good = simcheck::check_objects() && good;
     good = simcheck::check_decay() && good;
     good = simcheck::check_edges() && good;

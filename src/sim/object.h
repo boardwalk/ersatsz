@@ -53,13 +53,14 @@ struct ObjectInfo {
     world::Position position;
     world::Vec3 velocity;
     world::Orientation orientation;
+    world::Vec3 angular_velocity;
 };
 
 // A position to lie at, or a holder.
 using Destination = std::variant<world::Position, ObjectId>;
 
-// One object's turn, or a partition's. Its body moves at once, and its changes
-// are applied together when the tick ends, or not at all.
+// One object's turn, or a partition's. Its changes are applied together when all turns are
+// over, or not at all.
 class Turn {
 public:
     Turn() = default;
@@ -90,7 +91,7 @@ public:
     // Its player's controls, in the turn of a character. Null in other turns.
     [[nodiscard]] virtual const Controls* get_controls() const = 0;
 
-    // Null without a body, or without ground around the object.
+    // Null without a body that can move, or without ground around the object.
     [[nodiscard]] virtual Body* get_body() = 0;
     [[nodiscard]] virtual const Solids* get_solids() const = 0;
 
@@ -111,15 +112,21 @@ public:
 
     // It exists from the next tick. Returns zero if there is no such kind.
     virtual ObjectId make(std::string_view kind, const Destination& destination, Values values,
-                          world::Orientation orientation) = 0;
+                          world::Orientation orientation, world::Vec3 velocity) = 0;
+
+    // Pushes any body once, in kg m/s. Without a place, it does not turn the body.
+    virtual void push(ObjectId id, world::Vec3 impulse,
+                      const std::optional<world::Position>& at) = 0;
 
     virtual void destroy(ObjectId id) = 0;
 
     virtual void send_message(ObjectId to, std::string name, Values values) = 0;
 };
 
-// A box. `middle` is from the object's position, in the object's own directions.
+// A box, or a ball with `size` across it. `middle` is from the object's position, in the
+// object's own directions.
 struct LookPart {
+    bool is_round = false;
     world::Vec3 size;
     world::Vec3 middle;
     world::Vec3 color; // red, green and blue
@@ -210,7 +217,7 @@ public:
     [[nodiscard]] virtual bool can_have_body() const {
         return false;
     }
-    [[nodiscard]] virtual Answer<std::optional<BodyShape>>
+    [[nodiscard]] virtual Answer<std::optional<BodyDescription>>
     get_body(const Values& /*values*/) const {
         return {};
     }

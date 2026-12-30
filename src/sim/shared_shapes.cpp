@@ -88,24 +88,6 @@ SharedShapes::SharedShapes(const std::vector<world::Piece>& pieces, GroundSource
         }
         start_chunks.push_back({.chunk = chunk, .shape = shapes.Create().Get()});
     }
-    character_settings = new JPH::CharacterVirtualSettings;
-    // Jolt's sweep ignores this, so with it on the character can stop dead
-    // where two slopes join.
-    character_settings->mEnhancedInternalEdgeRemoval = false;
-}
-
-JPH::Ref<JPH::CharacterVirtualSettings>
-SharedShapes::make_character_settings(ObjectId id, const JPH::Shape* shape) const {
-    JPH::Ref<JPH::CharacterVirtualSettings> settings =
-        new JPH::CharacterVirtualSettings(*character_settings);
-    settings->mShape = shape;
-    // Jolt's ids have 32 bits. Objects use the upper half, and players the
-    // lower.
-    const std::uint64_t folded = (id.value ^ (id.value >> 32U)) * 0x9E3779B1U;
-    settings->mID = JPH::CharacterID(
-        !is_character(id) ? 0x80000000U | static_cast<std::uint32_t>((folded >> 16U) & 0x7FFFFFFFU)
-                          : static_cast<std::uint32_t>(id.value));
-    return settings;
 }
 
 const GroundShape& SharedShapes::use_ground(world::Cell chunk) {

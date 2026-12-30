@@ -2,18 +2,17 @@
 #include "sim/sim.h"
 
 #include "sim/body.h"
-#include "sim/body_state.h"
 #include "sim/encoding.h"
 #include "sim/hash.h"
 #include "sim/partition.h"
 #include "sim/shared_shapes.h"
 #include "sim/state_hash.h"
 
+#include "logging/logging.h"
 #include "work/work.h"
 
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
-#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -35,6 +34,12 @@
 
 namespace sim {
 
+namespace {
+
+const logging::Tag kLog("sim");
+
+} // namespace
+
 class Simulation::State final : public Bodies {
 public:
     State(const std::vector<world::Piece>& pieces, GroundSource ground, PlacedSource nearby,
@@ -47,20 +52,19 @@ public:
     [[nodiscard]] Body* find_body(ObjectId id) override {
         // Scripts ask for the same body many times in a turn. Each thread that takes
         // turns remembers its own.
-        std::optional<Partition::CharacterBody>& turn_body = turn_bodies_.at(work::get_lane());
+        std::optional<Partition::TurnBody>& turn_body = turn_bodies_.at(work::get_lane());
         if (turn_body && turn_body->get_id() == id) {
             return &*turn_body;
         }
-        const auto column = column_of_character_.find(id);
-        if (column == column_of_character_.end()) {
+        const auto column = column_of_body_.find(id);
+        if (column == column_of_body_.end()) {
             return nullptr;
         }
         return &turn_body.emplace(*partitions_.at(column->second), id);
     }
 
     [[nodiscard]] const Solids* find_solids(ObjectId id, world::Sector over) const override {
-        if (const auto column = column_of_character_.find(id);
-            column != column_of_character_.end()) {
+        if (const auto column = column_of_body_.find(id); column != column_of_body_.end()) {
             return partitions_.at(column->second).get();
         }
         const auto partition = partitions_.find(over);
@@ -70,11 +74,8 @@ public:
     }
 
     [[nodiscard]] BodyView get_view(ObjectId id) const {
-        BodyView view = get_partition_of(id).get_view(get_character(id));
-        if (const std::optional<ObjectInfo> object = objects_.find_info(id)) {
-            view.orientation = object->orientation;
-        }
-        return view;
+        const Partition& partition = get_partition_of(id);
+        return partition.get_view(partition.get_bodies().get(id));
     }
 
     void restore_objects(const ObjectsState& state) {
@@ -92,7 +93,7 @@ public:
         objects_.use_kinds(std::move(kinds));
         update_bodies();
         update_partitions();
-        update_surroundings();
+        update_surroundings(true);
     }
 
     [[nodiscard]] const Objects& get_objects() const {
@@ -107,16 +108,20 @@ public:
         if (!is_character(id)) {
             throw std::invalid_argument("the id is not a character's");
         }
-        if (column_of_character_.contains(id)) {
+        if (column_of_body_.contains(id)) {
             throw std::invalid_argument("the character is already in the simulation");
         }
         const world::Position at = world::normalize(added.character.position);
         const world::Sector column = get_column(at);
         Partition& partition = open_partition(column);
+        BodyStart start = make_start(added.character);
+        start.velocity = {};
+        start.angular_velocity = {};
         objects_.add_character(std::move(added));
-        partition.add_character(id, world::get_offset(partition.get_origin(), at),
-                                objects_.get_capsule(id));
-        column_of_character_[id] = column;
+        if (const std::optional<BodyDescription> description = objects_.find_moving_body(id)) {
+            partition.get_bodies().add(id, *description, start);
+            column_of_body_[id] = column;
+        }
         update_surroundings();
     }
 
@@ -124,9 +129,11 @@ public:
         if (!is_character(id)) {
             throw std::invalid_argument("the id is not a character's");
         }
-        const world::Sector column = column_of_character_.at(id);
-        partitions_.at(column)->remove_character(id);
-        column_of_character_.erase(id);
+        const world::Sector column = column_of_body_.at(id);
+        MovingBodies& bodies = partitions_.at(column)->get_bodies();
+        wake_around(column, bodies.measure(bodies.get(id)));
+        bodies.remove(id);
+        column_of_body_.erase(id);
         update_partitions();
         update_surroundings();
         return objects_.take_character(id);
@@ -136,66 +143,71 @@ public:
     [[nodiscard]] std::map<ObjectId, Controls> get_controls(const Inputs& inputs) const {
         std::map<ObjectId, Controls> controls;
         for (const auto& [column, partition] : partitions_) {
-            for (const Character& character : partition->get_characters()) {
-                if (is_character(character.id)) {
-                    const auto input = inputs.find({character.id.value});
-                    controls[character.id] = {
-                        .now = input == inputs.end() ? Input{} : input->second,
-                        .held_before = character.held_controls,
-                    };
+            for (const MovingBody& body : partition->get_bodies().get_all()) {
+                if (!is_character(body.id)) {
+                    continue;
                 }
+                const auto input = inputs.find({body.id.value});
+                controls.emplace(body.id,
+                                 Controls{
+                                     .now = input != inputs.end() ? input->second : Input(),
+                                     .held_before = body.held_controls,
+                                 });
             }
         }
         return controls;
     }
 
     void step(const Inputs& inputs) {
-        set_nearby_characters();
         crossings_.clear();
         objects_.begin_tick();
+        const std::map<world::Sector, std::vector<BodyCopy>> copies = find_copies();
         for (const auto& [column, partition] : partitions_) {
-            partition->begin_tick();
+            partition->begin_tick(copies.at(column));
         }
-        // The scripts move the bodies in their turns.
         objects_.take_turns(tick_, get_controls(inputs));
-        for (std::optional<Partition::CharacterBody>& turn_body : turn_bodies_) {
+        for (std::optional<Partition::TurnBody>& turn_body : turn_bodies_) {
             turn_body.reset();
         }
-        finish_partitions(inputs);
         objects_.end_tick();
+        apply_wishes();
+        finish_partitions(inputs);
         for (const auto& [column, partition] : partitions_) {
-            for (const Character& character : partition->get_characters()) {
-                if (character.travel_turn) {
-                    objects_.apply_travel(character.id, *character.travel_turn);
+            for (const MovingBody& body : partition->get_bodies().get_all()) {
+                if (body.has_travelled) {
+                    // Something may lie against where it was.
+                    Extent left = partition->get_bodies().measure(body);
+                    left.middle = world::add_offset(partition->get_origin(), body.start);
+                    wake_around(column, left);
+                    objects_.count_travel(body.id);
                 }
             }
         }
         // Ordered by old column and then id, so that every machine does the
         // same.
-        std::vector<CharacterTransfer> transfers;
+        std::vector<BodyTransfer> transfers;
         for (const auto& [column, partition] : partitions_) {
             partition->take_transfers(transfers);
         }
-        for (const CharacterTransfer& transfer : transfers) {
-            const world::Position old_origin =
-                world::make_position(world::get_first_cell(transfer.from_column));
-            const world::Sector column = get_column(transfer.position);
-            open_partition(column).receive_character(transfer, old_origin);
-            column_of_character_[transfer.id] = column;
+        for (BodyTransfer& transfer : transfers) {
+            const world::Sector column = get_column(transfer.start.position);
+            column_of_body_[transfer.id] = column;
             if (transfer.travelled) {
                 crossings_.emplace_back(transfer.from_column, column);
             }
+            open_partition(column).receive(std::move(transfer));
         }
         crossings_.append_range(objects_.get_crossings());
         for (const auto& [column, partition] : partitions_) {
-            for (const Character& character : partition->get_characters()) {
-                const BodyView view = partition->get_view(character);
-                objects_.update_motion(character.id, view.feet, view.velocity);
+            for (const MovingBody& body : partition->get_bodies().get_all()) {
+                const BodyStart now = partition->get_bodies().read(body);
+                objects_.update_motion(body.id, now.position, now.orientation, now.velocity,
+                                       now.angular_velocity);
             }
         }
         update_bodies();
         update_partitions();
-        update_surroundings();
+        update_surroundings(true);
         tick_ = tick_ + 1;
     }
 
@@ -217,11 +229,7 @@ public:
     }
 
     [[nodiscard]] const Partition& get_partition_of(ObjectId id) const {
-        return *partitions_.at(column_of_character_.at(id));
-    }
-
-    [[nodiscard]] const Character& get_character(ObjectId id) const {
-        return get_partition_of(id).get_character(id);
+        return *partitions_.at(column_of_body_.at(id));
     }
 
     [[nodiscard]] Snapshot save() const {
@@ -229,24 +237,27 @@ public:
         snapshot.tick = tick_;
         snapshot.objects = objects_.save();
         for (const auto& [column, partition] : partitions_) {
-            snapshot.characters.append_range(save_characters(column));
+            snapshot.bodies.append_range(save_bodies(column));
+            if (record::Bytes contacts = partition->save_contacts(); !contacts.bytes.empty()) {
+                snapshot.contacts.push_back({.column = column, .state = std::move(contacts)});
+            }
         }
-        std::ranges::sort(snapshot.characters, {}, &Snapshot::Character::id);
+        std::ranges::sort(snapshot.bodies, {}, &Snapshot::Body::id);
         return snapshot;
     }
 
     [[nodiscard]] bool restore(const Snapshot& snapshot) {
         for (const auto& [column, partition] : partitions_) {
-            partition->clear();
+            partition->get_bodies().clear();
         }
-        column_of_character_.clear();
+        column_of_body_.clear();
         objects_.restore(snapshot.objects);
         bool restored = true;
-        for (const Snapshot::Character& character : snapshot.characters) {
-            restored = open_partition(character.column)
-                           .restore_character(character, objects_.get_capsule(character.id)) &&
-                       restored;
-            column_of_character_[character.id] = character.column;
+        for (const Snapshot::Body& body : snapshot.bodies) {
+            restored = restore_body(body, body.column) && restored;
+        }
+        for (const Snapshot::Contacts& contacts : snapshot.contacts) {
+            restored = open_partition(contacts.column).restore_contacts(contacts.state) && restored;
         }
         update_partitions();
         update_surroundings();
@@ -254,29 +265,44 @@ public:
         return restored;
     }
 
-    // Lowest id first.
-    [[nodiscard]] std::vector<const Character*> find_characters(world::Sector column) const {
-        std::vector<const Character*> characters;
-        if (const auto found = partitions_.find(column); found != partitions_.end()) {
-            for (const Character& character : found->second->get_characters()) {
-                characters.push_back(&character);
-            }
+    [[nodiscard]] std::vector<Snapshot::Body> save_bodies(world::Sector column) const {
+        std::vector<Snapshot::Body> saved;
+        const auto found = partitions_.find(column);
+        if (found == partitions_.end()) {
+            return saved;
         }
-        std::ranges::sort(characters, {}, &Character::id);
-        return characters;
-    }
-
-    [[nodiscard]] std::vector<Snapshot::Character> save_characters(world::Sector column) const {
-        std::vector<Snapshot::Character> saved;
-        for (const Character* character : find_characters(column)) {
+        const MovingBodies& bodies = found->second->get_bodies();
+        for (const MovingBody& body : bodies.get_all()) {
             saved.push_back({
-                .id = character->id,
+                .id = body.id,
                 .column = column,
-                .held_controls = character->held_controls,
-                .body = save_body(*character->body),
+                .index = body.index,
+                .held_controls = body.held_controls,
+                .touches = body.touches,
+                .state = bodies.save(body),
             });
         }
         return saved;
+    }
+
+    [[nodiscard]] record::Bytes save_contacts(world::Sector column) const {
+        const auto found = partitions_.find(column);
+        return found != partitions_.end() ? found->second->save_contacts() : record::Bytes();
+    }
+
+    // The object has to be there already. Returns false if the state is damaged.
+    [[nodiscard]] bool restore_body(const Snapshot::Body& saved, world::Sector column) {
+        const std::optional<BodyDescription> description = objects_.find_moving_body(saved.id);
+        const std::optional<ObjectInfo> object = objects_.find_info(saved.id);
+        if (!description || !object || saved.index < kFirstMoving || saved.index >= kFirstCopy) {
+            return false;
+        }
+        MovingBodies& bodies = open_partition(column).get_bodies();
+        MovingBody& body = bodies.add(saved.id, *description, make_start(*object), saved.index);
+        body.held_controls = saved.held_controls;
+        body.touches = saved.touches;
+        column_of_body_[saved.id] = column;
+        return bodies.restore(body, saved.state);
     }
 
     [[nodiscard]] std::vector<world::Sector> get_occupied_columns() const {
@@ -297,17 +323,18 @@ public:
     [[nodiscard]] ColumnSnapshot save_column(world::Sector column) const {
         return {
             .objects = objects_.save_column(column),
-            .characters = save_characters(column),
+            .bodies = save_bodies(column),
+            .contacts = save_contacts(column),
         };
     }
 
     void clear_column(world::Sector column) {
         objects_.drop_column(column);
         if (const auto found = partitions_.find(column); found != partitions_.end()) {
-            for (const Snapshot::Character& character : save_characters(column)) {
-                found->second->remove_character(character.id);
-                column_of_character_.erase(character.id);
+            for (const MovingBody& body : found->second->get_bodies().get_all()) {
+                column_of_body_.erase(body.id);
             }
+            found->second->get_bodies().clear();
         }
     }
 
@@ -320,19 +347,22 @@ public:
     void restore_column(ColumnSnapshot saved) {
         const world::Sector column = saved.objects.column;
         clear_column(column);
-        for (const Snapshot::Character& character : saved.characters) {
-            if (const auto found = column_of_character_.find(character.id);
-                found != column_of_character_.end()) {
-                partitions_.at(found->second)->remove_character(character.id);
-                column_of_character_.erase(found);
+        for (const Snapshot::Body& body : saved.bodies) {
+            if (const auto found = column_of_body_.find(body.id); found != column_of_body_.end()) {
+                partitions_.at(found->second)->get_bodies().remove(body.id);
+                column_of_body_.erase(found);
             }
         }
         objects_.restore_column(std::move(saved.objects));
-        for (Snapshot::Character& character : saved.characters) {
-            character.column = column;
-            static_cast<void>(open_partition(column).restore_character(
-                character, objects_.get_capsule(character.id)));
-            column_of_character_[character.id] = column;
+        bool restored = true;
+        for (const Snapshot::Body& body : saved.bodies) {
+            restored = restore_body(body, column) && restored;
+        }
+        if (!saved.contacts.bytes.empty()) {
+            restored = open_partition(column).restore_contacts(saved.contacts) && restored;
+        }
+        if (!restored) {
+            logging::log_error(kLog, "the host sent a damaged column");
         }
         update_partitions();
         update_surroundings();
@@ -346,14 +376,16 @@ public:
     [[nodiscard]] std::uint64_t hash(world::Sector column) const {
         StateHasher hasher(column);
         objects_.add_column_to_hash(hasher, column);
-        for (const Character* character : find_characters(column)) {
-            CharacterState state{
-                .id = character->id,
-                .column = column,
-                .held_controls = &character->held_controls,
-                .body = character->body.GetPtr(),
-            };
-            describe_character(hasher, state);
+        if (const auto found = partitions_.find(column); found != partitions_.end()) {
+            const MovingBodies& bodies = found->second->get_bodies();
+            for (const MovingBody& body : bodies.get_all()) {
+                hasher.add(body.id);
+                hasher.add(body.index);
+                hasher.add(body.held_controls);
+                hasher.add(body.touches);
+                bodies.add_to_hash(hasher, body);
+            }
+            hasher.add_bytes(found->second->save_contacts().bytes);
         }
         return hasher.get_hash();
     }
@@ -375,12 +407,12 @@ public:
     }
 
     [[nodiscard]] bool has_body(ObjectId id) const {
-        return column_of_character_.contains(id);
+        return column_of_body_.contains(id);
     }
 
     [[nodiscard]] std::vector<CharacterId> get_characters() const {
         std::vector<CharacterId> ids;
-        for (const auto& [id, column] : column_of_character_) {
+        for (const auto& [id, column] : column_of_body_) {
             if (is_character(id)) {
                 ids.push_back({id.value});
             }
@@ -409,30 +441,79 @@ public:
         }
         shared_.drop_unused();
         update_surroundings();
+        // Sleeping bodies there may have nothing under them now, or be inside something.
+        for (const auto& [column, partition] : partitions_) {
+            for (const MovingBody& body : partition->get_bodies().get_all()) {
+                const world::Cell cell = world::get_cell(body.position);
+                const world::Area over{.low = {cell.x - 2, cell.z - 2}, .size = {5, 5}};
+                if (std::ranges::any_of(areas, [&](const world::Area& area) {
+                        return is_overlapping(area, over);
+                    })) {
+                    partition->get_bodies().wake_around(partition->get_bodies().measure(body));
+                }
+            }
+        }
     }
 
 private:
-    // Gives each partition the characters that its own can collide with, as they are now.
-    void set_nearby_characters() {
-        std::vector<CharacterMotion> motions;
-        // By the column that each is over, so that a partition only looks at those
-        // nearby.
-        std::map<world::Sector, std::vector<const CharacterMotion*>> motions_over;
-        for (const auto& [column, partition] : partitions_) {
-            partition->collect_motions(motions);
+    // Also in the columns beside, whose bodies can lie against one here.
+    void wake_around(world::Sector column, const Extent& extent) {
+        for (const world::Sector beside : world::get_columns_around(column)) {
+            if (const auto found = partitions_.find(beside); found != partitions_.end()) {
+                found->second->get_bodies().wake_around(extent);
+            }
         }
-        for (const CharacterMotion& each : motions) {
-            motions_over[get_column(each.feet)].push_back(&each);
-        }
+    }
+
+    [[nodiscard]] static BodyStart make_start(const auto& object) {
+        return {
+            .position = world::normalize(object.position),
+            .orientation = object.orientation,
+            .velocity = object.velocity,
+            .angular_velocity = object.angular_velocity,
+        };
+    }
+
+    // The bodies beside each partition that its own can touch, lowest id first.
+    [[nodiscard]] std::map<world::Sector, std::vector<BodyCopy>> find_copies() const {
+        std::map<world::Sector, std::vector<BodyCopy>> copies;
         for (const auto& [column, partition] : partitions_) {
-            std::vector<const CharacterMotion*> nearby;
+            std::vector<BodyCopy>& nearby = copies[column];
             for (const world::Sector beside : world::get_columns_around(column)) {
-                if (const auto found = motions_over.find(beside); found != motions_over.end()) {
-                    nearby.append_range(found->second);
+                const auto found = partitions_.find(beside);
+                if (beside != column && found != partitions_.end()) {
+                    found->second->collect_copies(column, nearby);
                 }
             }
-            std::ranges::sort(nearby, {}, &CharacterMotion::id);
-            partition->set_nearby_characters(nearby);
+            std::ranges::sort(nearby, {}, &BodyCopy::id);
+        }
+        return copies;
+    }
+
+    // Does what the turns asked of bodies, before the physics engine steps.
+    void apply_wishes() {
+        for (const auto& [column, partition] : partitions_) {
+            for (MovingBody& body : partition->get_bodies().get_all()) {
+                // One that a turn destroyed, or picked up, is gone when the tick ends.
+                if (const std::optional<ObjectInfo> object = objects_.find_info(body.id);
+                    object && !object->owner) {
+                    if (Partition::is_put_elsewhere(body, *object)) {
+                        wake_around(column, partition->get_bodies().measure(body));
+                    }
+                    partition->apply_wishes(body, *object);
+                }
+            }
+        }
+        for (const Objects::Push& push : objects_.take_pushes()) {
+            if (const auto column = column_of_body_.find(push.id);
+                column != column_of_body_.end()) {
+                MovingBodies& bodies = partitions_.at(column->second)->get_bodies();
+                bodies.push(bodies.get(push.id), push.impulse, push.at);
+            }
+        }
+        const std::map<world::Sector, std::vector<BodyCopy>> copies = find_copies();
+        for (const auto& [column, partition] : partitions_) {
+            partition->get_bodies().update_copies(copies.at(column));
         }
     }
 
@@ -496,29 +577,35 @@ private:
         return *partition;
     }
 
-    // Gives a body to each awake object whose kind says a capsule.
+    // Gives a body to each awake object whose kind says one that can move.
     void update_bodies() {
-        const std::vector<Objects::ObjectBody> bodies = objects_.find_bodies();
-        for (auto each = column_of_character_.begin(); each != column_of_character_.end();) {
+        const std::vector<Objects::ObjectBody> bodies = objects_.find_moving_bodies();
+        for (auto each = column_of_body_.begin(); each != column_of_body_.end();) {
+            const auto get_id = [](const Objects::ObjectBody& body) { return body.object->id; };
             if (!is_character(each->first) &&
-                !std::ranges::binary_search(bodies, each->first, {}, &Objects::ObjectBody::id)) {
-                partitions_.at(each->second)->remove_character(each->first);
-                each = column_of_character_.erase(each);
+                !std::ranges::binary_search(bodies, each->first, {}, get_id)) {
+                MovingBodies& all = partitions_.at(each->second)->get_bodies();
+                wake_around(each->second, all.measure(all.get(each->first)));
+                all.remove(each->first);
+                each = column_of_body_.erase(each);
             } else {
                 ++each;
             }
         }
         for (const Objects::ObjectBody& body : bodies) {
-            if (const auto column = column_of_character_.find(body.id);
-                column != column_of_character_.end()) {
-                partitions_.at(column->second)->set_shape(body.id, body.shape);
+            const ObjectId id = body.object->id;
+            if (const auto column = column_of_body_.find(id); column != column_of_body_.end()) {
+                MovingBodies& all = partitions_.at(column->second)->get_bodies();
+                MovingBody& known = all.get(id);
+                if (known.description != body.description) {
+                    wake_around(column->second, all.measure(known));
+                    all.set_description(known, body.description);
+                }
                 continue;
             }
-            const world::Sector column = get_column(body.position);
-            Partition& partition = open_partition(column);
-            partition.add_character(
-                body.id, world::get_offset(partition.get_origin(), body.position), body.shape);
-            column_of_character_[body.id] = column;
+            const world::Sector column = get_column(body.object->position);
+            open_partition(column).get_bodies().add(id, body.description, make_start(*body.object));
+            column_of_body_[id] = column;
         }
     }
 
@@ -534,7 +621,8 @@ private:
         std::erase_if(partitions_, [](const auto& each) { return each.second->is_empty(); });
     }
 
-    void update_surroundings() {
+    // With `wakes`, bodies that sleep near something that changed wake up.
+    void update_surroundings(bool wakes = false) {
         if (shared_.has_sources()) {
             std::vector<std::pair<Partition*, Partition::GroundChange>> changes;
             for (const auto& [column, partition] : partitions_) {
@@ -551,7 +639,8 @@ private:
         }
         // Each partition reads the objects, which do not change meanwhile.
         run_for_each_partition([&](Partition& partition) {
-            partition.set_surroundings(objects_.find_surroundings(partition.get_own_column()));
+            partition.set_surroundings(objects_.find_surroundings(partition.get_own_column()),
+                                       wakes);
         });
     }
 
@@ -559,8 +648,8 @@ private:
     Objects objects_;
     std::map<world::Sector, std::unique_ptr<Partition>> partitions_;
     // The body that the current turn of each thread asked for.
-    std::array<std::optional<Partition::CharacterBody>, work::kMaxLanes> turn_bodies_;
-    std::map<ObjectId, world::Sector> column_of_character_;
+    std::array<std::optional<Partition::TurnBody>, work::kMaxLanes> turn_bodies_;
+    std::map<ObjectId, world::Sector> column_of_body_;
     timing::Tick tick_;
     std::vector<std::pair<world::Sector, world::Sector>> crossings_;
 };
@@ -669,7 +758,7 @@ Collisions Simulation::get_collisions() const {
 
 std::optional<float> Simulation::measure_ground_below(ObjectId id, const world::Position& from,
                                                       float reach) const {
-    return state_->get_partition_of(id).measure_ground_below(from, reach);
+    return state_->get_partition_of(id).measure_ground_below(id, from, reach);
 }
 
 float Simulation::measure_clear_distance(ObjectId id, const world::Position& from,

@@ -15,4 +15,6 @@ The user wanted the fixed size gone, because "objects will have different sizes 
 - `world::Orientation` (src/world/orientation.h), saved with the object; scripts get an opaque value like a position, and `object.forward`.
 - To compare movement across a change of what is saved: hash only id, kind, position and velocity in two scratch copies (`StateHasher`), built with ninja directly.
 
+Since the same day a body also says its motion and mass, and radius 0 is now `solid = false`: see [[dynamic-bodies]].
+
 See [[engine-and-game]], [[combat-and-characters]], [[no-unused-support]].

@@ -49,7 +49,8 @@ local function send_hurt_at(self: types.Self<Attacking>, sim: types.Sim, style: 
     local facing = self.forward
     local cos, sin = math.cos(angle), math.sin(angle)
     local way = vector.create(facing.x * cos - facing.z * sin, 0, facing.x * sin + facing.z * cos)
-    local up = sim:get_ground_normal(self)
+    local below = sim:cast(self, sim:add_offset(feet, vector.create(0, HEIGHT, 0)), vector.create(0, -2 * HEIGHT, 0))
+    local up = if below and below.normal.y > 0.6 then below.normal else vector.create(0, 1, 0)
     way = vector.normalize(way - up * vector.dot(way, up))
     local middle = vector.create(0, HEIGHT, 0)
     local length = sim:measure_clear(self, sim:add_offset(feet, middle), way * style.length, CLEAR)

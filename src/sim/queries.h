@@ -6,12 +6,10 @@
 
 #include <Jolt/Jolt.h>
 
-#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
 #include <cstdint>
-#include <map>
 #include <optional>
 #include <vector>
 
@@ -19,11 +17,11 @@ namespace sim {
 
 [[nodiscard]] ShapeRef make_shape_ref(const JPH::Shape* shape);
 
-// All tests of what is in the way go through this, which tools/lint.py checks.
-// It remembers the ones made during a tick, to draw them.
+// All tests of what is in the way go through this, which tools/lint.py checks. It remembers
+// those of a tick, to draw them. The physics engine's own order never changes a result.
 class Queries {
 public:
-    enum class Targets : std::uint8_t { Everything, Still };
+    enum class Targets : std::uint8_t { Solid, Still, Moving };
 
     // Places are relative to `origin`.
     Queries(const JPH::PhysicsSystem& physics, const world::Position& origin)
@@ -44,39 +42,15 @@ public:
         return hit_shapes_;
     }
 
-    // Returns the share of `offset` before the hit, or nothing.
-    [[nodiscard]] std::optional<float> find_ray_hit(const world::Position& from, world::Vec3 offset,
-                                                    Targets targets) const;
+    // Finds the first thing that a ball hits along an offset, or a ray without a radius. It
+    // passes through `ignored`, if any, and dynamic bodies lighter than `lightest`.
+    [[nodiscard]] std::optional<CastHit> cast(const world::Position& from, world::Vec3 offset,
+                                              float radius, Targets targets, ObjectId ignored,
+                                              float lightest = 0.0F) const;
 
-    struct StillHit {
-        float fraction = 1.0F; // the share of `offset` before the hit
-        JPH::BodyID body;
-    };
-    // Finds the first thing that never moves on the way.
-    [[nodiscard]] std::optional<StillHit>
-    find_still_hit(const JPH::Shape* shape, const world::Position& from, world::Vec3 offset) const;
-
-    struct BodyHit {
-        float fraction = 1.0F;
-        ObjectId body;
-    };
-    // Finds the first of `bodies` that a shape hits along an offset, except `ignored`.
-    [[nodiscard]] std::optional<BodyHit>
-    find_body_hit(const JPH::Shape* shape, const world::Position& from, world::Vec3 offset,
-                  const std::map<ObjectId, JPH::Ref<JPH::CharacterVirtual>>& bodies,
-                  ObjectId ignored) const;
-
-    struct Target {
-        ObjectId id;
-        JPH::RefConst<JPH::Shape> shape;
-        JPH::Mat44 place; // of the shape's centre of mass
-    };
-    // Finds all of `targets` that a capsule at `from` touches, lowest id first, except
-    // `ignored`, which is the one that asks.
-    [[nodiscard]] std::vector<ObjectId> find_touched(const Capsule& capsule,
-                                                     const world::Position& from,
-                                                     const std::vector<Target>& targets,
-                                                     ObjectId ignored) const;
+    // Finds the objects that a capsule at `from` touches, lowest id first, except `ignored`.
+    [[nodiscard]] std::vector<ObjectId>
+    find_touched(const Capsule& capsule, const world::Position& from, ObjectId ignored) const;
 
 private:
     void add_made(const JPH::Shape* shape, const world::Position& from, world::Vec3 offset,

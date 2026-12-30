@@ -22,7 +22,7 @@ struct Kinds {
 
     // Whoever asks one of these for its objects also makes it forget the others.
     Answers<std::optional<float>> use_reaches{&Kind::get_use_reach};
-    Answers<std::optional<BodyShape>> bodies{&Kind::get_body};
+    Answers<std::optional<BodyDescription>> bodies{&Kind::get_body};
     Answers<std::optional<Look>> looks{&Kind::get_look};
     Answers<std::vector<Animation>, Values> animations{&Kind::get_animations};
 };

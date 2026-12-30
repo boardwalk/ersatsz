@@ -30,6 +30,7 @@ struct Object {
     Values values;
     world::Vec3 velocity;
     world::Orientation orientation;
+    world::Vec3 angular_velocity; // in radians a second
 };
 
 // A player's character out of the simulation, with everything it holds, lowest
@@ -198,23 +199,33 @@ public:
     // Lowest id first.
     [[nodiscard]] std::vector<world::Portal> get_portals() const;
 
-    // The awake lying objects with a capsule, lowest id first. A player's character always
-    // has one.
+    // The awake lying objects with bodies that can move, lowest id first. A player's
+    // character always has one.
     struct ObjectBody {
-        ObjectId id;
-        world::Position position;
-        Capsule shape; // in the world's directions
+        const Object* object = nullptr;
+        BodyDescription description;
     };
-    [[nodiscard]] std::vector<ObjectBody> find_bodies() const;
-    // Empty for an object without one.
-    [[nodiscard]] Capsule get_capsule(ObjectId id) const;
+    [[nodiscard]] std::vector<ObjectBody> find_moving_bodies() const;
+    // Returns nothing for an object without one.
+    [[nodiscard]] std::optional<BodyDescription> find_moving_body(ObjectId id) const;
+
+    // The turns of this tick asked for these, in this order.
+    struct Push {
+        ObjectId id;
+        world::Vec3 impulse;
+        std::optional<world::Position> at;
+    };
+    [[nodiscard]] std::vector<Push> take_pushes() {
+        return std::exchange(pushes_, {});
+    }
 
     // The awake lying objects with this value set to true, lowest id first.
     [[nodiscard]] std::vector<std::pair<ObjectId, world::Position>>
     find_marked(std::string_view name) const;
-    void update_motion(ObjectId id, const world::Position& position, world::Vec3 velocity);
-    // Turns the object, and counts the journey in kTravels.
-    void apply_travel(ObjectId id, float turn);
+    void update_motion(ObjectId id, const world::Position& position, world::Orientation orientation,
+                       world::Vec3 velocity, world::Vec3 angular_velocity);
+    // Counts a journey in kTravels.
+    void count_travel(ObjectId id);
 
     [[nodiscard]] std::vector<ObjectInfo> collect_infos() const;
     [[nodiscard]] std::optional<ObjectInfo> find_info(ObjectId id) const;
@@ -268,7 +279,8 @@ private:
     struct Destroy {
         ObjectId id;
     };
-    using Request = std::variant<SetValue, SetOrientation, Give, Destroy, Object, ObjectMessage>;
+    using Request =
+        std::variant<SetValue, SetOrientation, Give, Destroy, Object, ObjectMessage, Push>;
     using Requests = std::vector<Request>;
     // The changes that one turn asked for, in order.
     struct TurnRequests {
@@ -285,9 +297,7 @@ private:
     [[nodiscard]] Object* find_object(ObjectId id);
     // Returns null for an unknown kind.
     [[nodiscard]] const Kind* find_kind(const Object& object) const;
-    [[nodiscard]] std::optional<BodyShape> find_body_shape(const Object& object) const;
-    // In the world's directions.
-    [[nodiscard]] std::optional<Capsule> find_capsule(const Object& object) const;
+    [[nodiscard]] std::optional<BodyDescription> find_description(const Object& object) const;
     [[nodiscard]] const Object* find_character(ObjectId id) const;
     [[nodiscard]] const world::Position* find_position(const Object& object) const;
     [[nodiscard]] bool is_present(ObjectId id) const;
@@ -344,6 +354,7 @@ private:
     std::vector<TurnRequests> turns_;
     std::set<ObjectId> changed_;
     std::vector<ObjectMessage> sent_messages_;
+    std::vector<Push> pushes_;
     std::map<ObjectId, Controls> controls_;
     Bodies* bodies_ = nullptr;
     std::vector<std::pair<world::Sector, world::Sector>> crossings_;

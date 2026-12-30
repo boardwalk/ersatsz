@@ -38,17 +38,17 @@ std::optional<world::Portal> make_portal(const Object& object) {
 
 Surroundings find_surroundings_among(
     std::vector<const Object*> objects,
-    const std::function<std::optional<BodyShape>(const Object&)>& find_body_shape) {
+    const std::function<std::optional<BodyDescription>(const Object&)>& find_description) {
     std::ranges::sort(objects, {}, &Object::id);
     Surroundings surroundings;
     for (const Object* object : objects) {
-        const std::optional<BodyShape> shape = find_body_shape(*object);
-        if (const BodyBox* box = shape ? std::get_if<BodyBox>(&*shape) : nullptr) {
-            surroundings.boxes.push_back({
+        const std::optional<BodyDescription> description = find_description(*object);
+        if (description && description->motion == Motion::Still && description->is_solid) {
+            surroundings.bodies.push_back({
                 .id = object->id,
                 .position = object->position,
                 .orientation = object->orientation,
-                .box = *box,
+                .description = *description,
             });
         }
         if (const std::optional<world::Portal> portal = make_portal(*object)) {

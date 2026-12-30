@@ -213,7 +213,8 @@ void FollowerWorld::step(const Inputs& inputs) {
 }
 
 void FollowerWorld::reset_to_tick(timing::Tick tick) {
-    static_cast<void>(simulation_->restore({.tick = tick, .objects = {}, .characters = {}}));
+    static_cast<void>(
+        simulation_->restore({.tick = tick, .objects = {}, .bodies = {}, .contacts = {}}));
 }
 
 void FollowerWorld::put_part(Part part) {

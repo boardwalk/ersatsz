@@ -53,9 +53,11 @@ float measure_length(world::Vec3 offset) {
 float find_top(const sim::Look& look, world::Orientation orientation) {
     const world::Vec3 up = world::rotate_back(orientation, {0.0F, 1.0F, 0.0F});
     float top = look.model ? std::max(look.model->height * up.y, 0.0F) : 0.0F;
-    for (const auto& [size, middle, color] : look.parts) {
-        const float half =
-            (std::abs(size.x * up.x) + std::abs(size.y * up.y) + std::abs(size.z * up.z)) * 0.5F;
+    for (const auto& [is_round, size, middle, color] : look.parts) {
+        const float across =
+            is_round ? size.x
+                     : std::abs(size.x * up.x) + std::abs(size.y * up.y) + std::abs(size.z * up.z);
+        const float half = across * 0.5F;
         top = std::max(top, (middle.x * up.x) + (middle.y * up.y) + (middle.z * up.z) + half);
     }
     return top;

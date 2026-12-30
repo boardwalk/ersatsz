@@ -26,7 +26,6 @@ constexpr render::Color kMissLines{0.35F, 0.1F, 0.45F};
 // to show how they touched.
 constexpr float kGhostReach = 3.0F;
 
-constexpr std::array kNoTurn = {0.0F, 0.0F, 0.0F, 1.0F};
 constexpr float kCrossSize = 0.06F;
 constexpr float kNormalLength = 0.35F;
 
@@ -80,10 +79,10 @@ void CollisionView::update(const sim::Simulation& simulation, std::uint32_t view
         case sim::CollisionShape::Kind::Ground:
             ground.push_back(make_outline(each.shape, each.place, kGroundLines));
             break;
-        case sim::CollisionShape::Kind::Object:
+        case sim::CollisionShape::Kind::Still:
             others.push_back(make_outline(each.shape, each.place, kObjectLines));
             break;
-        case sim::CollisionShape::Kind::Character:
+        case sim::CollisionShape::Kind::Moving:
             others.push_back(make_outline(each.shape, each.place, kCharacterLines));
             break;
         case sim::CollisionShape::Kind::Hit:
@@ -97,8 +96,10 @@ void CollisionView::update(const sim::Simulation& simulation, std::uint32_t view
     std::erase_if(queries_, [](ShownQuery& each) { return --each.ticks_left <= 0; });
     for (const sim::Query& query : collisions.queries) {
         // A test made in every tick, such as for the ground, would leave a trail.
+        constexpr float kSame = 0.05F; // metres
         const auto repeated = std::ranges::find_if(queries_, [&](const ShownQuery& each) {
-            return each.ticks_left == shown_ticks_ - 1 && each.query.offset == query.offset &&
+            return each.ticks_left == shown_ticks_ - 1 &&
+                   measure_length(each.query.offset - query.offset) < kSame &&
                    (each.query.shape == nullptr) == (query.shape == nullptr);
         });
         if (repeated != queries_.end()) {
@@ -195,7 +196,7 @@ void CollisionView::add_swept(const sim::CollisionShape& shape) {
     // One that stays in place needs a single outline.
     std::erase_if(swept_, [&](const Ghost& each) {
         const sim::ShapePlace& place = each.shape.place;
-        return is_same_object(each.shape, shape) && place.quaternion == shape.place.quaternion &&
+        return is_same_object(each.shape, shape) && place.orientation == shape.place.orientation &&
                measure_length(world::get_offset(place.position, shape.place.position)) == 0.0F;
     });
     swept_.push_back({.shape = shape, .ticks_left = shown_ticks_});
@@ -204,7 +205,7 @@ void CollisionView::add_swept(const sim::CollisionShape& shape) {
 render::Instance CollisionView::make_outline(const sim::ShapeRef& shape,
                                              const sim::ShapePlace& place, render::Color color) {
     const view::Anchor anchor = view::get_anchor(place.position);
-    const auto [x, y, z, w] = place.quaternion;
+    const auto [x, y, z, w] = place.orientation;
     return {
         .mesh = get_mesh(shape),
         .origin = anchor.corner,
@@ -238,8 +239,8 @@ void CollisionView::add_query(const sim::Query& query, std::vector<render::Insta
     instances.push_back(make_line(query.from, reached, color));
     if (query.shape != nullptr) {
         instances.push_back(make_outline(
-            query.shape,
-            {.position = world::add_offset(query.from, reached), .quaternion = kNoTurn}, color));
+            query.shape, {.position = world::add_offset(query.from, reached), .orientation = {}},
+            color));
     }
 }
 

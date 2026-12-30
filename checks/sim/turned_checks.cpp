@@ -44,11 +44,15 @@ public:
     [[nodiscard]] bool can_have_body() const override {
         return true;
     }
-    [[nodiscard]] sim::Answer<std::optional<sim::BodyShape>>
+    [[nodiscard]] sim::Answer<std::optional<sim::BodyDescription>>
     get_body(const sim::Values& /*values*/) const override {
         // Lies along the way it faces.
         return {
-            .result = sim::Capsule{.from = {}, .to = {1.0F, 0.0F, 0.0F}, .radius = 0.2F},
+            .result =
+                sim::BodyDescription{
+                    .shape = sim::Capsule{.from = {}, .to = {1.0F, 0.0F, 0.0F}, .radius = 0.2F},
+                    .motion = sim::Motion::Driven,
+                },
             .read_values = {},
             .read_motion = {},
         };
@@ -79,6 +83,7 @@ public:
             .values = std::move(values),
             .velocity = {},
             .orientation = orientation,
+            .angular_velocity = {},
         });
         restored_ = simulation_.restore(now) && restored_;
     }

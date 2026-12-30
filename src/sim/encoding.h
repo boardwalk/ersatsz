@@ -96,17 +96,27 @@ namespace sim {
     return true;
 }
 
-// Takes a type of its own so that characters can also be hashed in place.
-template <typename Fields, typename Character>
-void describe_character(Fields& fields, Character& character) {
-    fields("id", character.id);
-    fields("column", character.column);
-    fields("held_controls", character.held_controls);
-    fields("body", character.body);
+template <typename Fields> void describe(Fields& fields, Touch& touch) {
+    fields("other", touch.other);
+    fields("offset", touch.offset);
+    fields("impulse", touch.impulse);
+    fields("velocity", touch.velocity);
+    fields("own_velocity", touch.own_velocity);
+    fields("mass", touch.mass);
 }
 
-template <typename Fields> void describe(Fields& fields, Snapshot::Character& character) {
-    describe_character(fields, character);
+template <typename Fields> void describe(Fields& fields, Snapshot::Body& body) {
+    fields("id", body.id);
+    fields("column", body.column);
+    fields("index", body.index);
+    fields("held_controls", body.held_controls);
+    fields("touches", body.touches);
+    fields("state", body.state);
+}
+
+template <typename Fields> void describe(Fields& fields, Snapshot::Contacts& contacts) {
+    fields("column", contacts.column);
+    fields("state", contacts.state);
 }
 
 [[nodiscard]] inline record::Value encode(const Value& value) {
@@ -202,6 +212,7 @@ template <typename Fields> void describe(Fields& fields, Object& object) {
     fields("values", object.values);
     fields("velocity", object.velocity);
     fields("orientation", object.orientation);
+    fields("angular_velocity", object.angular_velocity);
 }
 
 template <typename Fields> void describe(Fields& fields, CharacterObjects& character) {
@@ -262,12 +273,14 @@ template <typename Fields> void describe(Fields& fields, ObjectsState& state) {
 template <typename Fields> void describe(Fields& fields, Snapshot& snapshot) {
     fields("tick", snapshot.tick);
     fields("objects", snapshot.objects);
-    fields("characters", snapshot.characters);
+    fields("bodies", snapshot.bodies);
+    fields("contacts", snapshot.contacts);
 }
 
 template <typename Fields> void describe(Fields& fields, ColumnSnapshot& column) {
     fields("objects", column.objects);
-    fields("characters", column.characters);
+    fields("bodies", column.bodies);
+    fields("contacts", column.contacts);
 }
 
 } // namespace sim

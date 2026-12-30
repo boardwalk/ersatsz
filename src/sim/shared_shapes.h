@@ -6,7 +6,7 @@
 
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
-#include <Jolt/Physics/Character/CharacterVirtual.h>
+#include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 
 #include "work/work.h"
@@ -43,9 +43,6 @@ struct SharedShapes {
     SharedShapes(const std::vector<world::Piece>& pieces, GroundSource ground_,
                  PlacedSource nearby_);
 
-    [[nodiscard]] JPH::Ref<JPH::CharacterVirtualSettings>
-    make_character_settings(ObjectId id, const JPH::Shape* shape) const;
-
     [[nodiscard]] bool has_sources() const {
         return ground_source || placed_source;
     }
@@ -76,7 +73,6 @@ struct SharedShapes {
     float tick_seconds = 0.0F;
     GroundSource ground_source;
     PlacedSource placed_source;
-    JPH::Ref<JPH::CharacterVirtualSettings> character_settings;
     struct StartChunk {
         world::Cell chunk;
         JPH::Ref<JPH::Shape> shape;

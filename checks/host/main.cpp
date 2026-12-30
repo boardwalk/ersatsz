@@ -677,18 +677,19 @@ void check_level() {
                host.count_players() == 2,
            "a taken seat and an unknown character are refused");
 
-    // They start 1.2 m apart. The first walks into the second, and then the
-    // second walks away.
+    // They start 1.2 m apart. The first runs into the second and pushes it along, and then
+    // the second walks away.
     const world::Position stood = host.get_simulation().get_body(stander).feet;
     for (int tick = 0; tick < 90; ++tick) {
         host.get_link()->to_host.emplace_back(
             session::Input{.seat = {1}, .input = sim::make_push_input(1.0F, 0.0F), .tick = {}});
         host.run_tick();
     }
-    const float short_of = world::get_offset(host.get_simulation().get_body(walker).feet, stood).x;
-    expect(short_of > (2.0F * check::kBodyRadius) - 0.01F && short_of < 0.9F &&
-               measure_distance(stood, host.get_simulation().get_body(stander).feet) < 0.01F,
-           "each character follows its own player's input, and one blocks another");
+    const world::Position pushed = host.get_simulation().get_body(stander).feet;
+    const float apart = world::get_offset(host.get_simulation().get_body(walker).feet, pushed).x;
+    expect(std::abs(apart - (2.0F * check::kBodyRadius)) < 0.1F &&
+               world::get_offset(stood, pushed).x > 1.0F,
+           "each character follows its own player's input, and one pushes another");
     Follower late(host, true);
     const world::Position waited = host.get_simulation().get_body(walker).feet;
     for (int tick = 0; tick < 60; ++tick) {
@@ -1052,6 +1053,7 @@ void keep_held(store::Store& store, sim::CharacterId holder) {
         .values = {},
         .velocity = {},
         .orientation = {},
+        .angular_velocity = {},
     };
     const std::string name = std::format("player/{:010}", holder);
     const std::optional<std::string> bytes = store.get(name);

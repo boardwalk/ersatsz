@@ -82,6 +82,7 @@ namespace game {
         .values = std::move(values),
         .velocity = {},
         .orientation = {},
+        .angular_velocity = {},
     };
 }
 

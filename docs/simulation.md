@@ -33,7 +33,7 @@ The camera and the interface are outside the simulation, and run on each client 
 - The world is divided into columns of sectors. Each column with a character in it has a partition, which steps on its own.
 - A partition measures positions as floats from its own origin: the lowest corner of its column, at sea level. So the result does not depend on where in the world it is.
 - During a tick, a partition never reads what is changing in another. Characters and objects see each other as they were when the tick began.
-- A character that ends a tick over another column moves to that column's partition, which steps it in the next tick.
+- A body that ends a tick over another column moves to that column's partition, which steps it in the next tick.
 - When enough is awake, columns take their turns on several threads at once (`work::run_for_each`), and partitions finish their ticks that way too. A column's turns write only to its own list of changes, its own ids and its own bodies. The lists are joined in the order of the columns, so the result is exactly that of one thread. Each thread has its own script machine and its own scratch memory for the physics engine.
 
 ## Objects
@@ -46,18 +46,47 @@ The camera and the interface are outside the simulation, and run on each client 
 - `travels` counts the times that a body went through a portal or was sent elsewhere. A portal also turns the body.
 - `needs_ground` gives a lying object without a body the ground around it in the physics engine, which otherwise is only there near bodies. A projectile needs it. See Hits below.
 - `leads_to`, a place, makes a lying object a portal to there. It always stands upright. Forward along the ground is the way through its doorway, and `turn` is how far it turns whatever goes through, in radians from east towards south. The engine moves bodies through it and draws it, for any kind of object. `assets/kinds/portal.luau` only says that there is nothing else to draw.
-- **A body** is what others bump into and what attacks hit. The kind's `get_body` returns its shape from the object's values, or nil for none, like `get_look` for what it looks like. There are two shapes:
-  - A **capsule** can walk and fall. It is the line between two offsets from the object's position, and a radius. `sim:move` and the functions like it move it. A player's character needs one.
-  - A **box** is as solid as a wall, like a door or a chest, and is wherever its object is put. When its object moves or turns, it pushes bodies out of its way, but it does not carry whoever stands on it.
-  - A shape can change at any time. The new shape counts from the next tick. It may not fit where the body is, and then the body gets out as it moves. It follows from the values, so it is not saved.
-  - A body stays where it is unless its script moves it, so a projectile that is stuck in a wall could be made solid by its shape alone.
-  - Nothing touches a capsule with a radius of zero, but it can still move, as when an admin flies.
-  - A dead body lies on the floor, so low that others walk over it.
+- **A body** is what others bump into and what attacks hit. The kind says what it is. See Bodies below.
 - An object either lies in the world, and belongs to the partition there, or is held by another object.
 - A player's character is an object of the kind `character`, with an id that the host chose. Scripts can read its values like any other object's. It always has a body. Only the host adds and removes it: a turn that gives or destroys a character is not applied.
 - Objects are never lost. One is made with an owner, given to another owner, or destroyed along with everything it holds. Besides scripts, only its time to disappear ends it.
 - `decays_at` is the world time when an object that lies in the world disappears, with everything it holds. It is set when someone puts the object down, and removed when someone picks it up, so what players leave behind does not pile up. It is 10 minutes, unless the kind has a `get_decay_time` function, which can also return `math.huge` for an object that stays. An object can set it for itself, as the body of a baddie does. Without the value, which is how the world places things, an object stays while anyone is near, and is made again after nobody was for a while ([saved-world.md](saved-world.md), Forgetting).
 - Anything that must not be lost or duplicated has to be an object and be given. Messages may go unread, so nothing may depend on them arriving.
+
+## Bodies
+
+The kind's `get_body` returns the object's body from its values, or nil for none, as `get_look` does for what it looks like (the type `Body` in `assets/types/sim.luau`). It can change at any time, and the new body counts from the next tick.
+
+- **The shape** is a sphere, a capsule or a box, in the object's own directions.
+- **The motion** says what moves it:
+  - `still` is as solid as a wall, like a door or a chest, and is wherever its object is put.
+  - `driven` goes at the velocity that its script sets, whatever is in the way. It carries whoever stands on it, like a lift.
+  - `dynamic` is moved by forces, and by what it hits. It has a mass in kilograms.
+- Friction, bounce and the pull of gravity are numbers. `locks_rotation` keeps physics from turning it, and `solid = false` lets it go through everything, as when an admin flies.
+- **Forces.** `sim:push` gives any body near the object an impulse, which is a force times the time that it lasts. `sim:set_velocity` and `sim:set_angular_velocity` are for the object's own. `sim:make` takes a first velocity.
+- **Contacts.** `sim:get_contacts` returns what the body touched since its last turn, how hard, and how fast both were before. The strength is an estimate by the physics engine, which is less exact when several things hit at once.
+- `sim:cast` sends a ball or a ray, and returns the first solid thing in its way with its velocity.
+
+How it works (`src/sim/moving_bodies.h`):
+
+- **Every machine needs the same numbers for its bodies,** because the physics engine goes by them. So a body's number is saved in snapshots. A new body gets the lowest free one.
+- **A snapshot has everything that the physics engine remembers:** each body's state, whether it sleeps, and how bodies press on each other. So a restored pile settles in exactly the same way (`checks/sim/physics_checks.cpp`). A saved world only has the objects, with their velocities.
+- **Bodies in the next column** are copied into a partition for the length of a tick, if they are within 24 m of it. The copies have their real mass, so both sides feel a hit, and what happens to a copy is thrown away. A pile on the line between two columns is a little softer than elsewhere.
+- **Long ticks are made in several steps** of the physics engine, of at most a 59th of a second.
+- **A body that sleeps** wakes when something beside it changes, moves somewhere else or goes away: a door, another body, or the ground. The physics engine does not do that by itself (`wake_around`).
+
+## Moving
+
+`assets/kinds/shared/movement.luau` moves characters and baddies. Their bodies are ordinary dynamic ones, and the engine knows nothing about walking. So whatever hits them can knock them back, and they push what they run into. The numbers are at the top of the file, and `reload_scripts` changes them while the game runs.
+
+- **The legs are a spring.** On the ground, the capsule hangs 0.55 m above the feet, and a ball that is sent down finds what is there. So steps of one cell and the seams of the ground never touch the body. The spring is solved for the end of the turn, which keeps it stable at every tick rate, and it pushes back on what it stands on, up to a limit. In the air the capsule goes down to the feet, or a short jump would still get onto a ledge. For one who jumps while running up steps, that waits until the feet are clear of the step, or the body would be thrown out of it.
+- **It stays on the ground** where that drops away, as at the top of a ramp, even in a sprint. A real body would fly off. The feet look as far down as the steepest ground can drop in a turn, so this does not depend on the tick rate.
+- **Grip** is the most that it can change its speed along the ground. The speed is relative to the ground, so a lift or a platform carries it.
+- **Hits** take the grip away, and it comes back within 0.8 seconds. Without that, it would cancel a knock at once. Only what the other did counts, so running into something heavy does not do it.
+- **Pushing** is limited to 600 N, whatever the grip. A crate of 60 kg slides along, and one of 200 kg stops soon after the first bump.
+- The feet go through dynamic bodies lighter than 15 kg, because one cannot stand on a small ball.
+- Its own gravity is three to four times the real one, so the body's `gravity` is 0 and the script pulls it down.
+- The dead are lying bodies that only the physics engine moves.
 
 ## Turns
 
@@ -65,7 +94,7 @@ The camera and the interface are outside the simulation, and run on each client 
 - In a turn, a script can read any object in its own column or the eight around it. It sees its own object's values and motion as they are now, and all else as it was when the tick began, whatever the order of the turns.
 - A script sets values only on its own object. To change something about another object, it sends a message, and that object's script decides what to do in its next turn. It can also give and destroy other objects, and make new ones, within the same area.
 - The changes that a turn asks for are applied when the tick ends, either all of them or none. None are applied if an object it changes is gone, or was changed by an earlier turn in the same tick. The script is not told, and sees the result in its next turn.
-- A script moves the body of its own object at once, so the move stays even if the turn's changes are not applied. Others see it from the next tick, and bodies collide with where others were when the tick began. Characters never push each other, but two that overlap move apart at once. Two in exactly the same place, such as at a bind point, ignore each other until one has taken a step. `assets/kinds/shared/movement.luau` has walking, jumping and flying, for characters and baddies. An object whose kind has no script does not move.
+- Bodies move after all turns, so every turn sees them where they were when the tick began. A script asks for a velocity or a push, and sees the result in its next turn.
 - One object uses another with `sim:use`. The used object gets a turn of its own for its `use` function, right then. The object decides what happens, which may be nothing, as when nobody has the key of a door. Its changes are applied before those of all other turns, so that using something does not fail because the object also changed itself. That turn has no body, so it cannot move or test what is in the way: the body may be in a column whose turns another thread is taking. Objects made in it get their ids from the user's column.
 - A character uses the object that lights up, which `character.luau` chooses each tick by a score. Straight ahead, it is the distance as a share of the object's reach, and to the side up to twice as much. The lowest wins. Objects behind the character do not count, unless they are at its feet. The reach comes from the kind's `get_use_reach`, which returns nil when it is no use to use the object, as for an empty body.
 - `assets/kinds/character.luau` is the script of a player's character. It moves, finds the object in front that `use` would use, puts held objects down, and decides what each skill slot does.
@@ -84,7 +113,7 @@ Whatever hurts goes through a shape in the physics engine, so that what hits is 
 
 - **Hit shapes.** `sim:find_hits` returns the objects whose bodies a capsule touches. The script gives the capsule as a line between two offsets from its own feet, and a radius. It is tested in the physics engine, but pushes nothing and is not kept. The others are where they were when the tick began, so the order of the turns does not matter. A script can make several tests in a turn.
 - **Melee attacks.** `assets/kinds/shared/melee_attack.luau` tests a hit shape at places in front of the attacker, for characters and baddies. The places are fixed, about 60 for each second in which the attack can hit, and each turn tests those that have come due. So they are the same at every tick rate: a character's swing has eight. Each test first measures how far the way is clear, and the shape ends there, so walls and doors stop it. A door has no health, so it is not hurt. On a slope it follows the ground. It remembers in `melee_attack_hurt` what it has hurt, so one attack hurts each object once.
-- **Paths.** `sim:find_path_hit` finds the first thing that a ball hits on its way: ground, a wall, a door, a portal or a body. It needs no body, so whatever flies can use it. The ball can have another size for capsules than for the rest. It tests the whole way of a tick, so nothing is too thin or too fast to be hit. Characters are where they were when the tick began.
+- **Paths.** `sim:find_path_hit` finds the first thing that a ball hits on its way: ground, a wall, a portal or a body. It needs no body, so whatever flies can use it. The ball can have another size for bodies that can move than for the rest. It tests the whole way of a tick, so nothing is too thin or too fast to be hit. Characters are where they were when the tick began.
 - **Ranged attacks.** `shared/ranged_attack.luau` makes a `projectile` object in the direction of the camera, a little higher. Its numbers come from a style, like those of a melee attack, so another attack of the same sort can have its own speed or range. The projectile moves itself, one path a turn, and is gone when it hits someone or its range ends. In the ground or a wall it stays for 3 seconds, so that the player sees where it went. It only hurts what it hits first. For bodies it is as wide as the hit shape of a melee attack, and for walls thinner, so that it does not catch on one beside the attacker. It points along its way, and the debug view `collisions` shows its path in both sizes. Portals stop it, because only bodies go through them.
 - A script may still measure distances for other things, such as how far a baddie sees.
 
@@ -155,8 +184,8 @@ To look closely, set `debug.game_speed` below 1: 0.1 runs the game at a tenth of
 | Colour | |
 |---|---|
 | Blue | the ground and pieces |
-| Orange | bodies that are boxes, such as doors |
-| Yellow | bodies that are capsules |
+| Orange | bodies that stand still, such as doors |
+| Yellow | bodies that can move |
 | Cyan | for a second: hit shapes, such as those of a melee attack, at every place that was tested |
 | Red | where a character touches something, with a line in the direction it is pushed |
 | Pink | a test by a script, such as looking for the ground, up to what it hit |

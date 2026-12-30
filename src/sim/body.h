@@ -4,6 +4,7 @@
 #include "world/orientation.h"
 #include "world/position.h"
 
+#include <cstdint>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -15,7 +16,7 @@ namespace sim {
 struct Capsule {
     world::Vec3 from;
     world::Vec3 to;
-    float radius = 0.0F; // nothing touches a body with zero
+    float radius = 0.0F;
 
     bool operator==(const Capsule&) const = default;
 };
@@ -40,10 +41,59 @@ struct BodyBox {
     bool operator==(const BodyBox&) const = default;
 };
 
-// A capsule can walk and fall. A box is as solid as a wall, and stays where it is put.
-using BodyShape = std::variant<Capsule, BodyBox>;
+struct Sphere {
+    float radius = 0.0F;
+    world::Vec3 middle;
 
-// A capsule as a body that can move.
+    bool operator==(const Sphere&) const = default;
+};
+
+using BodyShape = std::variant<Sphere, Capsule, BodyBox>;
+
+enum class Motion : std::uint8_t {
+    Still,   // like a wall, wherever its object is put
+    Driven,  // at the velocity that its script sets, whatever is in the way
+    Dynamic, // pushed by forces, and by what it hits
+};
+
+// Everything that a kind says about the body of an object.
+struct BodyDescription {
+    BodyShape shape;
+    Motion motion = Motion::Still;
+    float mass = 1.0F; // in kilograms, for a dynamic body
+    float friction = 0.5F;
+    float bounce = 0.0F;  // the share of the speed that is left after hitting something
+    float gravity = 1.0F; // times that of the world
+    bool locks_rotation = false;
+    bool is_solid = true; // or it goes through everything
+
+    bool operator==(const BodyDescription&) const = default;
+};
+
+// All contact with one other object, or with the ground, in the last tick.
+struct Touch {
+    ObjectId other;           // zero for the ground
+    world::Vec3 offset;       // from this body's position, in the world's directions
+    world::Vec3 impulse;      // what it did to this body, estimated, in kg m/s
+    world::Vec3 velocity;     // of the other at that point, before
+    world::Vec3 own_velocity; // of this body at that point, before
+    float mass = 0.0F;        // of the other, or zero if nothing can push it
+
+    bool operator==(const Touch&) const = default;
+};
+
+// The first thing that a ball or a ray hits.
+struct CastHit {
+    float distance = 0.0F;
+    world::Vec3 normal;   // towards the ball
+    world::Vec3 point;    // from where the ball started
+    world::Vec3 velocity; // of what it hit, at that point
+    ObjectId object;      // zero for the ground
+    float mass = 0.0F;    // or zero if nothing can push it
+};
+
+// The body of the object whose turn it is, if it can move. It only changes after all turns,
+// so until then the others see it as it was.
 class Body {
 public:
     Body() = default;
@@ -59,19 +109,20 @@ public:
 
     [[nodiscard]] virtual world::Vec3 get_velocity() const = 0;
     virtual void set_velocity(world::Vec3 velocity) = 0;
+    // Around each direction of the world, in radians a second.
+    [[nodiscard]] virtual world::Vec3 get_angular_velocity() const = 0;
+    virtual void set_angular_velocity(world::Vec3 velocity) = 0;
     virtual void travel(const world::Position& position) = 0; // anywhere, as the tick ends
 
-    [[nodiscard]] virtual bool is_on_ground() const = 0;
-    // Straight up in the air, and on ground too steep to stand on.
-    [[nodiscard]] virtual world::Vec3 get_ground_normal() const = 0;
-
-    // Moves for one tick, stopped by anything solid. Keeps the velocity given.
-    virtual void move(world::Vec3 velocity, float gravity, float step_up) = 0;
-
-    // Drops it onto ground up to `max_drop` below.
-    virtual void stick_to_ground(float max_drop) = 0;
-
     [[nodiscard]] virtual bool has_fallen() const = 0;
+
+    // In the last tick, the ground first and then by id.
+    [[nodiscard]] virtual const std::vector<Touch>& get_touches() const = 0;
+
+    // Finds the first solid thing along an offset, other than this body and dynamic ones
+    // lighter than `lightest`. Without a radius it is a ray.
+    [[nodiscard]] virtual std::optional<CastHit>
+    cast(const world::Position& from, world::Vec3 offset, float radius, float lightest) const = 0;
 
     // Finds the ground straight below a position, within `reach`.
     [[nodiscard]] virtual std::optional<world::Position> find_ground(const world::Position& from,
@@ -101,7 +152,8 @@ public:
     Solids(Solids&&) = delete;
     Solids& operator=(Solids&&) = delete;
 
-    // Finds the first thing that a ball hits. Capsules meet it with `body_radius`.
+    // Finds the first thing that a ball hits. Bodies that can move meet it with
+    // `body_radius`.
     [[nodiscard]] virtual std::optional<PathHit> find_path_hit(const world::Position& from,
                                                                world::Vec3 offset, float radius,
                                                                float body_radius,
@@ -118,7 +170,7 @@ public:
     Bodies(Bodies&&) = delete;
     Bodies& operator=(Bodies&&) = delete;
 
-    // Returns null if the object has no body. The result is valid until the
+    // Returns null if the object has no body that can move. The result is valid until the
     // next call on the same thread.
     [[nodiscard]] virtual Body* find_body(ObjectId id) = 0;
 

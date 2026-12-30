@@ -81,7 +81,11 @@ struct Objects::RequestChecker {
         created.push_back(object.id);
         return allowed;
     }
-    // Messages are always allowed.
+    // Always allowed, because a character pushes what it stands on in every turn. If that is
+    // gone, it must not cost it the turn.
+    bool operator()(const Push& /*push*/) const {
+        return true;
+    }
     bool operator()(const ObjectMessage& /*message*/) const {
         return true;
     }
@@ -137,6 +141,7 @@ void Objects::give(const Give& given) {
         object.position = {};
         object.velocity = {};
         object.orientation = {};
+        object.angular_velocity = {};
         set_value(object.values, kDecaysAt, {});
     }
     insert(std::move(object));
@@ -167,6 +172,12 @@ struct Objects::RequestApplier {
     void operator()(const Destroy& destroyed) const {
         objects.destroy(destroyed.id);
         objects.changed_.insert(destroyed.id);
+    }
+    // One that is too far away may be unknown to a client that has this turn.
+    void operator()(const Push& push) const {
+        if (objects.is_present(push.id) && objects.is_within_reach(column, push.id)) {
+            objects.pushes_.push_back(push);
+        }
     }
     void operator()(Object& created) const {
         objects.insert(std::move(created));

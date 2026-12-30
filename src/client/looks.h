@@ -34,7 +34,6 @@ private:
     struct Movement {
         world::Position feet;
         float speed = 0.0F;
-        std::optional<double> in_air_since; // world time, in seconds
     };
     std::map<sim::ObjectId, Movement> movements_;
 };

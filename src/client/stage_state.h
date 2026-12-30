@@ -41,6 +41,7 @@ struct StageState {
     std::shared_ptr<view::LandPool> land_pool;
     render::MeshId cube;
     render::MeshId sphere;
+    render::MeshId shadow; // apart from the spheres of looks, to tell them apart
     Looks looks;
     Bodies bodies;
     LyingObjects lying_objects;

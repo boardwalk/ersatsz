@@ -375,6 +375,7 @@ Object make_character(ObjectId id, const world::Position& position) {
         .values = {},
         .velocity = {},
         .orientation = {},
+        .angular_velocity = {},
     };
 }
 
@@ -388,6 +389,7 @@ void Objects::add_character(CharacterObjects added) {
     character.owner = {};
     character.position = world::normalize(character.position);
     character.velocity = {};
+    character.angular_velocity = {};
     insert(std::move(character));
     add_held_objects(id, std::move(added.held_objects));
 }
@@ -434,6 +436,7 @@ void Objects::add_held_objects(ObjectId holder, std::vector<Object> objects) {
             each.position = {};
             each.velocity = {};
             each.orientation = {};
+            each.angular_velocity = {};
             insert(std::move(each));
         }
     }
@@ -654,6 +657,7 @@ void Objects::remove_decayed() {
 }
 
 void Objects::end_tick() {
+    pushes_.clear();
     changed_.clear();
     // Being used comes before what an object does by itself, or a press of the button
     // would sometimes do nothing.
@@ -681,27 +685,33 @@ void Objects::end_tick() {
     kinds_->bodies.forget_unasked();
 }
 
-std::optional<BodyShape> Objects::find_body_shape(const Object& object) const {
+std::optional<BodyDescription> Objects::find_description(const Object& object) const {
     const Kind* kind = find_kind(object);
-    return kind != nullptr && kind->can_have_body()
-               ? kinds_->bodies.ask(object.id, *kind, object.values)
-               : std::nullopt;
-}
-
-std::optional<Capsule> Objects::find_capsule(const Object& object) const {
-    const std::optional<BodyShape> shape = find_body_shape(object);
-    if (const Capsule* capsule = shape ? std::get_if<Capsule>(&*shape) : nullptr) {
-        return rotate(object.orientation, *capsule);
+    const std::optional<BodyDescription> found =
+        kind != nullptr && kind->can_have_body()
+            ? kinds_->bodies.ask(object.id, *kind, object.values)
+            : std::nullopt;
+    if (!found && is_character(object.id)) {
+        // Something has to be there for its player to look at.
+        return BodyDescription{
+            .shape = Sphere{.radius = 0.35F, .middle = {0.0F, 0.8F, 0.0F}},
+            .motion = Motion::Dynamic,
+            .gravity = 0.0F,
+            .locks_rotation = true,
+            .is_solid = false,
+        };
     }
-    return is_character(object.id) ? std::optional(Capsule()) : std::nullopt;
+    return found;
 }
 
-Capsule Objects::get_capsule(ObjectId id) const {
+std::optional<BodyDescription> Objects::find_moving_body(ObjectId id) const {
     const Object* object = find_object(id);
-    return object != nullptr ? find_capsule(*object).value_or(Capsule()) : Capsule();
+    const std::optional<BodyDescription> found =
+        object != nullptr ? find_description(*object) : std::nullopt;
+    return found && found->motion != Motion::Still ? found : std::nullopt;
 }
 
-std::vector<Objects::ObjectBody> Objects::find_bodies() const {
+std::vector<Objects::ObjectBody> Objects::find_moving_bodies() const {
     std::vector<ObjectBody> bodies;
     for (const world::Sector column : awake_) {
         const auto found = columns_.find(column);
@@ -709,12 +719,13 @@ std::vector<Objects::ObjectBody> Objects::find_bodies() const {
             continue;
         }
         for (const Object& object : found->second.objects) {
-            if (const std::optional<Capsule> shape = find_capsule(object)) {
-                bodies.push_back({.id = object.id, .position = object.position, .shape = *shape});
+            if (const std::optional<BodyDescription> description = find_description(object);
+                description && description->motion != Motion::Still) {
+                bodies.push_back({.object = &object, .description = *description});
             }
         }
     }
-    std::ranges::sort(bodies, {}, &ObjectBody::id);
+    std::ranges::sort(bodies, {}, [](const ObjectBody& each) { return each.object->id; });
     return bodies;
 }
 
@@ -737,22 +748,25 @@ Objects::find_marked(std::string_view name) const {
     return marked;
 }
 
-void Objects::apply_travel(ObjectId id, float turn) {
+void Objects::count_travel(ObjectId id) {
     Object* found = find_object(id);
     if (found == nullptr) {
         return;
     }
-    found->orientation = world::rotate_around_up(found->orientation, turn);
     const auto* count = std::get_if<double>(find_value(found->values, kTravels));
     sim::set_value(found->values, kTravels, (count != nullptr ? *count : 0.0) + 1.0);
 }
 
-void Objects::update_motion(ObjectId id, const world::Position& position, world::Vec3 velocity) {
+void Objects::update_motion(ObjectId id, const world::Position& position,
+                            world::Orientation orientation, world::Vec3 velocity,
+                            world::Vec3 angular_velocity) {
     Object* found = column_of_object_.contains(id) ? find_object(id) : nullptr;
     if (found == nullptr) {
         return;
     }
     found->velocity = velocity;
+    found->angular_velocity = angular_velocity;
+    found->orientation = orientation;
     const world::Position normalized = world::normalize(position);
     const world::Sector old_column = get_column(found->position);
     if (get_column(normalized) == old_column) {
@@ -776,7 +790,7 @@ Surroundings Objects::find_surroundings(world::Sector column) const {
         }
     }
     return find_surroundings_among(
-        std::move(nearby), [this](const Object& object) { return find_body_shape(object); });
+        std::move(nearby), [this](const Object& object) { return find_description(object); });
 }
 
 std::vector<world::Portal> Objects::get_portals() const {
@@ -802,6 +816,7 @@ ObjectInfo make_info(const Object& object) {
         .position = object.position,
         .velocity = object.velocity,
         .orientation = object.orientation,
+        .angular_velocity = object.angular_velocity,
     };
 }
 
@@ -849,7 +864,8 @@ std::vector<ObjectInfo> Objects::get_held_objects(ObjectId holder) const {
     return found->second | std::views::transform(make_info) | std::ranges::to<std::vector>();
 }
 
-// As scripts read it: `name` can also be "kind", "owner", "velocity" or "forward".
+// As scripts read it: `name` can also be "kind", "owner", "velocity", "angular_velocity"
+// or "forward".
 Value Objects::read_value(ObjectId id, std::string_view name) const {
     const Object* found = find_object(id);
     if (found == nullptr) {
@@ -863,6 +879,9 @@ Value Objects::read_value(ObjectId id, std::string_view name) const {
     }
     if (name == "velocity") {
         return found->velocity;
+    }
+    if (name == "angular_velocity") {
+        return found->angular_velocity;
     }
     if (name == "forward") {
         return world::get_forward(found->orientation);
@@ -940,6 +959,7 @@ void Objects::restore(const ObjectsState& state) {
     partition_inboxes_.clear();
     turns_.clear();
     sent_messages_.clear();
+    pushes_.clear();
     controls_.clear();
 }
 

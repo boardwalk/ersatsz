@@ -13,6 +13,10 @@ local BODY: types.Body = {
     from = vector.create(0, 0.35, 0),
     to = vector.create(0, 1.25, 0),
     radius = 0.35,
+    motion = "dynamic",
+    mass = 80,
+    friction = 0,
+    locks_rotation = true,
 }
 
 local walker: types.Kind<Walker> = {
@@ -30,9 +34,7 @@ local walker: types.Kind<Walker> = {
         if hits > 0 then
             self.hits = (self.hits or 0) + hits
         end
-        local velocity = facing * 3 - vector.create(0, 5, 0)
-        sim:move(self, velocity, 28, 0.5)
-        sim:set_velocity(self, velocity)
+        sim:set_velocity(self, facing * 3 + vector.create(0, self.velocity.y, 0))
     end,
     get_body = function()
         return BODY

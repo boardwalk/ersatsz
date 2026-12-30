@@ -170,7 +170,8 @@ Values get_values(lua_State* L, int index) {
 
 // The fields of an object that are not values.
 bool is_own_field(std::string_view name) {
-    return name == "kind" || name == "velocity" || name == "owner" || name == "forward";
+    return name == "kind" || name == "velocity" || name == "owner" || name == "forward" ||
+           name == "angular_velocity";
 }
 
 // object.NAME
@@ -187,8 +188,12 @@ int read_object_field(lua_State* L) {
         } else if (name == "owner") {
             push_object(L, info->owner);
         } else {
-            const world::Vec3 vector =
-                name == "velocity" ? info->velocity : world::get_forward(info->orientation);
+            world::Vec3 vector = info->velocity;
+            if (name == "forward") {
+                vector = world::get_forward(info->orientation);
+            } else if (name == "angular_velocity") {
+                vector = info->angular_velocity;
+            }
             lua_pushvector(L, vector.x, vector.y, vector.z);
         }
         return 1;
@@ -370,39 +375,73 @@ Body& get_body(lua_State* L) {
     check_self(L, turn, 2);
     Body* body = turn.get_body();
     if (body == nullptr) {
-        luaL_error(L, "this object has no capsule for a body; ask with sim:has_body");
+        luaL_error(L, "this object has no body that can move; ask with sim:has_body");
     }
     return *body;
-}
-
-// sim:is_on_ground(self)
-int check_on_ground(lua_State* L) {
-    push_truth(L, get_body(L).is_on_ground());
-    return 1;
-}
-
-// sim:get_ground_normal(self)
-int get_ground_normal(lua_State* L) {
-    push_vector(L, get_body(L).get_ground_normal());
-    return 1;
-}
-
-// sim:move(self, velocity, gravity, step_up)
-int move_body(lua_State* L) {
-    get_body(L).move(get_vector(L, 3), get_number(L, 4), get_number(L, 5));
-    return 0;
-}
-
-// sim:stick_to_ground(self, max_drop)
-int stick_body_to_ground(lua_State* L) {
-    get_body(L).stick_to_ground(get_number(L, 3));
-    return 0;
 }
 
 // sim:set_velocity(self, velocity)
 int set_body_velocity(lua_State* L) {
     get_body(L).set_velocity(get_vector(L, 3));
     return 0;
+}
+
+// sim:set_angular_velocity(self, velocity)
+int set_body_angular_velocity(lua_State* L) {
+    get_body(L).set_angular_velocity(get_vector(L, 3));
+    return 0;
+}
+
+// sim:push(object, impulse, at)
+int push_body(lua_State* L) {
+    get_turn(L).push(get_object(L, 2), get_vector(L, 3),
+                     lua_isnoneornil(L, 4) ? std::nullopt : std::optional(get_position(L, 4)));
+    return 0;
+}
+
+// Sets a field of the table on top of the stack.
+void set_field(lua_State* L, const char* name, const Value& value) {
+    push_value(L, value);
+    lua_setfield(L, -2, name);
+}
+
+// sim:get_contacts(self)
+int get_contacts(lua_State* L) {
+    const Body& body = get_body(L);
+    const world::Position position = body.get_position();
+    const std::vector<Touch>& touches = body.get_touches();
+    lua_createtable(L, static_cast<int>(touches.size()), 0);
+    for (const auto& [index, touch] : std::views::enumerate(touches)) {
+        lua_createtable(L, 0, 6);
+        set_field(L, "object", touch.other ? Value(touch.other) : Value());
+        set_field(L, "position", world::normalize(world::add_offset(position, touch.offset)));
+        set_field(L, "impulse", touch.impulse);
+        set_field(L, "velocity", touch.velocity);
+        set_field(L, "own_velocity", touch.own_velocity);
+        set_field(L, "mass", touch.mass > 0.0F ? Value(static_cast<double>(touch.mass)) : Value());
+        lua_rawseti(L, -2, static_cast<int>(index) + 1);
+    }
+    return 1;
+}
+
+// sim:cast(self, from, offset, radius, lightest)
+int cast_ball(lua_State* L) {
+    const world::Position& from = get_position(L, 3);
+    const float radius = lua_isnoneornil(L, 5) ? 0.0F : get_radius(L, 5);
+    const std::optional<CastHit> hit = get_body(L).cast(
+        from, get_vector(L, 4), radius, lua_isnoneornil(L, 6) ? 0.0F : get_number(L, 6));
+    if (!hit) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 6);
+    set_field(L, "mass", hit->mass > 0.0F ? Value(static_cast<double>(hit->mass)) : Value());
+    set_field(L, "distance", static_cast<double>(hit->distance));
+    set_field(L, "normal", hit->normal);
+    set_field(L, "position", world::normalize(world::add_offset(from, hit->point)));
+    set_field(L, "velocity", hit->velocity);
+    set_field(L, "object", hit->object ? Value(hit->object) : Value());
+    return 1;
 }
 
 // sim:has_fallen(self)
@@ -591,7 +630,7 @@ void check_holder(lua_State* L, const Turn& turn, ObjectId id, const Destination
     }
 }
 
-// sim:make(kind, where, values, orientation)
+// sim:make(kind, where, values, orientation, velocity)
 int make_object(lua_State* L) {
     Turn& turn = get_turn(L);
     const char* kind = luaL_checkstring(L, 2);
@@ -602,7 +641,8 @@ int make_object(lua_State* L) {
     check_holder(L, turn, {}, destination);
     const ObjectId id =
         turn.make(kind, destination, get_values(L, 4),
-                  lua_isnoneornil(L, 5) ? world::Orientation() : get_orientation(L, 5));
+                  lua_isnoneornil(L, 5) ? world::Orientation() : get_orientation(L, 5),
+                  lua_isnoneornil(L, 6) ? world::Vec3() : get_vector(L, 6));
     if (!id) {
         lua_pushnil(L);
     } else {
@@ -683,41 +723,48 @@ constexpr std::array<ScriptFunction, 40> kFunctions = {
         .name = "has_body",
         .function = check_body,
         .type = "(self: Sim, me: Handle) -> boolean",
-        .about = "Returns true if this object has a capsule for a body by now. The functions\n"
+        .about = "Returns true if this object has a body that can move by now. The functions\n"
                  "below that take `me` need one, except `has_ground`, `find_path_hit` and\n"
                  "`set_orientation`.",
-    },
-    ScriptFunction{
-        .name = "is_on_ground",
-        .function = check_on_ground,
-        .type = "(self: Sim, me: Handle) -> boolean",
-        .about = "Returns true if the body stands on something.",
-    },
-    ScriptFunction{
-        .name = "get_ground_normal",
-        .function = get_ground_normal,
-        .type = "(self: Sim, me: Handle) -> vector",
-        .about = "Returns the way up from the ground under the body. It is straight up in the\n"
-                 "air, and on ground too steep to stand on.",
-    },
-    ScriptFunction{
-        .name = "move",
-        .function = move_body,
-        .type = "(self: Sim, me: Handle, velocity: vector, gravity: number, step_up: number) -> ()",
-        .about = "Moves the body for one tick at a velocity, stopped by anything solid. It\n"
-                 "walks up ledges of up to `step_up` metres.",
-    },
-    ScriptFunction{
-        .name = "stick_to_ground",
-        .function = stick_body_to_ground,
-        .type = "(self: Sim, me: Handle, max_drop: number) -> ()",
-        .about = "Drops the body onto ground up to `max_drop` metres below.",
     },
     ScriptFunction{
         .name = "set_velocity",
         .function = set_body_velocity,
         .type = "(self: Sim, me: Handle, velocity: vector) -> ()",
-        .about = "Sets `me.velocity`, which others see from the next tick.",
+        .about = "Sets how fast the body goes, in metres a second. Forces and what it hits can\n"
+                 "still change that, unless its motion is \"driven\".",
+    },
+    ScriptFunction{
+        .name = "set_angular_velocity",
+        .function = set_body_angular_velocity,
+        .type = "(self: Sim, me: Handle, velocity: vector) -> ()",
+        .about = "Sets how fast the body turns around each direction of the world, in radians a\n"
+                 "second.",
+    },
+    ScriptFunction{
+        .name = "push",
+        .function = push_body,
+        .type = "(self: Sim, object: Handle, impulse: vector, at: Position?) -> ()",
+        .about = "Pushes the body of this object or of another one near it, once. The impulse is\n"
+                 "in kg m/s: a force in newtons times `sim.turn_seconds`. With a position, the\n"
+                 "push can turn the body. It does nothing to one that is not dynamic.",
+    },
+    ScriptFunction{
+        .name = "get_contacts",
+        .function = get_contacts,
+        .type = "(self: Sim, me: Handle) -> { Contact }",
+        .about = "Returns what the body touched since the last turn: the ground first, and then\n"
+                 "objects by id.",
+    },
+    ScriptFunction{
+        .name = "cast",
+        .function = cast_ball,
+        .type = "(self: Sim, me: Handle, from: Position, offset: vector, radius: number?, "
+                "lightest: number?) -> Hit?",
+        .about =
+            "Finds the first solid thing that a ball hits along an offset, or a ray without a\n"
+            "radius. It passes through this object, and through dynamic bodies lighter than\n"
+            "`lightest` kilograms. Everything is where it was when the tick began.",
     },
     ScriptFunction{
         .name = "has_fallen",
@@ -729,9 +776,9 @@ constexpr std::array<ScriptFunction, 40> kFunctions = {
         .name = "set_position",
         .function = set_body_position,
         .type = "(self: Sim, me: Handle, position: Position) -> ()",
-        .about =
-            "Puts the body's feet at a position, through anything in the way. Use `travel` for\n"
-            "a position that is not close by.",
+        .about = "Puts the object with its body at a position, through anything in the way. Use "
+                 "`travel` for\n"
+                 "a position that is not close by.",
     },
     ScriptFunction{
         .name = "travel",
@@ -770,7 +817,8 @@ constexpr std::array<ScriptFunction, 40> kFunctions = {
         .about =
             "Finds the first thing that a ball hits along an offset: ground, a wall, a portal or\n"
             "a body. Returns the distance to it, or nil if nothing is in the way, and the object\n"
-            "if it is a body. For capsules, the ball has the size `body_radius`. Bodies are\n"
+            "if it is a body. For those that can move, the ball has the size `body_radius`. All "
+            "are\n"
             "where they were when the tick began. The way must stay within 16 m of this object.",
     },
     ScriptFunction{
@@ -787,7 +835,7 @@ constexpr std::array<ScriptFunction, 40> kFunctions = {
         .name = "get_position",
         .function = get_object_position,
         .type = "(self: Sim, object: Handle) -> Position?",
-        .about = "Returns the position of an object, at its feet.",
+        .about = "Returns the position of an object. It is at the feet of whatever stands.",
     },
     ScriptFunction{
         .name = "get_orientation",
@@ -890,7 +938,7 @@ constexpr std::array<ScriptFunction, 40> kFunctions = {
         .name = "make",
         .function = make_object,
         .type = "(self: Sim, kind: string, where: Where, carrying: Values?, "
-                "orientation: Orientation?) -> Object?",
+                "orientation: Orientation?, velocity: vector?) -> Object?",
         .about = "Creates an object, which exists from the next tick. Returns nil if the kind\n"
                  "does not exist.",
     },

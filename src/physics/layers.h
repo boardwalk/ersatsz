@@ -14,6 +14,7 @@ namespace physics {
 
 constexpr JPH::ObjectLayer kLayerStill = 0;
 constexpr JPH::ObjectLayer kLayerMoving = 1;
+constexpr JPH::ObjectLayer kLayerThrough = 2; // moves, but goes through everything
 constexpr JPH::BroadPhaseLayer kBroadPhaseStill(0);
 constexpr JPH::BroadPhaseLayer kBroadPhaseMoving(1);
 
@@ -23,7 +24,7 @@ public:
         return 2;
     }
     [[nodiscard]] JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override {
-        return layer == kLayerMoving ? kBroadPhaseMoving : kBroadPhaseStill;
+        return layer == kLayerStill ? kBroadPhaseStill : kBroadPhaseMoving;
     }
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
     [[nodiscard]] const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override {
@@ -35,14 +36,14 @@ public:
 class LayerVsBroadPhase final : public JPH::ObjectVsBroadPhaseLayerFilter {
 public:
     [[nodiscard]] bool ShouldCollide(JPH::ObjectLayer a, JPH::BroadPhaseLayer b) const override {
-        return a == kLayerMoving || b == kBroadPhaseMoving;
+        return a == kLayerMoving || (a == kLayerStill && b == kBroadPhaseMoving);
     }
 };
 
 class LayerVsLayer final : public JPH::ObjectLayerPairFilter {
 public:
     [[nodiscard]] bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override {
-        return a == kLayerMoving || b == kLayerMoving;
+        return a != kLayerThrough && b != kLayerThrough && (a == kLayerMoving || b == kLayerMoving);
     }
 };
 

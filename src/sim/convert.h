@@ -18,6 +18,10 @@ namespace sim {
     return {value.GetX(), value.GetY(), value.GetZ()};
 }
 
+[[nodiscard]] inline world::Orientation convert_from_jolt(JPH::Quat value) {
+    return {.x = value.GetX(), .y = value.GetY(), .z = value.GetZ(), .w = value.GetW()};
+}
+
 [[nodiscard]] inline JPH::Quat convert_to_jolt(world::Orientation value) {
     return {value.x, value.y, value.z, value.w};
 }

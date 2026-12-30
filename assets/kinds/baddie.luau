@@ -181,7 +181,7 @@ end
 -- Returns the push without the part that goes over an edge. Checks each part by itself,
 -- because the whole push can meet a wall and slide along it to an edge.
 local function keep_off_edges(self: Self, sim: types.Sim, position: types.Position, push: vector): vector
-    if not sim:is_on_ground(self) then
+    if not movement.is_on_ground(self) then
         return push
     end
     local x, z = vector.create(push.x, 0, 0), vector.create(0, 0, push.z)
@@ -198,13 +198,12 @@ local function keep_off_edges(self: Self, sim: types.Sim, position: types.Positi
     return x + z
 end
 
--- The body still falls to the ground, and others walk over it.
+-- The body falls to the ground by itself, and others walk over it.
 local function step_dead(self: Self, sim: types.Sim)
     if not self.decays_at then
         self.decays_at = sim:get_world_time() + BODY_STAYS
         melee_attack.stop(self)
     end
-    movement.step(self, sim, { push = NO_PUSH, jump = false, jump_pressed = false, down = false })
 end
 
 local function can_loot(self: Baddie): boolean
@@ -277,7 +276,7 @@ local baddie: types.Kind<Baddie> = {
         melee_attack.step(self, sim, STRIKE, near)
     end,
     get_body = function(self)
-        return if self.health == 0 then bodies.LYING else bodies.STANDING
+        return if self.health == 0 then bodies.LYING else bodies.get_moving(self.in_air_since, self.tucked)
     end,
     get_use_reach = function(self)
         return if can_loot(self) then LOOT_REACH else nil
@@ -312,7 +311,7 @@ local baddie: types.Kind<Baddie> = {
         if self.health == 0 then
             return { animations.DEATH }
         end
-        local playing: { types.Animation } = { animations.get_moving(motion) }
+        local playing: { types.Animation } = { animations.get_moving(motion, self.in_air_since) }
         if self.hurt_at then
             table.insert(playing, animations.get_hurt(motion, self.hurt_at))
         end

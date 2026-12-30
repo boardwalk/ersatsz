@@ -22,11 +22,8 @@ float measure_speed(const std::optional<world::Position>& from, const sim::BodyV
 }
 
 // As the type Motion in the scripts, in order of name.
-sim::Values describe_motion(const sim::BodyView& body, float speed, double air_seconds,
-                            double world_time) {
+sim::Values describe_motion(const sim::BodyView& body, float speed, double world_time) {
     return {
-        {"air_seconds", air_seconds},
-        {"on_ground", body.on_ground},
         {"rise", static_cast<double>(body.velocity.y)},
         {"speed", static_cast<double>(speed)},
         {"world_time", world_time},
@@ -39,8 +36,7 @@ void Looks::update(const sim::Simulation& simulation) {
     kinds_ = simulation.get_kinds();
     std::map<sim::ObjectId, Movement> movements;
     const timing::TickRate tick_rate = simulation.get_tick_rate();
-    const double world_time = simulation.get_world_time();
-    const double last_turn = world_time - tick_rate.get_seconds();
+    const double last_turn = simulation.get_world_time() - tick_rate.get_seconds();
     for (const sim::ObjectInfo& object : simulation.get_objects().collect_infos()) {
         const auto kind = kinds_->by_name.find(object.kind);
         const sim::Values* values = simulation.get_objects().get_values(object.id);
@@ -55,18 +51,11 @@ void Looks::update(const sim::Simulation& simulation) {
                     .speed =
                         measure_speed(is_known ? std::optional(before->second.feet) : std::nullopt,
                                       body, static_cast<float>(tick_rate.get_seconds())),
-                    .in_air_since =
-                        body.on_ground
-                            ? std::nullopt
-                            : std::optional((is_known ? before->second.in_air_since : std::nullopt)
-                                                .value_or(last_turn)),
                 };
                 movements.emplace(object.id, now);
-                static_cast<void>(kinds_->animations.ask(
-                    object.id, *kind->second, *values,
-                    describe_motion(body, now.speed,
-                                    world_time - now.in_air_since.value_or(world_time),
-                                    last_turn)));
+                static_cast<void>(
+                    kinds_->animations.ask(object.id, *kind->second, *values,
+                                           describe_motion(body, now.speed, last_turn)));
             }
         }
     }
@@ -108,7 +97,7 @@ std::vector<render::Instance> create_look_instances(const StageState& state, sim
                                                       render::Quat(x, y, z, w), {1.0F, 1.0F, 1.0F});
     for (const sim::LookPart& part : look->parts) {
         instances.push_back({
-            .mesh = state.cube,
+            .mesh = part.is_round ? state.sphere : state.cube,
             .transform = place * make_box_transform(part),
             .color = {part.color.x, part.color.y, part.color.z},
         });

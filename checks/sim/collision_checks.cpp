@@ -71,6 +71,7 @@ bool check_collisions(const std::vector<world::Piece>& floor, const world::Posit
         .values = {{"size", gate_size}},
         .velocity = {},
         .orientation = {},
+        .angular_velocity = {},
     };
     simulation.load_column({
         .column = {here.sector.x, 0, here.sector.z},
@@ -86,6 +87,7 @@ bool check_collisions(const std::vector<world::Piece>& floor, const world::Posit
         .values = {},
         .velocity = {},
         .orientation = {},
+        .angular_velocity = {},
     };
     sim::CharacterObjects holding = simulation.remove_character(kWho);
     holding.held_objects.push_back(ball);
@@ -109,23 +111,24 @@ bool check_collisions(const std::vector<world::Piece>& floor, const world::Posit
     expect(is_near(ground.low, world::get_offset(at, piece.low)) &&
                is_near(ground.high, world::get_offset(at, piece.low) + piece.size),
            "the floor is not where its piece is");
-    const Bounds gate = measure_bounds(found, Kind::Object, at);
+    const Bounds gate = measure_bounds(found, Kind::Still, at);
     expect(is_near(gate.low, gate_offset) && is_near(gate.high, gate_offset + gate_size),
            "the gate is not its box");
     const world::Vec3 feet = world::get_offset(at, simulation.get_body(kWho).feet);
-    const Bounds body = measure_bounds(found, Kind::Character, at);
+    const Bounds body = measure_bounds(found, Kind::Moving, at);
     const float width = check::kBodyRadius;
     const float height = check::kBodyHeight;
-    expect(is_near(body.low, feet + world::Vec3(-width, 0.0F, -width)) &&
+    // Its script holds it this far above its feet.
+    constexpr float kLegs = 0.55F;
+    expect(is_near(body.low, feet + world::Vec3(-width, kLegs, -width)) &&
                is_near(body.high, feet + world::Vec3(width, height, width)),
-           "the character is not a capsule standing on its feet");
-    expect(found.contacts.size() == 1 && found.contacts.front().character == kWho &&
-               found.contacts.front().normal.y > 0.99F,
-           "a character on the ground touches something other than the floor below it");
-    expect(found.queries.size() == 1 && found.queries.front().has_hit,
-           "the script's test of the ground is missing, or one from an earlier tick is not");
+           "the character is not a capsule above its feet");
+    expect(found.contacts.empty(), "a character that stands touches something");
+    // One when it puts the ball down, and one to stand.
+    expect(found.queries.size() == 2 && found.queries.front().has_hit,
+           "the script's tests of the ground are missing, or one from an earlier tick is not");
     static_cast<void>(simulation.measure_clear_distance(kWho, at, {1.0F, 0.0F, 0.0F}, 0.1F));
-    expect(simulation.get_collisions().queries.size() == 1,
+    expect(simulation.get_collisions().queries.size() == 2,
            "there is a test that was not made in a tick, such as the camera's");
     expect(simulation.hash() == hash, "asking changed the simulation");
     return good;
@@ -143,6 +146,7 @@ bool check_low_body(const std::vector<world::Piece>& floor, const world::Positio
         .values = {{"is_log", true}},
         .velocity = {},
         .orientation = {},
+        .angular_velocity = {},
     };
     simulation.load_column({
         .column = {place.sector.x, 0, place.sector.z},
@@ -217,6 +221,7 @@ bool check_flush_walls() {
                             .values = {{"size", world::Vec3(1.0F, 1.0F, 1.0F)}},
                             .velocity = {},
                             .orientation = {},
+                            .angular_velocity = {},
                         },
                     },
             });
@@ -260,6 +265,7 @@ bool check_changing_body(const std::vector<world::Piece>& floor, const world::Po
                     .values = {},
                     .velocity = {},
                     .orientation = {},
+                    .angular_velocity = {},
                 },
             },
     });

@@ -9,22 +9,22 @@
 #include <optional>
 #include <vector>
 
-// The objects that matter to nearby bodies: solid boxes, and portals (kLeadsTo in
-// sim/object.h).
+// The objects that matter to nearby bodies: those with bodies that stand still, and portals
+// (kLeadsTo in sim/object.h).
 namespace sim {
 
-struct SolidBox {
+struct StillBody {
     ObjectId id;
     world::Position position;
     world::Orientation orientation;
-    BodyBox box;
+    BodyDescription description;
 
-    bool operator==(const SolidBox&) const = default;
+    bool operator==(const StillBody&) const = default;
 };
 
 // The objects near a column that matter to the bodies in it, lowest id first.
 struct Surroundings {
-    std::vector<SolidBox> boxes;
+    std::vector<StillBody> bodies;
     std::vector<world::Portal> portals;
 };
 
@@ -33,6 +33,6 @@ struct Surroundings {
 
 [[nodiscard]] Surroundings find_surroundings_among(
     std::vector<const Object*> objects,
-    const std::function<std::optional<BodyShape>(const Object&)>& find_body_shape);
+    const std::function<std::optional<BodyDescription>(const Object&)>& find_description);
 
 } // namespace sim

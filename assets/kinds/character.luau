@@ -321,7 +321,7 @@ local function update_bind_position(self: Self, sim: types.Sim)
     end
 end
 
--- Lies there, and then goes to the bind position. The body still falls to the ground.
+-- Lies there, and then goes to the bind position. The body falls to the ground by itself.
 local function step_dead(self: Self, sim: types.Sim)
     local now = sim:get_world_time()
     local returns_at = self.returns_at
@@ -340,9 +340,7 @@ local function step_dead(self: Self, sim: types.Sim)
         if self.bind_position then
             sim:travel(self, self.bind_position)
         end
-        return
     end
-    movement.step(self, sim, { push = NO_PUSH, jump = false, jump_pressed = false, down = false })
 end
 
 -- Takes the harm of this turn, or heals.
@@ -434,7 +432,7 @@ local character: types.Kind<Character> = {
         if self.flying then
             return bodies.UNTOUCHABLE
         end
-        return if self.health == 0 then bodies.LYING else bodies.STANDING
+        return if self.health == 0 then bodies.LYING else bodies.get_moving(self.in_air_since, self.tucked)
     end,
     get_look = function()
         return looks.make_body(COLOR, WEAPON)
@@ -443,7 +441,7 @@ local character: types.Kind<Character> = {
         if self.health == 0 then
             return { animations.DEATH }
         end
-        local playing: { types.Animation } = { animations.get_moving(motion) }
+        local playing: { types.Animation } = { animations.get_moving(motion, self.in_air_since) }
         if self.melee_attack_at then
             table.insert(playing, animations.get_melee_attack(motion, self.melee_attack_at, MELEE))
         elseif self.ranged_attack_at and not self.ranged_attack_covered then

@@ -50,6 +50,7 @@ void add_object(sim::Simulation& simulation, sim::ObjectId id, const std::string
         .values = {},
         .velocity = {},
         .orientation = {},
+        .angular_velocity = {},
     };
     simulation.load_column({
         .column = world::get_column(at),
@@ -216,10 +217,11 @@ void check_closing_line(Expect& expect) {
     }
     expect(get_number(simulation, kFirst, "used") > 200.0,
            "an object across the line where the world closes cannot be used");
-    const float way = world::get_offset(west, simulation.get_body(kWho).feet).x;
-    const float apart = 4.0F - (2.0F * check::kBodyRadius);
-    expect(std::abs(way - apart) < 0.1F,
-           "a character does not stop at another across the line where the world closes");
+    const float apart =
+        world::get_offset(simulation.get_body(kWho).feet, simulation.get_body(kOther).feet).x;
+    expect(std::abs(apart - (2.0F * check::kBodyRadius)) < 0.1F &&
+               world::get_offset(east, simulation.get_body(kOther).feet).x > 1.0F,
+           "a character does not push another across the line where the world closes");
     const world::Area before{.low = {(world::kCellsAround / 2) - 4, 0}, .size = {8, 4}};
     const world::Area after{.low = {-world::kCellsAround / 2, 2}, .size = {2, 4}};
     const world::Area beyond{.low = {(-world::kCellsAround / 2) + 4, 2}, .size = {2, 4}};
@@ -252,11 +254,7 @@ void check_damaged_input(Expect& expect) {
     sim::Simulation simulation({}, {}, {}, check::load_kinds());
     simulation.add_character(kWho, world::make_position(middle));
     sim::Snapshot saved = simulation.save();
-    std::string& body = saved.characters.front().body.bytes;
-    // It touches nothing, so its state ends with the count of its contacts.
-    std::ranges::fill(body.end() - 4, body.end(), '\xff');
-    expect(!simulation.restore(saved), "a body with too many contacts is accepted");
-    body.resize(8);
+    saved.bodies.front().state.bytes.resize(8);
     expect(!simulation.restore(saved), "half of a body is accepted");
 
     world::Vec3 read;

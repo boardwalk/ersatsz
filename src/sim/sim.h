@@ -48,34 +48,43 @@ struct PlacedPieces {
 // heights are ignored. Results may only change between ticks.
 using PlacedSource = std::function<PlacedPieces(world::Cell low, world::Cell high)>;
 
-// `characters` has every object with a capsule, lowest first.
+// `bodies` has every body that can move, lowest first.
 struct Snapshot {
     timing::Tick tick;
     ObjectsState objects;
-    struct Character {
+    struct Body {
         ObjectId id;
         world::Sector column;
+        std::uint32_t index = 0;                // in the physics engine
         std::vector<std::string> held_controls; // in the tick before
-        record::Bytes body;                     // the physics engine's state of it
+        std::vector<Touch> touches;
+        record::Bytes state; // the physics engine's
 
-        bool operator==(const Character&) const = default;
+        bool operator==(const Body&) const = default;
     };
-    std::vector<Character> characters;
+    std::vector<Body> bodies;
+    // The physics engine's memory of how bodies press on each other, by column.
+    struct Contacts {
+        world::Sector column;
+        record::Bytes state;
+    };
+    std::vector<Contacts> contacts;
 };
 
 // Everything in one column, for simulations that hold only some of them.
 struct ColumnSnapshot {
     ColumnObjects objects;
-    std::vector<Snapshot::Character> characters;
+    std::vector<Snapshot::Body> bodies;
+    record::Bytes contacts;
 };
 
 struct BodyView {
-    world::Position feet; // the bottom of the capsule
+    world::Position feet; // the object's position
     world::Vec3 velocity;
     world::Orientation orientation;
-    bool on_ground = false;
+    bool on_ground = false; // something solid is just below its feet
     world::Vec3 ground_up{0.0F, 1.0F, 0.0F};
-    Capsule shape; // in the world's directions
+    Capsule shape; // around the body, in the world's directions
 };
 
 class Simulation {
@@ -132,7 +141,7 @@ public:
     [[nodiscard]] timing::Tick get_tick() const;
     [[nodiscard]] double get_world_time() const; // in seconds
     [[nodiscard]] std::vector<CharacterId> get_characters() const;
-    // Only a capsule counts as a body here. The functions below need one, as every
+    // Only a body that can move counts here. The functions below need one, as every
     // character has.
     [[nodiscard]] bool has_body(ObjectId id) const;
     [[nodiscard]] BodyView get_body(ObjectId id) const;

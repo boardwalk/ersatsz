@@ -93,6 +93,7 @@ public:
               .land_pool = std::make_shared<view::LandPool>(),
               .cube = renderer.add_mesh(render::make_cube()),
               .sphere = renderer.add_mesh(render::make_sphere()),
+              .shadow = renderer.add_mesh(render::make_sphere()),
               .looks = {},
               .bodies = {},
               .lying_objects = {},

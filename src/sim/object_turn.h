@@ -59,6 +59,8 @@ public:
                                         : *objects_.find_position(*object),
             .velocity = body != nullptr ? body->get_velocity() : object->velocity,
             .orientation = id == self_ ? find_own_orientation() : object->orientation,
+            .angular_velocity =
+                body != nullptr ? body->get_angular_velocity() : object->angular_velocity,
         };
     }
 
@@ -199,7 +201,7 @@ public:
     }
 
     ObjectId make(std::string_view kind, const Destination& destination, Values values,
-                  world::Orientation orientation) override {
+                  world::Orientation orientation, world::Vec3 velocity) override {
         if (!has_kind(kind)) {
             return {};
         }
@@ -214,11 +216,16 @@ public:
                 .owner = place != nullptr ? ObjectId() : std::get<ObjectId>(destination),
                 .position = place != nullptr ? world::normalize(*place) : world::Position(),
                 .values = std::move(values),
-                .velocity = {},
+                .velocity = place != nullptr ? velocity : world::Vec3(),
                 .orientation = place != nullptr ? orientation : world::Orientation(),
+                .angular_velocity = {},
             });
         }
         return id;
+    }
+
+    void push(ObjectId id, world::Vec3 impulse, const std::optional<world::Position>& at) override {
+        get_changes().emplace_back(Push{.id = id, .impulse = impulse, .at = at});
     }
 
     void destroy(ObjectId id) override {

@@ -143,7 +143,7 @@ Seat::Seat(StageState& state, const game::Welcome& welcome)
       level_(state.level), portals_(state.portals), seat_(welcome.seat),
       character_id_(welcome.character), deterministic_(state.deterministic), bot_(state.bot),
       focus_(world::add_offset(level_.start, {0.0F, kFocusHeight, 0.0F})), cube_(state.cube),
-      sphere_(state.sphere), screen_bit_(allocate_view_bits(state)), through_bit_(screen_bit_ + 1),
+      shadow_(state.shadow), screen_bit_(allocate_view_bits(state)), through_bit_(screen_bit_ + 1),
       map_bit_(screen_bit_ + 2),
       meshes_(view::add_view_meshes(state.renderer, state.level, state.level_meshes,
                                     state.land_pool, world::get_cell(welcome.feet),
@@ -327,7 +327,7 @@ render::Scene Seat::build_scene() const {
     // Fade the character out when the camera is close, but not its shadow.
     const float shown = get_opacity_from(look.eye);
     for (render::Instance& instance : body) {
-        if (instance.mesh.value != sphere_.value) {
+        if (instance.mesh.value != shadow_.value) {
             instance.coverage = shown;
         }
     }
@@ -922,7 +922,7 @@ std::vector<render::Instance> Seat::create_character_parts(const world::Position
                 ? std::nullopt
                 : connection_->get_simulation().measure_ground_below(character_id_, knee, 24.0F)) {
         instances.push_back({
-            .mesh = sphere_,
+            .mesh = shadow_,
             .transform =
                 render::make_transform({feet.x, feet.y + kFrom - *drop + 0.03F, feet.z}, {},
                                        {character.shape.radius, 0.012F, character.shape.radius}),
@@ -969,7 +969,7 @@ void Seat::apply_styles(std::vector<render::Instance>& instances, sim::ObjectId 
             continue;
         }
         if (const std::optional<render::Rgba> tint = each.style.tint) {
-            tint_instances(instances, *tint, sphere_); // not the shadow
+            tint_instances(instances, *tint, shadow_); // not the shadow
         }
     }
 }
