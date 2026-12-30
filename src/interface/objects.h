@@ -21,8 +21,8 @@ using ObjectValue =
 
 using ObjectValues = std::vector<std::pair<std::string, ObjectValue>>;
 
-// `x` and `y` are where the top of the object is, as a share of the window. That can be
-// outside it. `distance` is from the character, in metres.
+// `x` and `y` are where the top of the object is, as a share of the player's part of the
+// window. That can be outside it. `distance` is from the character, in metres.
 struct ObjectInView {
     sim::ObjectId object;
     float x = 0.0F;
@@ -70,7 +70,7 @@ public:
     }
 
     // Returns what is on the screen of the character's player, within `reach` metres of
-    // it, furthest from the camera first. `aspect` is the window's width over its height.
+    // it, furthest from the camera first. `aspect` is the width of that over its height.
     [[nodiscard]] virtual std::vector<ObjectInView>
     find_objects_in_view(sim::ObjectId /*character*/, float /*reach*/, float /*aspect*/) const {
         return {};

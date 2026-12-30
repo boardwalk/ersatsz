@@ -3,6 +3,7 @@
 #include "client/client_settings.h"
 #include "client/elapsed.h"
 #include "interface/facts.h"
+#include "interface/host.h"
 #include "interface/objects.h"
 #include "interface/requests.h"
 #include "land/land.h"
@@ -31,6 +32,13 @@ class Server;
 
 namespace client {
 
+// A player at this machine. `share` is their part of the window, which is 1 wide and 1 high.
+struct LocalPlayer {
+    sim::ObjectId character;
+    interface::Area share;
+    interface::PlayerFacts facts;
+};
+
 // Something the client can run and show, such as a world or the menu. Each
 // frame calls handle_event, run_tick as often as due, then update_frame.
 class Stage : public interface::ObjectSource {
@@ -41,6 +49,9 @@ public:
     Stage& operator=(const Stage&) = delete;
 
     virtual void handle_event(const SDL_Event& event) = 0;
+
+    // Gets every event, also those that the interface takes, to know who uses which device.
+    virtual void update_devices(const SDL_Event& /*event*/) {}
 
     virtual void run_tick() = 0;
     [[nodiscard]] virtual timing::TickRate get_tick_rate() const {
@@ -65,14 +76,18 @@ public:
         return false;
     }
 
-    // While someone joins in split screen, only they may use the interface, though any
-    // keyboard may type into it.
-    [[nodiscard]] virtual bool can_interface_take(const SDL_Event& /*event*/) const {
+    // While someone joins in split screen, only they may use the interface that all share,
+    // though any keyboard may type into it.
+    [[nodiscard]] virtual bool can_shared_interface_take(const SDL_Event& /*event*/) const {
         return true;
     }
 
     // Returns the character of the player whose device it came from, or zero.
     [[nodiscard]] virtual sim::ObjectId find_character(const SDL_Event& /*event*/) const {
+        return {};
+    }
+
+    [[nodiscard]] virtual std::vector<LocalPlayer> get_players() const {
         return {};
     }
 

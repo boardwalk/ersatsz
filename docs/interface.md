@@ -6,7 +6,16 @@ The menus and everything else that is drawn flat over the world come from Luau s
 
 ## The entry script
 
-The game starts one script, normally `main.luau`. It returns a table:
+The client starts `main.luau` once for the whole window, and `player.luau` once for each player at this machine. Each runs in a Lua state of its own, with its own copy of every module, so what a script keeps in a variable belongs to one player and can never mix with another's.
+
+| Script | What it is for | Who can use it |
+|---|---|---|
+| `main.luau` | What all players share: the menus, settings, controls, joining and the readout | Every player |
+| `player.luau` | One player's part of the window: the labels, highlights and inventory | That player |
+
+`player.luau` is written as if there were only one player, and its (0, 0) is the corner of their part of the window, where its drawing is cut off. Its state starts when the player joins and ends when they leave. An event goes to `main.luau` first, then to the `player.luau` of the player whose device it came from, and then to their character. Only the release of a button goes to both. The two kinds cannot reach each other.
+
+Such a script returns a table:
 
 ```lua
 return {
@@ -15,7 +24,7 @@ return {
 }
 ```
 
-- `frame` is called for every frame and draws the interface. `facts` has the information from the game (`src/interface/facts.h`).
+- `frame` is called for every frame and draws the interface. `facts` has the information from the game (`Facts` or `PlayerFacts` in `src/interface/facts.h`).
 - `event` is called with each event before the game sees it. It returns true to keep the event from the game.
 
 Every client reads the scripts from its own files, and never gets them from a server, because they see what is typed, such as passwords. They are read when a session or the main menu starts, and again when the world changes to new scripts ([running.md](running.md)). All of them then start again and nothing is kept. If a script fails or takes too long, the error is logged and shown in place of the interface.
@@ -33,14 +42,15 @@ Every client reads the scripts from its own files, and never gets them from a se
 | `clip(left, top, right, bottom)` | Limits drawing to a box, inside the current one. |
 | `unclip()` | Goes back to the box before. |
 | `set_text_input(wanted)` | Turns typing on or off. |
-| `get_object(id)` | Returns the object with an id, such as a player's character (`facts.players`). |
+| `get_character()` | Returns the player's character. |
 | `get_held(object)` | Returns what an object holds. |
 | `get_values(object)` | Returns the values of an object by name, without positions. |
-| `get_objects_in_view(character, reach)` | Returns the objects that the player of a character has on the screen within `reach` metres of it. What is furthest from the camera comes first. Each has `object`, `x` and `y` (the top of the object, which can be just outside the player's part of the window), `distance` from the character in metres, and `hidden`, which is true behind a wall or another solid thing. Objects without a look are left out, and so is what is only seen through a portal. It is empty while the player looks at the map. |
-| `add_style(character, object, style)` | Changes how an object is drawn for this frame, on the screen of the character's player. A style can have a `tint`, a colour that is mixed in, with `a` as how much. An object can get several styles, which are applied in order. It does nothing on the map. |
-| `send_request(character, name, values)` | Asks a character of a player here for something. Its script gets it with `sim:get_requests`, if its kind declares it (`requests`). |
-| `limit_input(character)` | From now on only the player of this character can use the interface, and the others play on. Without a character, everyone can again. |
+| `get_objects_in_view(reach)` | Returns the objects that the player has on the screen within `reach` metres of their character. What is furthest from the camera comes first. Each has `object`, `x` and `y` (the top of the object, which can be just outside the player's part of the window), `distance` from their character in metres, and `hidden`, which is true behind a wall or another solid thing. Objects without a look are left out, and so is what is only seen through a portal. It is empty while they look at the map. |
+| `add_style(object, style)` | Changes how an object is drawn for this frame, for this player only. A style can have a `tint`, a colour that is mixed in, with `a` as how much. An object can get several styles, which are applied in order. It does nothing on the map. |
+| `send_request(name, values)` | Asks the player's character for something. Its script gets it with `sim:get_requests`, if its kind declares it (`requests`). |
 | `request({ what = NAME, ... })` | Asks the game to do something (`src/interface/requests.h`). |
+
+`get_character`, `get_objects_in_view`, `add_style` and `send_request` only work in the interface of a player.
 
 Objects read as they do in the scripts of kinds: `object.kind`, `object.owner`, `object.velocity` and the values that their kind gives them, such as `object.health`. A value is nil if there is no such object or value, or if it is a position. Scripts can only read them in `frame`, and cannot change them. The same object is equal each time, so it can be a key of a table.
 
@@ -64,11 +74,11 @@ They can reach a quarter of the text size, or an eighth for text of 40 pixels an
 
 ## Inventory
 
-`inventory_panel.luau` lists what a character holds, with buttons that send it the requests `use` and `drop`. The engine knows nothing about it. It is limited to the player who opened it, and closes when they open the map or someone joins.
+`inventory_panel.luau` lists what a character holds, with buttons that send it the requests `use` and `drop`. The engine knows nothing about it. It cannot be open over the map.
 
 ## Highlights
 
-`highlights.luau` brightens the object that each player's character would use, which the script of the character keeps in `usable`.
+`highlights.luau` brightens the object that the player's character would use, which the script of the character keeps in `usable`.
 
 ## Settings
 
@@ -92,7 +102,7 @@ They can reach a quarter of the text size, or an eighth for text of 40 pixels an
 | `key_down`, `key_up` | `name` (SDL's name in lower case, such as `left_shift`), `repeated`, `shift`, `ctrl`, `alt` |
 | `pad_down`, `pad_up` | `name` (`south`, `east`, `west`, `north`, `dpad_up`, `start`, `left_shoulder` and so on) |
 | `pad_axis` | `name` (`left_x`, `left_y`, `right_x`, `right_y`, `left_trigger`, `right_trigger`), `value` from -1 to 1, with down and right positive |
-| `action` | `name`: something the player has bound to a button: `select`, `go_back`, `toggle_menu` or `toggle_inventory`; and `character`, the id of the character whose player did it, if there is one. `select` and `go_back` come first, and if the script returns false, the button does whatever else it is bound to |
+| `action` | `name`: something the player has bound to a button: `select`, `go_back`, `toggle_menu` or `toggle_inventory`. `select` and `go_back` come first, and if the script returns false, the button does whatever else it is bound to |
 | `text` | `text`: what was typed, only while typing is on |
 
 ## Modules

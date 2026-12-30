@@ -1,5 +1,6 @@
 #pragma once
 
+#include "interface/events.h"
 #include "interface/facts.h"
 #include "interface/objects.h"
 #include "interface/requests.h"
@@ -19,27 +20,19 @@
 // the functions they can call and the events they get.
 namespace interface {
 
-// An event from the player's devices. The scripts only get the fields that
-// belong to its kind.
-struct Event {
-    std::string kind;
-    std::string name;
-    std::string text;
-    float x = 0.0F;
-    float y = 0.0F;
-    float value = 0.0F;
-    bool repeated = false;
-    bool shift = false;
-    bool ctrl = false;
-    bool alt = false;
-    bool pad = false;             // from a gamepad
-    sim::ObjectId character = {}; // of the player who did it, or zero
+struct Area {
+    float left = 0.0F;
+    float top = 0.0F;
+    float width = 1.0F;
+    float height = 1.0F;
 };
 
 class Host {
 public:
-    // Starts `entry`.luau in `folder`.
-    Host(std::filesystem::path folder, std::string entry, text::Fonts& fonts, text::FaceId face);
+    // Starts `entry`.luau in `folder`. With a `character`, it is the interface of that
+    // character's player.
+    Host(std::filesystem::path folder, std::string entry, text::Fonts& fonts, text::FaceId face,
+         std::optional<sim::ObjectId> character = std::nullopt);
     ~Host();
     Host(const Host&) = delete;
     Host& operator=(const Host&) = delete;
@@ -49,10 +42,12 @@ public:
     // Reads all scripts again and starts them. Nothing is kept.
     void reload();
 
-    // Adds to `overlay`. If the scripts fail, shows the error instead. `scale`
-    // is the size of a point in pixels.
-    void draw(const Facts& facts, const ObjectSource& objects, float width, float height,
-              float scale, std::vector<render::Quad>& overlay);
+    // Adds to `overlay`, inside `area`, which is in pixels. If the scripts fail, shows the error
+    // instead. `scale` is the size of a point in pixels.
+    void draw(const Facts& facts, const ObjectSource& objects, const Area& area, float scale,
+              std::vector<render::Quad>& overlay);
+    void draw(const PlayerFacts& facts, const ObjectSource& objects, const Area& area, float scale,
+              std::vector<render::Quad>& overlay);
 
     // Returns what the last call of `draw` styled, in order.
     [[nodiscard]] const std::vector<StyledObject>& get_styled_objects() const;
@@ -62,9 +57,6 @@ public:
     bool handle_event(const Event& event);
 
     [[nodiscard]] bool is_text_wanted() const;
-
-    // If set, only this character's player may use the interface.
-    [[nodiscard]] std::optional<sim::ObjectId> get_input_owner() const;
 
     // Returns the requests since the last call.
     [[nodiscard]] std::vector<Request> take_requests();

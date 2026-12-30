@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -145,6 +146,36 @@ public:
         }
     }
 
+    // Whoever joins may use any device in their window, so nothing counts meanwhile.
+    void update_devices(const SDL_Event& event) override {
+        const std::optional<Device> device = get_device(event);
+        if (device && is_use(event) && seats_.size() == 1 && !joining_.is_anyone_joining()) {
+            seats_.front()->use_device(*device);
+        }
+    }
+
+    [[nodiscard]] std::vector<LocalPlayer> get_players() const override {
+        std::vector<LocalPlayer> players;
+        for (const auto& [pane, seat] : std::views::zip(create_panes(seats_.size()), seats_)) {
+            players.push_back({
+                .character = seat->get_character_id(),
+                .share =
+                    {
+                        .left = pane.left,
+                        .top = pane.top,
+                        .width = pane.width,
+                        .height = pane.height,
+                    },
+                .facts =
+                    {
+                        .has_device = seats_.size() == 1 || seat->get_device().has_value(),
+                        .is_map_open = seat->is_showing_map(),
+                    },
+            });
+        }
+        return players;
+    }
+
     // With several players, each line says whose it is.
     void fill_facts(interface::Facts& facts) const override {
         if (seats_.size() == 1) {
@@ -157,19 +188,6 @@ public:
             }
         }
         facts.status.append_range(state_.connection->get_status());
-        for (const auto& [pane, seat] : std::views::zip(create_panes(seats_.size()), seats_)) {
-            if (state_.connection->get_simulation().has_body(seat->get_character_id())) {
-                facts.players.push_back({
-                    .character = seat->get_character_id().value,
-                    .left = static_cast<double>(pane.left),
-                    .top = static_cast<double>(pane.top),
-                    .width = static_cast<double>(pane.width),
-                    .height = static_cast<double>(pane.height),
-                    .has_device = seats_.size() == 1 || seat->get_device().has_value(),
-                    .is_map_open = seat->is_showing_map(),
-                });
-            }
-        }
         facts.may_add_player = joining_.can_add_player();
         joining_.fill_facts(facts);
     }
@@ -194,12 +212,9 @@ public:
 
     [[nodiscard]] std::vector<interface::ObjectInView>
     find_objects_in_view(sim::ObjectId character, float reach, float aspect) const override {
-        for (const auto& [pane, seat] : std::views::zip(create_panes(seats_.size()), seats_)) {
-            if (seat->get_character_id() == character) {
-                return client::find_objects_in_view(state_, *seat, pane, reach, aspect);
-            }
-        }
-        return {};
+        const Seat* seat = find_seat_of(character);
+        return seat != nullptr ? client::find_objects_in_view(state_, *seat, reach, aspect)
+                               : std::vector<interface::ObjectInView>();
     }
 
     void set_styled_objects(const std::vector<interface::StyledObject>& styled) override {
@@ -211,7 +226,7 @@ public:
                                    [](const auto& seat) { return seat->is_capturing_mouse(); });
     }
 
-    [[nodiscard]] bool can_interface_take(const SDL_Event& event) const override {
+    [[nodiscard]] bool can_shared_interface_take(const SDL_Event& event) const override {
         return !joining_.is_window_open() || joining_.can_interface_take(event);
     }
 
@@ -229,11 +244,8 @@ public:
             return;
         }
         if (const auto* asked = std::get_if<interface::CharacterRequest>(&request)) {
-            const auto seat = std::ranges::find_if(seats_, [&](const auto& each) {
-                return each->get_character_id() == asked->character;
-            });
-            if (seat != seats_.end()) {
-                (*seat)->send_request(asked->name, convert_to_sim(asked->values));
+            if (Seat* seat = find_seat_of(asked->character)) {
+                seat->send_request(asked->name, convert_to_sim(asked->values));
             }
             return;
         }
@@ -348,20 +360,36 @@ private:
                event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
     }
 
+    // Also counts a stick, if it is pushed further than it drifts.
+    [[nodiscard]] static bool is_use(const SDL_Event& event) {
+        constexpr int kPushed = 16000;
+        return is_press(event) || (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION &&
+                                   std::abs(int{event.gaxis.value}) > kPushed);
+    }
+
+    [[nodiscard]] Seat* find_seat_of(sim::ObjectId character) const {
+        const auto found = std::ranges::find_if(
+            seats_, [&](const auto& seat) { return seat->get_character_id() == character; });
+        return found == seats_.end() ? nullptr : found->get();
+    }
+
     // A press gives the device to a player without one. Returns nothing for
     // the device of a player who is joining.
     [[nodiscard]] Seat* find_seat_for(Device device, bool pressed) const {
         if (joining_.is_waiting_with(device)) {
             return nullptr;
         }
-        Seat* seat = seats_.size() == 1 ? seats_.front().get() : find_seat_with(state_, device);
+        if (seats_.size() == 1) {
+            return seats_.front().get();
+        }
+        Seat* seat = find_seat_with(state_, device);
         if (seat == nullptr && pressed) {
             const auto free = std::ranges::find_if(
                 seats_, [](const auto& each) { return !each->get_device().has_value(); });
-            seat = free == seats_.end() ? nullptr : free->get();
-        }
-        if (seat != nullptr && pressed) {
-            seat->set_device(device);
+            if (free != seats_.end()) {
+                seat = free->get();
+                seat->set_device(device);
+            }
         }
         return seat;
     }

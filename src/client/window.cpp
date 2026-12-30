@@ -20,8 +20,8 @@ namespace {
 const logging::Tag kLog("client");
 
 // While a text field has focus, keys that type do nothing else.
-bool is_typing(const interface::Host* host, const SDL_Event& event) {
-    if (host == nullptr || !host->is_text_wanted()) {
+bool is_typing(const Interfaces* interfaces, const Stage& stage, const SDL_Event& event) {
+    if (interfaces == nullptr || !interfaces->is_text_wanted_from(stage, event)) {
         return false;
     }
     return event.type == SDL_EVENT_TEXT_INPUT ||
@@ -30,26 +30,14 @@ bool is_typing(const interface::Host* host, const SDL_Event& event) {
             event.key.key != SDLK_DELETE);
 }
 
-// Scripts can limit the interface to one player.
-bool can_interface_take(const interface::Host* host, const Stage& stage, const SDL_Event& event) {
-    if (host == nullptr || !stage.can_interface_take(event)) {
-        return false;
-    }
-    const sim::ObjectId from = stage.find_character(event);
-    return !from || host->get_input_owner().value_or(from) == from;
-}
-
-bindings::MenuPad::Send make_sender(interface::Host* host, const Stage& stage) {
-    return [host, &stage](const SDL_Event& event, bool repeated) {
-        if (!can_interface_take(host, stage, event)) {
-            return false;
-        }
+bindings::MenuPad::Send make_sender(Interfaces* interfaces, const Stage& stage) {
+    return [interfaces, &stage](const SDL_Event& event, bool repeated) {
         std::optional<interface::Event> given = convert_event(event, 1.0F / kInterfaceScale.get());
-        if (!given) {
+        if (interfaces == nullptr || !given) {
             return false;
         }
         given->repeated = given->repeated || repeated;
-        return host->handle_event(*given);
+        return interfaces->handle_event(stage, event, std::move(*given));
     };
 }
 
@@ -124,8 +112,8 @@ render::Window describe_window(SDL_Window* window) {
     return described;
 }
 
-bool WindowControls::handle_event(interface::Host* host, const Stage& stage, const SDL_Event& event,
-                                  WindowRequests& requests) {
+bool WindowControls::handle_event(Interfaces* interfaces, const Stage& stage,
+                                  const SDL_Event& event, WindowRequests& requests) {
     const std::optional<bindings::Device> from = bindings::get_device(event);
     if (!from) {
         return false;
@@ -137,37 +125,37 @@ bool WindowControls::handle_event(interface::Host* host, const Stage& stage, con
         event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_ALT) != 0;
     const bool taken =
         (!is_with_alt &&
-         handle_presses(host, stage, state, state.menu_player.handle(event), requests)) ||
-        handle_presses(host, stage, state, state.player.handle(event), requests);
+         handle_presses(interfaces, stage, state, state.menu_player.handle(event), requests)) ||
+        handle_presses(interfaces, stage, state, state.player.handle(event), requests);
     if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
         devices_.erase(*from);
     }
     return taken;
 }
 
-bool WindowControls::send_to_interface(interface::Host* host, const Stage& stage,
+bool WindowControls::send_to_interface(Interfaces* interfaces, const Stage& stage,
                                        const SDL_Event& event, bool taken) {
-    return menu_pad_.handle(event, taken, make_sender(host, stage));
+    return menu_pad_.handle(event, taken, make_sender(interfaces, stage));
 }
 
-void WindowControls::update(interface::Host* host, const Stage& stage, timing::Time now,
+void WindowControls::update(Interfaces* interfaces, const Stage& stage, timing::Time now,
                             WindowRequests& requests) {
     for (auto& [number, device] : devices_) {
         for (bindings::Player* player : {&device.menu_player, &device.player}) {
-            handle_presses(host, stage, device, player->update_holds(now), requests);
+            handle_presses(interfaces, stage, device, player->update_holds(now), requests);
             player->finish_tick();
         }
     }
-    menu_pad_.update(now, make_sender(host, stage));
+    menu_pad_.update(now, make_sender(interfaces, stage));
 }
 
-bool WindowControls::handle_presses(interface::Host* host, const Stage& stage,
+bool WindowControls::handle_presses(Interfaces* interfaces, const Stage& stage,
                                     const DeviceState& device,
                                     const std::vector<bindings::Press>& presses,
                                     WindowRequests& requests) {
     bool used = false;
     for (const bindings::Press& press : presses) {
-        if (press.count == 0 || is_typing(host, device.last_event)) {
+        if (press.count == 0 || is_typing(interfaces, stage, device.last_event)) {
             continue;
         }
         if (press.action == &kTakeScreenshot) {
@@ -178,14 +166,15 @@ bool WindowControls::handle_presses(interface::Host* host, const Stage& stage,
             used = true;
         } else if ((press.action == &kSelect || press.action == &kGoBack ||
                     press.action == &kToggleMenu || press.action == &kToggleInventory) &&
-                   can_interface_take(host, stage, device.last_event)) {
-            used = host->handle_event({
-                       .kind = "action",
-                       .name = press.action->get_key(),
-                       .text = "",
-                       .pad = bindings::get_device(device.last_event) != bindings::kKeyboard,
-                       .character = stage.find_character(device.last_event),
-                   }) ||
+                   interfaces != nullptr) {
+            used = interfaces->handle_event(
+                       stage, device.last_event,
+                       {
+                           .kind = "action",
+                           .name = press.action->get_key(),
+                           .text = "",
+                           .pad = bindings::get_device(device.last_event) != bindings::kKeyboard,
+                       }) ||
                    used;
         }
     }
@@ -200,7 +189,7 @@ WindowControls::DeviceState::DeviceState() {
     });
 }
 
-WindowRequests handle_events(interface::Host* host, const Stage& stage, WindowControls& controls,
+WindowRequests handle_events(Interfaces* interfaces, Stage& stage, WindowControls& controls,
                              bindings::Editor& editor, StageEventFilter& stage_filter,
                              std::vector<SDL_Event>* stage_events) {
     ZoneScopedN("events");
@@ -209,9 +198,10 @@ WindowRequests handle_events(interface::Host* host, const Stage& stage, WindowCo
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         bindings::convert_event_time(event, clock_offset);
+        stage.update_devices(event);
         const bool taken =
-            editor.handle(event) || controls.handle_event(host, stage, event, requests);
-        const bool used = controls.send_to_interface(host, stage, event, taken);
+            editor.handle(event) || controls.handle_event(interfaces, stage, event, requests);
+        const bool used = controls.send_to_interface(interfaces, stage, event, taken);
         if (event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
             event.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
             requests.display_changed = true;
@@ -237,14 +227,14 @@ WindowRequests handle_events(interface::Host* host, const Stage& stage, WindowCo
     return requests;
 }
 
-float update_window(SDL_Window* window, const Stage& stage, const interface::Host* host) {
+float update_window(SDL_Window* window, const Stage& stage, const Interfaces* interfaces) {
     if (window == nullptr) {
         return 1.0F;
     }
     if (stage.is_capturing_mouse() != SDL_GetWindowRelativeMouseMode(window)) {
         SDL_SetWindowRelativeMouseMode(window, stage.is_capturing_mouse());
     }
-    const bool wanted = host != nullptr && host->is_text_wanted();
+    const bool wanted = interfaces != nullptr && interfaces->is_text_wanted();
     if (wanted != SDL_TextInputActive(window)) {
         if (wanted) {
             SDL_StartTextInput(window);

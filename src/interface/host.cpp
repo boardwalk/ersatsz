@@ -1,6 +1,7 @@
 #include "interface/host.h"
 
 #include "files/files.h"
+#include "interface/events.h"
 #include "interface/script_values.h"
 #include "interface/settings_script.h"
 #include "interface/types.h"
@@ -19,7 +20,6 @@
 #include <array>
 #include <chrono>
 #include <cmath>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
@@ -106,41 +106,6 @@ struct Effect {
     float y = 0.0F;
 };
 
-// The fields that scripts get for each kind of event.
-enum EventField : std::uint8_t {
-    kName = 1U << 0U,
-    kText = 1U << 1U,
-    kPosition = 1U << 2U, // x and y
-    kValue = 1U << 3U,
-    kKeys = 1U << 4U, // shift, ctrl and alt
-    kPad = 1U << 5U,
-    kRepeated = 1U << 6U,
-    kCharacter = 1U << 7U,
-};
-struct EventKind {
-    std::string_view kind;
-    std::string_view type;
-    unsigned fields;
-};
-constexpr std::array kEventKinds{
-    EventKind{.kind = "mouse_move", .type = "MouseMove", .fields = kPosition},
-    EventKind{.kind = "mouse_down", .type = "MouseDown", .fields = kName | kPosition},
-    EventKind{.kind = "mouse_up", .type = "MouseUp", .fields = kName | kPosition},
-    EventKind{.kind = "wheel", .type = "Wheel", .fields = kPosition},
-    EventKind{.kind = "key_down", .type = "KeyDown", .fields = 0U | kName | kRepeated | kKeys},
-    EventKind{.kind = "key_up", .type = "KeyUp", .fields = 0U | kName | kRepeated | kKeys},
-    EventKind{.kind = "pad_down", .type = "PadDown", .fields = kName | kRepeated},
-    EventKind{.kind = "pad_up", .type = "PadUp", .fields = kName},
-    EventKind{.kind = "pad_axis", .type = "PadAxis", .fields = kName | kValue},
-    EventKind{.kind = "action", .type = "Action", .fields = 0U | kName | kPad | kCharacter},
-    EventKind{.kind = "text", .type = "Text", .fields = kText},
-};
-
-const EventKind* find_event_kind(std::string_view kind) {
-    const auto* found = std::ranges::find(kEventKinds, kind, &EventKind::kind);
-    return found == kEventKinds.end() ? nullptr : found;
-}
-
 // Sets `request` if the name and the fields match this type.
 template <typename One>
 void try_request(std::string_view name, const record::Value& fields,
@@ -191,6 +156,7 @@ struct Host::Scripts {
     std::string entry;
     text::Fonts& fonts;
     text::FaceId face;
+    std::optional<sim::ObjectId> character;
 
     std::unique_ptr<lua_State, decltype(&lua_close)> state{nullptr, &lua_close};
     int entry_ref = LUA_NOREF;
@@ -198,21 +164,22 @@ struct Host::Scripts {
     std::optional<timing::Deadline> deadline;
     std::vector<render::Quad> quads;
     std::vector<StyledObject> styled_objects;
-    // The window in pixels, and the size of a point.
+    // The size of the area in pixels, and that of a point.
     float width = 1.0F;
     float height = 1.0F;
     float scale = 1.0F;
-    std::vector<Box> clips;
+    // The first is the whole area.
+    std::vector<Box> clips{Box{}};
     bool wants_text = false;
     std::vector<Request> requests;
-    std::optional<sim::ObjectId> input_owner;
 
     std::string error;
     std::string reported;
 
     Scripts(std::filesystem::path folder_, std::string entry_, text::Fonts& fonts_,
-            text::FaceId face_)
-        : folder(std::move(folder_)), entry(std::move(entry_)), fonts(fonts_), face(face_) {}
+            text::FaceId face_, std::optional<sim::ObjectId> character_)
+        : folder(std::move(folder_)), entry(std::move(entry_)), fonts(fonts_), face(face_),
+          character(character_) {}
 
     static Scripts& get_scripts(lua_State* state) {
         return *static_cast<Scripts*>(lua_callbacks(state)->userdata);
@@ -220,7 +187,6 @@ struct Host::Scripts {
 
     // Logs each error only once.
     void fail(std::string why) {
-        input_owner.reset();
         error = std::move(why);
         if (error != reported) {
             logging::log_error(kLog, "{}", error);
@@ -232,7 +198,6 @@ struct Host::Scripts {
         state.reset();
         entry_ref = LUA_NOREF;
         wants_text = false;
-        input_owner.reset();
         error.clear();
         state.reset(luaL_newstate());
         lua_State* L = state.get();
@@ -284,19 +249,38 @@ struct Host::Scripts {
         logging::log_info(kLog, "started from {}", (folder / (entry + ".luau")).string());
     }
 
-    void draw(const Facts& facts, const ObjectSource& objects, float width_, float height_,
+    void draw(const record::Value& facts, const ObjectSource& objects, const Area& area,
               float scale_, std::vector<render::Quad>& overlay) {
+        width = area.width;
+        height = area.height;
+        scale = std::max(scale_, 0.01F);
+        begin_drawing();
+        if (!run_frame(facts, objects)) {
+            begin_drawing();
+            draw_error();
+        }
+        for (render::Quad quad : quads) {
+            quad.left += area.left;
+            quad.right += area.left;
+            quad.top += area.top;
+            quad.bottom += area.top;
+            overlay.push_back(quad);
+        }
+    }
+
+    void begin_drawing() {
         quads.clear();
         styled_objects.clear();
-        clips.clear();
-        width = width_;
-        height = height_;
-        scale = scale_;
+        clips = {{.left = 0.0F, .top = 0.0F, .right = width, .bottom = height}};
+    }
+
+    // Returns false if the scripts fail.
+    bool run_frame(const record::Value& facts, const ObjectSource& objects) {
         if (lua_State* L = state.get(); L != nullptr) {
             lua_getref(L, entry_ref);
             lua_getfield(L, -1, "frame");
             lua_remove(L, -2);
-            push_value(L, record::make_value(facts));
+            push_value(L, facts);
             lua_pushnumber(L, static_cast<double>(width / scale));
             lua_pushnumber(L, static_cast<double>(height / scale));
             deadline.emplace(kMaxFrameTime);
@@ -306,14 +290,12 @@ struct Host::Scripts {
             deadline.reset();
             if (status == LUA_OK) {
                 error.clear();
-                overlay.insert(overlay.end(), quads.begin(), quads.end());
-                return;
+                return true;
             }
             fail(get_error_text(L));
             lua_pop(L, 1);
-            styled_objects.clear();
         }
-        draw_error(overlay);
+        return false;
     }
 
     bool handle_event(const Event& event) {
@@ -342,54 +324,7 @@ struct Host::Scripts {
         return is_taken;
     }
 
-    static void push_event(lua_State* L, const Event& event) {
-        const EventKind* kind = find_event_kind(event.kind);
-        const unsigned fields = kind == nullptr ? 0U : kind->fields;
-        lua_createtable(L, 0, 5);
-        const auto text = [&](const char* key, const std::string& value) {
-            lua_pushlstring(L, value.data(), value.size());
-            lua_setfield(L, -2, key);
-        };
-        const auto number = [&](const char* key, float value) {
-            lua_pushnumber(L, static_cast<double>(value));
-            lua_setfield(L, -2, key);
-        };
-        const auto boolean = [&](const char* key, bool value) {
-            lua_pushboolean(L, value ? 1 : 0);
-            lua_setfield(L, -2, key);
-        };
-        text("kind", event.kind);
-        if ((fields & kName) != 0U) {
-            text("name", event.name);
-        }
-        if ((fields & kText) != 0U) {
-            text("text", event.text);
-        }
-        if ((fields & kPosition) != 0U) {
-            number("x", event.x);
-            number("y", event.y);
-        }
-        if ((fields & kValue) != 0U) {
-            number("value", event.value);
-        }
-        if ((fields & kKeys) != 0U) {
-            boolean("shift", event.shift);
-            boolean("ctrl", event.ctrl);
-            boolean("alt", event.alt);
-        }
-        if ((fields & kPad) != 0U) {
-            boolean("pad", event.pad);
-        }
-        if ((fields & kRepeated) != 0U) {
-            boolean("repeated", event.repeated);
-        }
-        if ((fields & kCharacter) != 0U && event.character) {
-            lua_pushnumber(L, static_cast<double>(event.character.value));
-            lua_setfield(L, -2, "character");
-        }
-    }
-
-    void draw_error(std::vector<render::Quad>& overlay) {
+    void draw_error() {
         std::vector<std::string> lines = split_lines(error);
         if (lines.size() > kMaxErrorLines) {
             lines.resize(kMaxErrorLines);
@@ -403,7 +338,7 @@ struct Host::Scripts {
             widest = std::max(widest, text::measure_width(shape, line, size));
         }
         const float kMargin = std::round(6.0F * scale);
-        overlay.push_back({
+        add_quad({
             .kind = render::Quad::Kind::Fill,
             .left = 0.0F,
             .top = 0.0F,
@@ -418,10 +353,14 @@ struct Host::Scripts {
             .weight = 0.0F,
         });
         float baseline = kMargin + (shape.get_ascent() * size);
+        std::vector<render::Quad> glyphs;
         for (const std::string& line : lines) {
             add_text(text::make_line(fonts, face, line, size, kMargin, baseline),
-                     {.r = 1.0F, .g = 0.35F, .b = 0.3F, .a = 1.0F}, overlay);
+                     {.r = 1.0F, .g = 0.35F, .b = 0.3F, .a = 1.0F}, glyphs);
             baseline += spacing;
+        }
+        for (const render::Quad& glyph : glyphs) {
+            add_quad(glyph);
         }
     }
 
@@ -573,26 +512,24 @@ struct Host::Scripts {
 
     // Cuts it to the clip box.
     void add_quad(render::Quad quad) {
-        if (!clips.empty()) {
-            const Box& clip = clips.back();
-            const float left = std::max(quad.left, clip.left);
-            const float top = std::max(quad.top, clip.top);
-            const float right = std::min(quad.right, clip.right);
-            const float bottom = std::min(quad.bottom, clip.bottom);
-            if (left >= right || top >= bottom) {
-                return;
-            }
-            const float across = (quad.u1 - quad.u0) / std::max(quad.right - quad.left, 1e-6F);
-            const float down = (quad.v1 - quad.v0) / std::max(quad.bottom - quad.top, 1e-6F);
-            quad.u0 += (left - quad.left) * across;
-            quad.u1 -= (quad.right - right) * across;
-            quad.v0 += (top - quad.top) * down;
-            quad.v1 -= (quad.bottom - bottom) * down;
-            quad.left = left;
-            quad.top = top;
-            quad.right = right;
-            quad.bottom = bottom;
+        const Box& clip = clips.back();
+        const float left = std::max(quad.left, clip.left);
+        const float top = std::max(quad.top, clip.top);
+        const float right = std::min(quad.right, clip.right);
+        const float bottom = std::min(quad.bottom, clip.bottom);
+        if (left >= right || top >= bottom) {
+            return;
         }
+        const float across = (quad.u1 - quad.u0) / std::max(quad.right - quad.left, 1e-6F);
+        const float down = (quad.v1 - quad.v0) / std::max(quad.bottom - quad.top, 1e-6F);
+        quad.u0 += (left - quad.left) * across;
+        quad.u1 -= (quad.right - right) * across;
+        quad.v0 += (top - quad.top) * down;
+        quad.v1 -= (quad.bottom - bottom) * down;
+        quad.left = left;
+        quad.top = top;
+        quad.right = right;
+        quad.bottom = bottom;
         quads.push_back(quad);
     }
 
@@ -602,20 +539,18 @@ struct Host::Scripts {
             return std::round(read_number(L, index) * running.scale);
         };
         Box box{.left = edge(1), .top = edge(2), .right = edge(3), .bottom = edge(4)};
-        if (!running.clips.empty()) {
-            const Box& outer = running.clips.back();
-            box.left = std::max(box.left, outer.left);
-            box.top = std::max(box.top, outer.top);
-            box.right = std::min(box.right, outer.right);
-            box.bottom = std::min(box.bottom, outer.bottom);
-        }
+        const Box& outer = running.clips.back();
+        box.left = std::max(box.left, outer.left);
+        box.top = std::max(box.top, outer.top);
+        box.right = std::min(box.right, outer.right);
+        box.bottom = std::min(box.bottom, outer.bottom);
         running.clips.push_back(box);
         return 0;
     }
 
     static int pop_clip(lua_State* L) {
         Scripts& running = get_scripts(L);
-        if (running.clips.empty()) {
+        if (running.clips.size() <= 1) {
             luaL_error(L, "host.unclip: there is no clip to remove");
         }
         running.clips.pop_back();
@@ -646,17 +581,19 @@ struct Host::Scripts {
 
     static int send_request(lua_State* L) {
         get_scripts(L).requests.emplace_back(CharacterRequest{
-            .character = get_object(L, 1),
-            .name = luaL_checkstring(L, 2),
-            .values = get_object_values(L, 3),
+            .character = get_own_character(L),
+            .name = luaL_checkstring(L, 1),
+            .values = get_object_values(L, 2),
         });
         return 0;
     }
 
-    static int limit_input(lua_State* L) {
-        get_scripts(L).input_owner =
-            lua_isnoneornil(L, 1) ? std::nullopt : std::optional(get_object(L, 1));
-        return 0;
+    static sim::ObjectId get_own_character(lua_State* L) {
+        const std::optional<sim::ObjectId> own = get_scripts(L).character;
+        if (!own) {
+            luaL_error(L, "only the interface of a player has a character");
+        }
+        return *own;
     }
 
     static render::Rgba read_effect_color(lua_State* L, int index) {
@@ -791,15 +728,15 @@ struct Host::Scripts {
         return 2;
     }
 
-    static int find_object(lua_State* L) {
-        push_object(L, {static_cast<std::uint64_t>(luaL_checknumber(L, 1))});
+    static int push_character(lua_State* L) {
+        push_object(L, get_own_character(L));
         return 1;
     }
 
     static int get_objects_in_view(lua_State* L) {
         const Scripts& running = get_scripts(L);
         const std::vector<ObjectInView> found = get_object_source(L).find_objects_in_view(
-            get_object(L, 1), read_number(L, 2), running.width / running.height);
+            get_own_character(L), read_number(L, 1), running.width / running.height);
         lua_createtable(L, static_cast<int>(found.size()), 0);
         for (const auto& [index, each] : std::views::enumerate(found)) {
             lua_createtable(L, 0, 5);
@@ -832,9 +769,9 @@ struct Host::Scripts {
 
     static int add_style(lua_State* L) {
         get_scripts(L).styled_objects.push_back({
-            .character = get_object(L, 1),
-            .object = get_object(L, 2),
-            .style = read_style(L, 3),
+            .character = get_own_character(L),
+            .object = get_object(L, 1),
+            .style = read_style(L, 2),
         });
         return 0;
     }
@@ -862,7 +799,7 @@ struct Host::Scripts {
         lua_CFunction function;
         const char* type;
     };
-    static constexpr std::array<HostFunction, 15> kFunctions = {
+    static constexpr std::array<HostFunction, 14> kFunctions = {
         HostFunction{
             .name = "fill",
             .function = fill,
@@ -897,9 +834,9 @@ struct Host::Scripts {
             .type = "(wanted: boolean) -> ()",
         },
         HostFunction{
-            .name = "get_object",
-            .function = find_object,
-            .type = "(id: number) -> Object",
+            .name = "get_character",
+            .function = push_character,
+            .type = "() -> Object",
         },
         HostFunction{
             .name = "get_held",
@@ -914,22 +851,17 @@ struct Host::Scripts {
         HostFunction{
             .name = "send_request",
             .function = send_request,
-            .type = "(character: Object, what: string, with: types.Values?) -> ()",
-        },
-        HostFunction{
-            .name = "limit_input",
-            .function = limit_input,
-            .type = "(character: Object?) -> ()",
+            .type = "(what: string, with: types.Values?) -> ()",
         },
         HostFunction{
             .name = "get_objects_in_view",
             .function = get_objects_in_view,
-            .type = "(character: Object, reach: number) -> { InView }",
+            .type = "(reach: number) -> { InView }",
         },
         HostFunction{
             .name = "add_style",
             .function = add_style,
-            .type = "(character: Object, object: Object, style: Style) -> ()",
+            .type = "(object: Object, style: Style) -> ()",
         },
         HostFunction{
             .name = "request",
@@ -968,6 +900,7 @@ export type Style = { tint: Color? }
 )";
     Types written;
     static_cast<void>(written.get_type<Facts>());
+    static_cast<void>(written.get_type<PlayerFacts>());
     types += written.get_declarations();
     types += R"(
 -- Requests to the game: see src/interface/requests.h.
@@ -977,37 +910,16 @@ export type Request =
     types += R"(
 -- Events from the player's devices.
 )";
-    for (const EventKind& kind : kEventKinds) {
-        types += "export type ";
-        types += kind.type;
-        types += " = { kind: \"";
-        types += kind.kind;
-        types += '"';
-        const auto field = [&](unsigned which, std::string_view text) {
-            if ((kind.fields & which) != 0U) {
-                types += text;
-            }
-        };
-        field(kName, ", name: string");
-        field(kText, ", text: string");
-        field(kPosition, ", x: number, y: number");
-        field(kValue, ", value: number");
-        field(kKeys, ", shift: boolean, ctrl: boolean, alt: boolean");
-        field(kPad, ", pad: boolean");
-        field(kRepeated, ", repeated: boolean");
-        field(kCharacter, ", character: number?");
-        types += " }\n";
-    }
-    types += "export type Event =\n";
-    for (const EventKind& kind : kEventKinds) {
-        types += &kind == kEventKinds.data() ? "    " : "    | ";
-        types += kind.type;
-        types += '\n';
-    }
+    types += write_event_types();
     types += R"(
--- The table that the entry script returns.
+-- The tables that the entry scripts return: `main` for the interface that all players
+-- share, and `player` for that of each player.
 export type Entry = {
     frame: (facts: Facts, width: number, height: number) -> (),
+    event: ((event: Event) -> boolean)?,
+}
+export type PlayerEntry = {
+    frame: (facts: PlayerFacts, width: number, height: number) -> (),
     event: ((event: Event) -> boolean)?,
 }
 
@@ -1024,8 +936,10 @@ export type Host = {
     return types;
 }
 
-Host::Host(std::filesystem::path folder, std::string entry, text::Fonts& fonts, text::FaceId face)
-    : scripts_(std::make_unique<Scripts>(std::move(folder), std::move(entry), fonts, face)) {
+Host::Host(std::filesystem::path folder, std::string entry, text::Fonts& fonts, text::FaceId face,
+           std::optional<sim::ObjectId> character)
+    : scripts_(
+          std::make_unique<Scripts>(std::move(folder), std::move(entry), fonts, face, character)) {
     scripts_->start();
 }
 
@@ -1035,9 +949,14 @@ void Host::reload() {
     scripts_->start();
 }
 
-void Host::draw(const Facts& facts, const ObjectSource& objects, float width, float height,
+void Host::draw(const Facts& facts, const ObjectSource& objects, const Area& area, float scale,
+                std::vector<render::Quad>& overlay) {
+    scripts_->draw(record::make_value(facts), objects, area, scale, overlay);
+}
+
+void Host::draw(const PlayerFacts& facts, const ObjectSource& objects, const Area& area,
                 float scale, std::vector<render::Quad>& overlay) {
-    scripts_->draw(facts, objects, width, height, std::max(scale, 0.01F), overlay);
+    scripts_->draw(record::make_value(facts), objects, area, scale, overlay);
 }
 
 const std::vector<StyledObject>& Host::get_styled_objects() const {
@@ -1050,10 +969,6 @@ bool Host::handle_event(const Event& event) {
 
 bool Host::is_text_wanted() const {
     return scripts_->state != nullptr && scripts_->wants_text;
-}
-
-std::optional<sim::ObjectId> Host::get_input_owner() const {
-    return scripts_->input_owner;
 }
 
 std::vector<Request> Host::take_requests() {

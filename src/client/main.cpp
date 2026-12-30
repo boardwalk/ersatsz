@@ -18,7 +18,6 @@
 #include "fault/fault.h"
 #include "fetch/fetch.h"
 #include "image/png.h"
-#include "interface/host.h"
 #include "logging/logging.h"
 #include "render/renderer.h"
 #include "session/transport.h"
@@ -64,7 +63,7 @@ constexpr std::size_t kMaxLogs = 20;
 // The interface, and what it needs each frame.
 struct Interface {
     client::ClientFonts fonts;
-    std::optional<interface::Host> host;
+    std::optional<client::Interfaces> running;
     // The set of the world's scripts when the interface's were last read.
     script::Version scripts_version;
     interface::Facts facts;
@@ -297,13 +296,10 @@ bool draw_frame(render::Renderer& renderer, client::Stage& stage, Interface& int
     render::Picture picture;
     picture.render_scale = client::kRenderScale.get();
     picture.sharpening = client::kSharpening.get();
-    if (interface.host) {
+    if (interface.running) {
         ZoneScopedN("interface");
-        const render::Extent size = renderer.get_picture_size();
-        interface.host->draw(interface.facts, stage, static_cast<float>(size.width),
-                             static_cast<float>(size.height),
-                             interface.density * client::kInterfaceScale.get(), picture.overlay);
-        stage.set_styled_objects(interface.host->get_styled_objects());
+        interface.running->draw(interface.facts, stage, renderer.get_picture_size(),
+                                interface.density * client::kInterfaceScale.get(), picture.overlay);
     }
     picture.panes = stage.get_panes();
     client::upload_glyphs(renderer, interface.fonts.fonts);
@@ -477,10 +473,10 @@ void take_program_requests(std::vector<interface::Request>& requests,
 std::vector<interface::Request> take_stage_requests(Interface& interface, bindings::Editor& editor,
                                                     const Session& session, timing::Time now,
                                                     client::WindowRequests& leaving) {
-    if (!interface.host) {
+    if (!interface.running) {
         return {};
     }
-    std::vector<interface::Request> requests = interface.host->take_requests();
+    std::vector<interface::Request> requests = interface.running->take_requests();
     take_program_requests(requests, leaving);
     std::erase_if(requests, [&](const interface::Request& asked) {
         return editor.handle_request(asked, now);
@@ -500,8 +496,8 @@ bool start_interface(const client::Options& options, const client::Stage& stage,
     }
     interface.scripts_version = stage.get_scripts_version();
     if (!options.headless || options.interface) {
-        interface.host.emplace(assets::find("interface"), options.interface.value_or("main"),
-                               interface.fonts.fonts, interface.fonts.sans);
+        interface.running.emplace(assets::find("interface"), options.interface.value_or("main"),
+                                  interface.fonts);
     }
     return true;
 }
@@ -514,8 +510,11 @@ void update_facts(const client::Options& options, const client::Stage& stage, ti
         update_readout(now, frames, readout);
     }
     const script::Version version = stage.get_scripts_version();
-    if (version != std::exchange(interface.scripts_version, version) && interface.host) {
-        interface.host->reload();
+    if (version != std::exchange(interface.scripts_version, version) && interface.running) {
+        interface.running->reload();
+    }
+    if (interface.running) {
+        interface.running->set_players(stage.get_players());
     }
     interface.facts = gather_facts(stage, readout, frame);
     interface.facts.seconds = static_cast<double>(seconds);
@@ -532,7 +531,8 @@ bool play_stage(const client::Options& options, render::Renderer& renderer, clie
     if (!start_interface(options, stage, interface)) {
         return false;
     }
-    interface::Host* const host = interface.host ? &*interface.host : nullptr;
+    client::Interfaces* const running_interfaces =
+        interface.running ? &*interface.running : nullptr;
     bool fullscreen = client::is_fullscreen(window);
     timing::Time began = timing::get_time();
     Clock clock{.previous = began, .unsimulated = {}};
@@ -556,17 +556,18 @@ bool play_stage(const client::Options& options, render::Renderer& renderer, clie
         settings::poll(bindings::kBindings);
         window_requests = {};
         std::vector<SDL_Event> events;
-        interface.density = client::update_window(window, stage, host);
+        interface.density = client::update_window(window, stage, running_interfaces);
         timing::Duration held{};
         if (!options.headless) {
             held = wait_for_frame_rate(window, began);
-            window_requests = client::handle_events(host, stage, controls, editor, stage_filter,
-                                                    session.replay == nullptr ? &events : nullptr);
+            window_requests =
+                client::handle_events(running_interfaces, stage, controls, editor, stage_filter,
+                                      session.replay == nullptr ? &events : nullptr);
         }
         // After the events, so that none of them is later than the frame.
         const timing::Time now = timing::get_time();
         editor.update(now);
-        controls.update(host, stage, now, window_requests);
+        controls.update(running_interfaces, stage, now, window_requests);
         client::update_fullscreen(window, window_requests, fullscreen);
         stage.show_debug_view(client::kDebugView.get());
         std::vector<interface::Request> requests =

@@ -28,10 +28,7 @@ Decisions and explanations belong in the code and the commits, and things that m
 
 - **A leaving player's pane stays until the host confirms,** which takes a round trip to a remote host.
 - **Players who are far apart cost as much as separate games.** Players share land tiles that they both see, and all of them share the meshes of places. So two players side by side cost little more than one, but each player who goes far away needs another 940 MB for land.
-- **Only one player at a time can use the menu,** and nobody can play while the settings are open. The interface and the readout are for the whole screen. Players have nothing in their own part.
 - **The split of the screen is fixed:** two halves side by side, or four quarters. With three players, the third gets the whole lower half.
-- **The settings panel takes the input of every player** while one of them has it open, because it is a modal window. Only the join window is limited to its player's device. The other characters stand still. Found in a review on 2026-12-18, and the user decided to leave it for now.
-- **Only one player at a time can open their inventory.** Until they close it, the others cannot open theirs or the menu, not even with F1.
 - **A new player can start inside a wall.** They are put to the right of, left of or behind the first player, away from other characters, but walls are not checked.
 
 ## Playing on a remote host

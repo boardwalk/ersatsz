@@ -145,8 +145,7 @@ std::vector<sim::ObjectId> find_held_objects(const sim::Simulation& simulation,
 }
 
 std::vector<interface::ObjectInView> find_objects_in_view(const StageState& state, const Seat& seat,
-                                                          const render::Pane& pane, float reach,
-                                                          float aspect) {
+                                                          float reach, float aspect) {
     struct Found {
         float depth = 0.0F; // from the camera
         interface::ObjectInView seen;
@@ -157,7 +156,7 @@ std::vector<interface::ObjectInView> find_objects_in_view(const StageState& stat
         return {};
     }
     const sim::Simulation& simulation = state.connection->get_simulation();
-    const Projection projection(*sight, aspect * pane.width / pane.height);
+    const Projection projection(*sight, aspect);
     const auto can_see = [&](const world::Position& point) {
         const world::Vec3 way = world::get_offset(sight->camera.eye, point);
         return simulation.measure_clear_distance(seat.get_character_id(), sight->camera.eye, way,
@@ -187,8 +186,8 @@ std::vector<interface::ObjectInView> find_objects_in_view(const StageState& stat
             .seen =
                 {
                     .object = object,
-                    .x = pane.left + (on_screen->x * pane.width),
-                    .y = pane.top + (on_screen->y * pane.height),
+                    .x = on_screen->x,
+                    .y = on_screen->y,
                     .distance = distance,
                     .hidden = !is_own && (sight->is_crossing || !(can_see(top) || can_see(middle))),
                 },

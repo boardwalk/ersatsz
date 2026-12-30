@@ -1,5 +1,6 @@
--- The game's interface: the readout at the top left, the labels over objects, and the menus and
--- windows, which each have a file. host.Facts, from src/interface/facts.h, is
+-- The part of the game's interface that all players share: the readout at the top left, and the
+-- menus and windows, which each have a file. Any player can use it. Each player's own part is
+-- in player.luau. host.Facts, from src/interface/facts.h, is
 -- what the game tells it each frame.
 
 local host = require("@host")
@@ -7,18 +8,14 @@ local settings = require("@settings")
 local ui = require("@game/interface/ui")
 local controls_panel = require("@game/interface/controls_panel")
 local game_menu = require("@game/interface/game_menu")
-local device_notes = require("@game/interface/device_notes")
-local highlights = require("@game/interface/highlights")
-local inventory_panel = require("@game/interface/inventory_panel")
 local join_panel = require("@game/interface/join_panel")
 local keyboard = require("@game/interface/keyboard")
-local labels = require("@game/interface/labels")
 local main_menu = require("@game/interface/main_menu")
 local settings_panel = require("@game/interface/settings_panel")
 
 local SIZE = 13
 
-local facts: host.Facts = { frame = 0, seconds = 0, status = {}, players = {}, may_add_player = false, may_leave = false }
+local facts: host.Facts = { frame = 0, seconds = 0, status = {}, may_add_player = false, may_leave = false }
 
 local function make_readout_lines(): { string }
     local lines: { string } = {}
@@ -115,17 +112,13 @@ local entry: host.Entry = {
         facts = given
         update_readout()
         readout:refresh()
-        device_notes.update(given.players, width, height)
         settings_panel.update()
         controls_panel.update(given.controls)
         local away = settings_panel.is_open() or controls_panel.is_open()
         game_menu.update(given, away)
-        inventory_panel.update(given)
         join_panel.update(given.joining)
         main_menu.update(given.menu, away)
         keyboard.update()
-        highlights.update(given.players)
-        labels.draw(given.players, given.seconds, width, height)
         ui.draw(width, height)
     end,
     event = function(e: host.Event): boolean
@@ -137,8 +130,6 @@ local entry: host.Entry = {
         elseif e.kind == "action" and e.name == "toggle_menu" then
             toggle_menu()
             return true
-        elseif e.kind == "action" and e.name == "toggle_inventory" then
-            return inventory_panel.toggle(e.character)
         end
         return keyboard.handle_event(e) or ui.handle_event(e)
     end,

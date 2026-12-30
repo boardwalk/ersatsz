@@ -49,7 +49,11 @@ public:
 
     void set_device(std::optional<bindings::Device> device) {
         device_ = device;
+        device_before_.reset();
     }
+    // For a player alone, who has used this one.
+    void use_device(bindings::Device device);
+    // Gives it to another player. This one goes back to the device used before it, if any.
     void release_device(bindings::Device device);
     // The bits of the views that show the world, not the map.
     [[nodiscard]] std::uint32_t get_world_view_mask() const;
@@ -184,6 +188,7 @@ private:
     const world::Level& level_;
     const std::vector<world::Portal>& portals_;
     std::optional<bindings::Device> device_;
+    std::optional<bindings::Device> device_before_;
     session::Seat seat_;
     sim::CharacterId character_id_;
     // As the current tick began.

@@ -177,37 +177,27 @@ template <typename Fields> void describe(Fields& fields, Timing& timing) {
     fields("tick_ms", timing.tick_ms);
 }
 
-// A player here who is in the world. `character` is an id for `get_object`. The
-// rest is their part of the window, which is 1 wide and 1 high.
-struct LocalPlayer {
-    static constexpr std::string_view kType = "LocalPlayer";
-    std::uint64_t character = 0;
-    double left = 0.0;
-    double top = 0.0;
-    double width = 1.0;
-    double height = 1.0;
+// For the interface of one player.
+struct PlayerFacts {
+    static constexpr std::string_view kType = "PlayerFacts";
+    double seconds = 0.0; // since the last frame
     // False once their gamepad has gone. The next one that is used is theirs.
     bool has_device = true;
     bool is_map_open = false;
 };
-template <typename Fields> void describe(Fields& fields, LocalPlayer& player) {
-    fields("character", player.character);
-    fields("left", player.left);
-    fields("top", player.top);
-    fields("width", player.width);
-    fields("height", player.height);
-    fields("has_device", player.has_device);
-    fields("is_map_open", player.is_map_open);
+template <typename Fields> void describe(Fields& fields, PlayerFacts& facts) {
+    fields("seconds", facts.seconds);
+    fields("has_device", facts.has_device);
+    fields("is_map_open", facts.is_map_open);
 }
 
-// Optional parts are only there while they are being shown. `frame` is the
-// number that --frames uses, and `seconds` the time since the last one.
+// For the interface that all players share. Optional parts are only there while they are being
+// shown. `frame` is the number that --frames uses, and `seconds` the time since the last one.
 struct Facts {
     static constexpr std::string_view kType = "Facts";
     std::uint64_t frame = 0;
     double seconds = 0.0;
     std::vector<std::string> status;
-    std::vector<LocalPlayer> players;
     std::optional<Menu> menu;
     std::optional<Joining> joining;
     bool may_add_player = false;
@@ -219,7 +209,6 @@ template <typename Fields> void describe(Fields& fields, Facts& facts) {
     fields("frame", facts.frame);
     fields("seconds", facts.seconds);
     fields("status", facts.status);
-    fields("players", facts.players);
     fields("menu", facts.menu);
     fields("joining", facts.joining);
     fields("may_add_player", facts.may_add_player);

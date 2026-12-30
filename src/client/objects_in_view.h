@@ -25,11 +25,9 @@ struct StageState;
 [[nodiscard]] std::vector<sim::ObjectId> find_held_objects(const sim::Simulation& simulation,
                                                            sim::ObjectId holder);
 
-// See interface::ObjectSource. `pane` is the seat's part of the window. Finds nothing while
-// the seat shows its map, and nothing that is only seen through a portal.
-[[nodiscard]] std::vector<interface::ObjectInView> find_objects_in_view(const StageState& state,
-                                                                        const Seat& seat,
-                                                                        const render::Pane& pane,
-                                                                        float reach, float aspect);
+// See interface::ObjectSource. Finds nothing while the seat shows its map, and nothing that is
+// only seen through a portal.
+[[nodiscard]] std::vector<interface::ObjectInView>
+find_objects_in_view(const StageState& state, const Seat& seat, float reach, float aspect);
 
 } // namespace client

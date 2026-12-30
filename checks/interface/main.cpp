@@ -7,6 +7,7 @@
 #include "common/check.h"
 #include "files/files.h"
 #include "interface/host.h"
+#include "player_checks.h"
 #include "settings/settings.h"
 #include "sim/ids.h"
 #include "text/fonts.h"
@@ -91,11 +92,14 @@ template <typename One> const One* get_only_request(const std::vector<interface:
     return asked.size() == 1 ? std::get_if<One>(&asked.front()) : nullptr;
 }
 
+constexpr interface::Area kWindow{.left = 0.0F, .top = 0.0F, .width = 640.0F, .height = 360.0F};
+
 std::vector<render::Quad> draw_frame(interface::Host& host,
                                      const interface::Facts& facts = make_empty_facts(),
-                                     const interface::ObjectSource& objects = {}) {
+                                     const interface::ObjectSource& objects = {},
+                                     const interface::Area& area = kWindow) {
     std::vector<render::Quad> drawn;
-    host.draw(facts, objects, 640.0F, 360.0F, 1.0F, drawn);
+    host.draw(facts, objects, area, 1.0F, drawn);
     return drawn;
 }
 
@@ -223,7 +227,7 @@ local seen = {}
 return {
     frame = function(_facts, width, height)
         host.fill(0.3, 0, width, height, { 1, 1, 1 })
-        host.draw_text(1.25, 10, seen.kind .. " " .. seen.name .. " " .. tostring(seen.repeated) .. " " .. tostring(seen.x), 10, { 1, 1, 1 })
+        host.draw_text(6.25, 20, seen.kind .. " " .. seen.name .. " " .. tostring(seen.repeated) .. " " .. tostring(seen.x), 10, { 1, 1, 1 })
     end,
     event = function(e)
         seen = e
@@ -238,12 +242,12 @@ return {
     expect(!host.handle_event(given),
            "an event that the entry script does not take is left for the game");
     std::vector<render::Quad> scaled;
-    host.draw(make_empty_facts(), interface::ObjectSource(), 640.0F, 360.0F, 2.0F, scaled);
+    host.draw(make_empty_facts(), interface::ObjectSource(), kWindow, 2.0F, scaled);
     expect(host.get_error().empty() && !scaled.empty() && scaled[0].left == 1.0F &&
                scaled[0].right == 640.0F && scaled[0].bottom == 360.0F,
            "at twice the scale the scripts see half the size, and rectangles lie on whole pixels");
     const text::Line expected =
-        text::make_line(fonts, face, "key_down b true nil", 20.0F, 2.5F, 20.0F);
+        text::make_line(fonts, face, "key_down b true nil", 20.0F, 12.5F, 40.0F);
     expect(
         scaled.size() == 1 + expected.glyphs.size() && scaled[1].left == expected.glyphs[0].left &&
             scaled[1].top == expected.glyphs[0].top,
@@ -288,8 +292,8 @@ return {
 local host = require("@host")
 return {
     frame = function()
-        host.draw_text(0, 30, "Hi", 12, { 1, 1, 1 })
-        host.draw_text(0, 30, "Hi", 12, { 1, 1, 1 }, {
+        host.draw_text(20, 30, "Hi", 12, { 1, 1, 1 })
+        host.draw_text(20, 30, "Hi", 12, { 1, 1, 1 }, {
             outline = { color = { 0, 0, 0 }, width = 1 },
             shadow = { color = { 0, 0, 0 }, x = 2, y = 3, softness = 1 },
             glow = { color = { 1, 1, 0 }, width = 40 },
@@ -326,14 +330,15 @@ return {
 local host = require("@host")
 return {
     frame = function()
-        host.draw_text(0, 30, "Hi", 12, { 1, 1, 1 })
-        host.draw_text(0, 30, "Hi", 12, { 1, 1, 1 }, { outline = { color = { 0, 0, 0 } } })
+        host.draw_text(20, 30, "Hi", 12, { 1, 1, 1 })
+        host.draw_text(20, 30, "Hi", 12, { 1, 1, 1 }, { outline = { color = { 0, 0, 0 } } })
     end,
 }
 )");
     host.reload();
     drawn.clear();
-    host.draw(make_empty_facts(), interface::ObjectSource(), 1280.0F, 720.0F, 2.0F, drawn);
+    host.draw(make_empty_facts(), interface::ObjectSource(),
+              {.left = 0.0F, .top = 0.0F, .width = 1280.0F, .height = 720.0F}, 2.0F, drawn);
     expect(host.get_error().empty() && drawn.size() == 6 &&
                drawn[2].weight == drawn[0].weight + 2.0F,
            "an effect has a default size, given in points");
@@ -677,6 +682,11 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
     interface::Host main(assets::find("interface"), "main", fonts, face);
     interface::Facts untimed;
     untimed.frame = 12;
+    // Quads outside the window are left out, so it has room for all of them.
+    const auto draw = [&](const interface::Facts& facts) {
+        return draw_frame(main, facts, {},
+                          {.left = 0.0F, .top = 0.0F, .width = 1280.0F, .height = 1440.0F});
+    };
     const auto toggle_menu = [&] {
         static_cast<void>(main.handle_event({.kind = "action", .name = "toggle_menu", .text = ""}));
     };
@@ -689,17 +699,17 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
     const auto select = [&] {
         return main.handle_event({.kind = "action", .name = "select", .text = ""});
     };
-    const std::size_t closed = draw_frame(main, untimed).size();
+    const std::size_t closed = draw(untimed).size();
     toggle_menu();
-    const std::size_t menu = draw_frame(main, untimed).size();
+    const std::size_t menu = draw(untimed).size();
     key("down");
     key("down");
     static_cast<void>(select());
-    static_cast<void>(draw_frame(main, untimed));
-    const std::size_t panel = draw_frame(main, untimed).size();
+    static_cast<void>(draw(untimed));
+    const std::size_t panel = draw(untimed).size();
     go_back();
     expect(main.get_error().empty() && menu > closed && panel > menu &&
-               draw_frame(main, untimed).size() == menu,
+               draw(untimed).size() == menu,
            "the main menu opens the settings, and comes back from them");
     key("down");
     static_cast<void>(select());
@@ -708,13 +718,12 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
            "the main menu can quit the game");
     key("up");
     static_cast<void>(select());
-    static_cast<void>(draw_frame(main, untimed));
+    static_cast<void>(draw(untimed));
     toggle_menu();
-    expect(draw_frame(main, untimed).size() == closed,
-           "the button that opens the menu also closes it");
+    expect(draw(untimed).size() == closed, "the button that opens the menu also closes it");
     interface::Facts begun_there = untimed;
     begun_there.may_leave = true;
-    static_cast<void>(draw_frame(main, begun_there));
+    static_cast<void>(draw(begun_there));
     toggle_menu();
     key("down");
     key("down");
@@ -726,97 +735,20 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
     toggle_menu();
     interface::Facts at_menu = untimed;
     at_menu.menu = interface::Menu{.told = "", .busy = false, .address = ""};
-    const std::size_t choices = draw_frame(main, at_menu).size();
+    const std::size_t choices = draw(at_menu).size();
     toggle_menu();
-    expect(draw_frame(main, at_menu).size() == choices,
-           "the game's menu does not open over the main menu");
+    expect(draw(at_menu).size() == choices, "the game's menu does not open over the main menu");
     key("down");
     key("down");
     key("down");
     key("down");
     static_cast<void>(select());
-    static_cast<void>(draw_frame(main, at_menu));
-    const std::size_t set = draw_frame(main, at_menu).size();
+    static_cast<void>(draw(at_menu));
+    const std::size_t set = draw(at_menu).size();
     go_back();
-    static_cast<void>(draw_frame(main, at_menu));
-    expect(main.get_error().empty() && set != choices &&
-               draw_frame(main, at_menu).size() == choices,
+    static_cast<void>(draw(at_menu));
+    expect(main.get_error().empty() && set != choices && draw(at_menu).size() == choices,
            "the game's menu opens the settings, and comes back from them");
-}
-
-// Character 7 holds some balls. It can use a gate.
-class Holder : public interface::ObjectSource {
-public:
-    explicit Holder(std::vector<sim::ObjectId> held) : held_(std::move(held)) {}
-
-    [[nodiscard]] interface::ObjectValue read_object(sim::ObjectId object,
-                                                     std::string_view name) const override {
-        if (name == "usable" && object == sim::ObjectId{7}) {
-            return sim::ObjectId{9};
-        }
-        if (name == "kind") {
-            return std::string(object == sim::ObjectId{9} ? "gate" : "ball");
-        }
-        return {};
-    }
-    [[nodiscard]] interface::ObjectValues read_values(sim::ObjectId /*object*/) const override {
-        return {{"size", 2.0}, {"is_round", true}};
-    }
-    [[nodiscard]] std::vector<sim::ObjectId>
-    find_held_objects(sim::ObjectId holder) const override {
-        return holder == sim::ObjectId{7} ? held_ : std::vector<sim::ObjectId>();
-    }
-
-private:
-    std::vector<sim::ObjectId> held_;
-};
-
-void check_inventory(text::Fonts& fonts, text::FaceId face) {
-    interface::Host main(assets::find("interface"), "main", fonts, face);
-    interface::Facts untimed;
-    untimed.frame = 12;
-    untimed.players = {{.character = 7}, {.character = 8}};
-    const Holder empty({});
-    const Holder full({{70}, {71}});
-    const std::size_t readout = draw_frame(main, untimed, empty).size();
-    const auto press = [&](const char* button) {
-        static_cast<void>(main.handle_event({.kind = "pad_down", .name = button, .text = ""}));
-    };
-    // Returns whether the script asked for this of the object, for character 7.
-    const auto has_asked = [&](const char* what, sim::ObjectId object) {
-        static_cast<void>(main.take_requests());
-        static_cast<void>(main.handle_event({.kind = "action", .name = "select", .text = ""}));
-        const std::vector<interface::Request> requests = main.take_requests();
-        const auto* asked = get_only_request<interface::CharacterRequest>(requests);
-        return asked != nullptr && asked->character == sim::ObjectId{7} && asked->name == what &&
-               asked->values.size() == 1 && asked->values.front().first == "object" &&
-               std::get<sim::ObjectId>(asked->values.front().second) == object;
-    };
-    const auto toggle = [&](sim::ObjectId character) {
-        return main.handle_event(
-            {.kind = "action", .name = "toggle_inventory", .text = "", .character = character});
-    };
-    expect(!toggle({}) && !main.get_input_owner(), "a device without a player opens no inventory");
-    expect(toggle({7}) && main.get_input_owner() == sim::ObjectId{7},
-           "a player who opens their inventory has the interface to themselves");
-    const std::size_t nothing = draw_frame(main, untimed, empty).size();
-    expect(main.get_error().empty() && nothing > readout, "main.luau shows an empty inventory");
-    static_cast<void>(draw_frame(main, untimed, full));
-    expect(main.get_error().empty() && draw_frame(main, untimed, full).size() > nothing + 20,
-           "the inventory lists each object, with its values");
-    press("dpad_down");
-    expect(has_asked("use", {70}), "the first object can be used");
-    press("dpad_right");
-    press("dpad_down");
-    expect(has_asked("drop", {71}), "another object can be put down");
-    expect(toggle({7}) && !main.get_input_owner() &&
-               draw_frame(main, untimed, full).size() == readout,
-           "the button that opens the inventory closes it");
-    static_cast<void>(toggle({7}));
-    untimed.players[0].is_map_open = true;
-    expect(draw_frame(main, untimed, full).size() == readout && !main.get_input_owner() &&
-               !toggle({7}),
-           "the inventory closes when it cannot be open, and gives the interface back");
 }
 
 // Two balls: the first holds the second, which is in view.
@@ -854,16 +786,16 @@ local host = require("@host")
 local sizes = require("@game/kinds/shared/sizes")
 return {
     frame = function()
-        local first = host.get_object(7)
-        local seen = host.get_objects_in_view(first, 30)[1]
+        local first = host.get_character()
+        local seen = host.get_objects_in_view(30)[1]
         assert(seen.object ~= first and seen.object.owner == first, "an object is the same each time")
         assert(seen.object.colour == nil and not seen.hidden, "a value that is not there is nil")
         host.fill(seen.x, seen.y, seen.x + seen.distance, seen.y + sizes.measure(seen.object), { 1, 1, 1 })
-        host.add_style(first, seen.object, { tint = { 1, 0, 0, 0.5 } })
+        host.add_style(seen.object, { tint = { 1, 0, 0, 0.5 } })
     end,
 }
 )");
-    interface::Host host(game / "screen", "main", fonts, face);
+    interface::Host host(game / "screen", "main", fonts, face, sim::ObjectId{7});
     std::vector<render::Quad> drawn = draw_frame(host, {}, Balls());
     if (!host.get_error().empty()) {
         std::println("FAILED: {}", host.get_error());
@@ -975,7 +907,7 @@ int run() {
     check_objects(folder.get_path(), fonts, *face);
     check_own(fonts, *face);
     check_menus(fonts, *face);
-    check_inventory(fonts, *face);
+    check_player_interface(fonts, *face);
     return check::print_summary("ersatsz-interfacecheck");
 }
 

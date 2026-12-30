@@ -182,10 +182,18 @@ std::string Seat::get_display_name() const {
     return name_.empty() ? "player " + std::to_string(character_number_.value) : name_;
 }
 
+void Seat::use_device(Device device) {
+    if (device_ != device) {
+        device_before_ = std::exchange(device_, device);
+    }
+}
+
 void Seat::release_device(Device device) {
     controls_.release_all();
     if (device_ == device) {
-        device_.reset();
+        device_ = std::exchange(device_before_, std::nullopt);
+    } else if (device_before_ == device) {
+        device_before_.reset();
     }
 }
 

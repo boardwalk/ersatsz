@@ -1,6 +1,5 @@
 -- The window that lists what a player's character holds, with buttons to use or drop each
--- object. The game goes on behind it. Only one player at a time can have it open, and
--- nobody else can use the interface meanwhile.
+-- object. The game goes on behind it.
 
 local host = require("@host")
 local ui = require("@game/interface/ui")
@@ -14,12 +13,12 @@ local DETAIL_SIZE = 12
 -- `id` is the number of the object, and `values` has a line for each of its values.
 type Row = { id: string, object: host.Object, kind: string, values: { string } }
 -- `faced` is the kind of the object that the character would use, if there is one.
-type Shown = { title: string, faced: string?, rows: { Row } }
+type Shown = { faced: string?, rows: { Row } }
 
-local shown: Shown = { title = "Inventory", rows = {} }
--- The character whose inventory is open.
-local owner: host.Object? = nil
-local facts: host.Facts? = nil
+local shown: Shown = { rows = {} }
+-- It opens in the next frame, because only a frame can read objects.
+local is_wanted = false
+local is_map_open = false
 
 local window: ui.Window
 
@@ -45,9 +44,7 @@ local function make_row(row: Row): ui.Node
     end
     local function ask(what: string): (ui.Node) -> ()
         return function(_)
-            if owner then
-                host.send_request(owner, what, { object = row.object })
-            end
+            host.send_request(what, { object = row.object })
         end
     end
     return ui.row({
@@ -76,13 +73,12 @@ local function make_view(): ui.Node
 end
 
 local function close()
-    owner = nil
-    host.limit_input(nil)
+    is_wanted = false
     window:close()
 end
 
 window = ui.window({
-    title = shown.title,
+    title = "Inventory",
     -- Off centre, so that the character can be seen.
     anchor = "right",
     margin = 24,
@@ -113,65 +109,42 @@ local function read_row(object: host.Object): Row
     return { id = tostring(object), object = object, kind = object.kind, values = values }
 end
 
-local function read_shown(character: host.Object, players: number): Shown
+local function read_shown(): Shown
+    local character = host.get_character()
     local rows: { Row } = {}
     for _, object in host.get_held(character) do
         table.insert(rows, read_row(object))
     end
     local usable: host.Object? = character.usable
-    local name: string? = character.name
-    return {
-        title = if players > 1 then `{name or "Player"}'s inventory` else "Inventory",
-        faced = if usable then usable.kind else nil,
-        rows = rows,
-    }
+    return { faced = if usable then usable.kind else nil, rows = rows }
 end
 
--- Returns nil if they are not here, or cannot have it open now.
-local function find_player(character: host.Object): host.LocalPlayer?
-    if facts and not facts.joining then
-        for _, player in facts.players do
-            if host.get_object(player.character) == character and not player.is_map_open then
-                return player
-            end
-        end
-    end
-    return nil
-end
-
--- Opens it for the player of a character, or closes it. Returns false if it did nothing.
-function panel.toggle(character: number?): boolean
-    if owner then
+-- Returns false if it did nothing, as it does while the map is open.
+function panel.toggle(): boolean
+    if is_wanted then
         close()
         return true
     end
-    local object = if character then host.get_object(character) else nil
-    if not object or not find_player(object) then
-        return false
-    end
-    -- It opens in the next frame, because only a frame can read objects.
-    owner = object
-    host.limit_input(object)
-    return true
+    is_wanted = not is_map_open
+    return is_wanted
 end
 
-function panel.update(given: host.Facts)
-    facts = given
-    if not owner then
+function panel.update(map_open: boolean)
+    is_map_open = map_open
+    if not is_wanted then
         return
     end
-    if not find_player(owner) then
+    if map_open then
         close()
         return
     end
-    local now = read_shown(owner, #given.players)
+    local now = read_shown()
     local is_opening = not window:is_open()
     if not is_opening and ui.is_equal(now, shown) then
         return
     end
     local is_fewer = #now.rows < #shown.rows
     shown = now
-    window.title = now.title
     if is_opening then
         window:open()
         window:focus_first()

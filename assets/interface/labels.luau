@@ -43,8 +43,7 @@ local FULL = { 0.78, 0.08, 0.08, 1 }
 
 -- `opacity` goes from 0 to 1.
 type Shown = { opacity: number, label: Label }
--- By the player's place in the list, and then by object.
-local shown: { { [host.Object]: Shown } } = {}
+local shown: { [host.Object]: Shown } = {}
 local has_started = false
 
 local function make_label(object: host.Object): Label?
@@ -66,8 +65,8 @@ local function apply_opacity(color: host.Color, opacity: number): host.Color
     return { color[1], color[2], color[3], color[4] * opacity }
 end
 
--- Draws it over a point, but inside the player's part of the window if it can.
-local function draw_label(label: Label, share: number?, x: number, y: number, opacity: number, box: { number })
+-- Draws it over a point, but inside the screen if it can.
+local function draw_label(label: Label, share: number?, x: number, y: number, opacity: number, screen: { number })
     local words = host.measure(label.name, SIZE)
     local width = STRIPE + 2 * SIDE + words
     local height = ABOVE + CAPITAL + BELOW
@@ -76,8 +75,8 @@ local function draw_label(label: Label, share: number?, x: number, y: number, op
         height = ABOVE + CAPITAL + BAR_GAP + BAR + BAR_BELOW
     end
     -- On whole points, so that its parts move together.
-    local left = math.round(math.max(box[1], math.min(x - width / 2, box[3] - width)))
-    local top = math.round(math.max(box[2], math.min(y - GAP - height, box[4] - height)))
+    local left = math.round(math.max(0, math.min(x - width / 2, screen[1] - width)))
+    local top = math.round(math.max(0, math.min(y - GAP - height, screen[2] - height)))
     local right = left + width
     local baseline = top + ABOVE + CAPITAL
     host.fill(left + STRIPE, top, right, top + height, apply_opacity(GROUND, opacity))
@@ -92,25 +91,12 @@ local function draw_label(label: Label, share: number?, x: number, y: number, op
     end
 end
 
-local function draw_for_player(
-    player: host.LocalPlayer,
-    before: { [host.Object]: Shown },
-    seconds: number,
-    width: number,
-    height: number
-): { [host.Object]: Shown }
+function labels.draw(seconds: number, width: number, height: number)
     local now: { [host.Object]: Shown } = {}
-    local own = host.get_object(player.character)
-    local box = {
-        player.left * width,
-        player.top * height,
-        (player.left + player.width) * width,
-        (player.top + player.height) * height,
-    }
-    host.clip(box[1], box[2], box[3], box[4])
-    for _, seen in host.get_objects_in_view(own, REACH) do
+    local own = host.get_character()
+    for _, seen in host.get_objects_in_view(REACH) do
         local object = seen.object
-        local last: Shown? = before[object]
+        local last: Shown? = shown[object]
         local label = make_label(object)
         local share = get_health_share(object)
         local is_wanted = label ~= nil
@@ -126,21 +112,13 @@ local function draw_for_player(
             if opacity > 0 then
                 now[object] = { opacity = opacity, label = drawn }
                 local nearness = math.clamp((REACH - seen.distance) / FADE_METRES, 0, 1)
-                draw_label(drawn, share, seen.x, seen.y, opacity * nearness, box)
+                draw_label(drawn, share, seen.x, seen.y, opacity * nearness, { width, height })
             end
         end
     end
-    host.unclip()
-    return now
-end
-
-function labels.draw(players: { host.LocalPlayer }, seconds: number, width: number, height: number)
-    local now: { { [host.Object]: Shown } } = {}
-    for index, player in players do
-        now[index] = draw_for_player(player, shown[index] or {}, seconds, width, height)
-    end
     shown = now
-    has_started = has_started or #players > 0
+    -- Their own character has a kind once the player is in the world.
+    has_started = has_started or own.kind ~= nil
 end
 
 return labels

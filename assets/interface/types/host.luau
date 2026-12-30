@@ -23,15 +23,6 @@ export type Effects = { outline: Outline?, shadow: Shadow?, glow: Glow? }
 export type Style = { tint: Color? }
 
 -- Information from the game: see src/interface/facts.h.
-export type LocalPlayer = {
-    character: number,
-    left: number,
-    top: number,
-    width: number,
-    height: number,
-    has_device: boolean,
-    is_map_open: boolean,
-}
 export type Menu = {
     told: string,
     busy: boolean,
@@ -99,13 +90,17 @@ export type Facts = {
     frame: number,
     seconds: number,
     status: { string },
-    players: { LocalPlayer },
     menu: Menu?,
     joining: Joining?,
     may_add_player: boolean,
     may_leave: boolean,
     controls: Controls?,
     timing: Timing?,
+}
+export type PlayerFacts = {
+    seconds: number,
+    has_device: boolean,
+    is_map_open: boolean,
 }
 
 -- Requests to the game: see src/interface/requests.h.
@@ -146,7 +141,7 @@ export type KeyUp = { kind: "key_up", name: string, shift: boolean, ctrl: boolea
 export type PadDown = { kind: "pad_down", name: string, repeated: boolean }
 export type PadUp = { kind: "pad_up", name: string }
 export type PadAxis = { kind: "pad_axis", name: string, value: number }
-export type Action = { kind: "action", name: string, pad: boolean, character: number? }
+export type Action = { kind: "action", name: string, pad: boolean }
 export type Text = { kind: "text", text: string }
 export type Event =
     MouseMove
@@ -161,9 +156,14 @@ export type Event =
     | Action
     | Text
 
--- The table that the entry script returns.
+-- The tables that the entry scripts return: `main` for the interface that all players
+-- share, and `player` for that of each player.
 export type Entry = {
     frame: (facts: Facts, width: number, height: number) -> (),
+    event: ((event: Event) -> boolean)?,
+}
+export type PlayerEntry = {
+    frame: (facts: PlayerFacts, width: number, height: number) -> (),
     event: ((event: Event) -> boolean)?,
 }
 
@@ -175,13 +175,12 @@ export type Host = {
     clip: (left: number, top: number, right: number, bottom: number) -> (),
     unclip: () -> (),
     set_text_input: (wanted: boolean) -> (),
-    get_object: (id: number) -> Object,
+    get_character: () -> Object,
     get_held: (holder: Object) -> { Object },
     get_values: (object: Object) -> { [string]: any },
-    send_request: (character: Object, what: string, with: types.Values?) -> (),
-    limit_input: (character: Object?) -> (),
-    get_objects_in_view: (character: Object, reach: number) -> { InView },
-    add_style: (character: Object, object: Object, style: Style) -> (),
+    send_request: (what: string, with: types.Values?) -> (),
+    get_objects_in_view: (reach: number) -> { InView },
+    add_style: (object: Object, style: Style) -> (),
     request: (asked: Request) -> (),
 }
 
