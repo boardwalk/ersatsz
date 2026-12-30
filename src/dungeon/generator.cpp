@@ -252,7 +252,10 @@ GeneratedDungeon build(const Request& request, const Design& design, bool has_fi
     if (has_field) {
         add_field(builder, request, outside);
     } else if (design.interior) {
-        builder.fill_with_rock(outside.inside, outside.inside, false);
+        // A room may be at the bottom of the box, and the land has nothing under its surface.
+        const world::Cell below(0, kRockBelow, 0);
+        builder.fill_with_rock({.low = inner - below, .size = outside.inside.size + below},
+                               outside.inside, false);
     } else {
         builder.finish_without_rock();
     }

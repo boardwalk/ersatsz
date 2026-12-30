@@ -1324,6 +1324,21 @@ void check_found_place() {
                                           each.low.z + each.size.z <= area.low.z + area.size.z;
                                }),
            "a place stays inside the area that it claims");
+    // The land is only a surface, and a script may put a room at the bottom of its box.
+    const Cell rooms = outside.inside.size;
+    bool has_rock_below = true;
+    for (const std::int32_t x : {0, rooms.x / 2, rooms.x - 1}) {
+        for (const std::int32_t z : {0, rooms.z / 2, rooms.z - 1}) {
+            const world::Position below =
+                world::make_position(outside.inside.low + Cell(x, -1, z));
+            has_rock_below =
+                has_rock_below &&
+                std::ranges::any_of(made.dungeon.pieces, [&](const world::Piece& piece) {
+                    return world::is_inside(piece, below);
+                });
+        }
+    }
+    expect(has_rock_below, "there is rock under the whole box that the rooms are cut out of");
     expect(places::get_origin(land, area) == Cell(area.low.x, 200, area.low.z) &&
                world::get_cell(outside.entrance).y == 200,
            "the object of a place lies on the ground at the corner of its area, and what "
