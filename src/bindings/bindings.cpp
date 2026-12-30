@@ -396,15 +396,13 @@ std::optional<Device> get_device(const SDL_Event& event) {
 // NOLINTNEXTLINE(bugprone-exception-escape)
 Action::Action(const Layer& layer, const char* name, Kind kind,
                std::initializer_list<const char*> default_value, const char* help) noexcept
-    : Setting(layer, name, help, settings::Reload::Live), layer_(layer), kind_(kind) {
+    : StoredSetting(layer, name, {}, help, settings::Reload::Live), layer_(layer), kind_(kind) {
     std::optional<BoundTexts> bound = parse_texts({default_value.begin(), default_value.end()});
     if (!bound) {
         logging::log_error(kLog, "the action \"{}\" has an invalid default binding", name);
         std::abort();
     }
-    default_ = *std::move(bound);
-    value_ = default_;
-    prepared_ = default_;
+    set_default(*std::move(bound));
     layer.actions_.push_back(this);
 }
 
@@ -414,7 +412,7 @@ std::string Action::describe_expected() const {
                : R"(a list of directions, as { "pad:left_stick", "keys:w,a,s,d" })";
 }
 
-std::optional<Action::BoundTexts> Action::parse_texts(std::vector<std::string> texts) const {
+std::optional<BoundTexts> Action::parse_texts(std::vector<std::string> texts) const {
     BoundTexts bound{.texts = std::move(texts), .bindings = {}};
     for (const std::string& text : bound.texts) {
         std::optional<Binding> binding = parse_binding(text);
@@ -439,7 +437,7 @@ bool Action::prepare(const settings::Value& value) const {
     if (!bound) {
         return false;
     }
-    prepared_ = *std::move(bound);
+    set_prepared(*std::move(bound));
     return true;
 }
 

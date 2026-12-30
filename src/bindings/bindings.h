@@ -90,7 +90,17 @@ private:
     mutable std::vector<const Action*> actions_;
 };
 
-class Action final : public settings::Setting {
+// Bindings as text and parsed.
+struct BoundTexts {
+    std::vector<std::string> texts;
+    std::vector<Binding> bindings;
+
+    bool operator==(const BoundTexts& other) const {
+        return texts == other.texts;
+    }
+};
+
+class Action final : public settings::StoredSetting<BoundTexts> {
 public:
     Action(const Layer& layer, const char* name, Kind kind,
            std::initializer_list<const char*> default_value, const char* help) noexcept;
@@ -102,33 +112,11 @@ public:
         return kind_;
     }
     [[nodiscard]] const std::vector<Binding>& get_bindings() const {
-        settings::require_main_thread();
-        return value_.bindings;
+        return get_value().bindings;
     }
 
     [[nodiscard]] std::string describe_expected() const override;
     bool prepare(const settings::Value& value) const override;
-    void prepare_default() const override {
-        prepared_ = default_;
-    }
-    void prepare_current() const override {
-        prepared_ = value_;
-    }
-    [[nodiscard]] bool has_change() const override {
-        return prepared_.texts != value_.texts;
-    }
-    void commit() const override {
-        value_ = prepared_;
-    }
-    [[nodiscard]] settings::Value get_current() const override {
-        return {value_.texts};
-    }
-    [[nodiscard]] settings::Value get_default() const override {
-        return {default_.texts};
-    }
-    [[nodiscard]] settings::Value get_prepared() const override {
-        return {prepared_.texts};
-    }
     [[nodiscard]] settings::Description describe() const override {
         return {
             .kind = settings::Description::Kind::Texts,
@@ -138,19 +126,16 @@ public:
         };
     }
 
+protected:
+    [[nodiscard]] settings::Value convert_to_value(const BoundTexts& bound) const override {
+        return {bound.texts};
+    }
+
 private:
-    // The bindings as text and parsed.
-    struct BoundTexts {
-        std::vector<std::string> texts;
-        std::vector<Binding> bindings;
-    };
     [[nodiscard]] std::optional<BoundTexts> parse_texts(std::vector<std::string> texts) const;
 
     const Layer& layer_;
     Kind kind_;
-    BoundTexts default_;
-    mutable BoundTexts value_;
-    mutable BoundTexts prepared_;
 };
 
 // The wheel can move by several steps, or by less than one. `count` is the

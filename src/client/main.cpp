@@ -626,11 +626,9 @@ std::unique_ptr<client::Stage> create_chosen_stage(const client::Options& option
     if (menu.get_choice() == client::MenuStage::Choice::Join) {
         return menu.take_joined();
     }
-    client::WorldSetup setup = client::make_world_setup(options, keep);
-    if (menu.get_choice() == client::MenuStage::Choice::Host) {
-        setup.host.listen = menu.get_listen_address();
-    }
-    return client::make_world_stage(renderer, setup, &taken);
+    const bool is_server = menu.get_choice() == client::MenuStage::Choice::Host;
+    return client::create_hosted_stage(
+        options, renderer, keep, is_server ? menu.get_listen_address() : options.open, &taken);
 }
 
 // Returns the exit code.
@@ -638,7 +636,6 @@ int run_server(const client::Options& options, const client::ListenAddress& addr
     std::unique_ptr<session::Server> host =
         client::create_host(options, client::get_save_folder(options));
     if (!host) {
-        logging::log_error(kLog, "could not start the scene {}", options.scene);
         return 1;
     }
     return client::run_server(std::move(host), address, client::get_save_folder(options));

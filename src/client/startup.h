@@ -62,9 +62,9 @@ struct Options {
 
 [[nodiscard]] std::string get_map_path();
 
-// Returns nothing if the world is not to be saved.
 // Logs the reason if the world should be saved and there is no folder for it.
 [[nodiscard]] bool is_save_folder_missing(const Options& options);
+// Returns nothing if the world is not to be saved.
 [[nodiscard]] std::optional<std::filesystem::path> get_save_folder(const Options& options);
 
 // `path` is the one given at startup, if any. A headless run uses none by
@@ -75,14 +75,16 @@ get_config_path(const Options& options, const std::optional<std::string>& path,
 
 [[nodiscard]] bool should_show_menu(const Options& options);
 [[nodiscard]] JoinSetup make_join_setup(const Options& options);
-[[nodiscard]] WorldSetup make_world_setup(const Options& options,
-                                          const std::optional<std::filesystem::path>& save_folder);
 
-// Returns nothing if there is no such scene.
+// On failure, these log the reason and return nothing. `already_open` is set if another
+// process has the saved world open.
 [[nodiscard]] std::unique_ptr<session::Server>
-create_host(const Options& options, const std::optional<std::filesystem::path>& save_folder);
-
-// On failure, logs the reason and returns nothing.
+create_host(const Options& options, const std::optional<std::filesystem::path>& save_folder,
+            bool* already_open = nullptr);
+[[nodiscard]] std::unique_ptr<Stage>
+create_hosted_stage(const Options& options, render::Renderer& renderer,
+                    const std::optional<std::filesystem::path>& save_folder,
+                    const std::optional<ListenAddress>& listen, bool* already_open = nullptr);
 [[nodiscard]] std::unique_ptr<Stage>
 create_configured_stage(const Options& options, render::Renderer& renderer,
                         const std::optional<std::filesystem::path>& save_folder);

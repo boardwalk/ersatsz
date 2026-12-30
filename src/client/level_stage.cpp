@@ -3,12 +3,10 @@
 #include "bindings/bindings.h"
 #include "client/collision_view.h"
 #include "client/host_connection.h"
-#include "client/hosts.h"
 #include "client/joining.h"
 #include "client/seat.h"
 #include "client/shown_places.h"
 #include "client/stage_state.h"
-#include "game/level.h"
 #include "logging/logging.h"
 #include "render/shapes.h"
 #include "sim/sim.h"
@@ -560,40 +558,14 @@ std::unique_ptr<Stage> create_stage(render::Renderer& renderer,
     return stage;
 }
 
-std::unique_ptr<Stage> create_level_stage(render::Renderer& renderer, const game::Recipe& recipe,
-                                          const HostOptions& options, bool bot,
-                                          bool deterministic) {
-    std::unique_ptr<session::Server> host = create_level_host(recipe, bot);
-    if (!host) {
-        return nullptr;
-    }
-    return create_stage(renderer, connect_to_local_host(std::move(host), options), {},
-                        options.user_folder, bot, deterministic);
-}
-
 } // namespace
 
-std::unique_ptr<Stage> make_generated_stage(render::Renderer& renderer, const std::string& kind,
-                                            std::uint64_t seed, bool bot,
-                                            const HostOptions& options) {
-    return create_level_stage(renderer, game::make_generated_dungeon_recipe(kind, seed), options,
-                              bot, true);
-}
-
-std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int levels, bool deterministic,
-                                       const HostOptions& options) {
-    return create_level_stage(renderer, game::make_trial_land_recipe(levels), options, false,
-                              deterministic);
-}
-
-std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldSetup& setup,
-                                        bool* already_open) {
-    std::unique_ptr<session::Server> host = create_world_host(setup, already_open);
-    if (!host) {
-        return nullptr;
-    }
-    return create_stage(renderer, connect_to_local_host(std::move(host), setup.host), setup.players,
-                        setup.host.user_folder, false, setup.deterministic);
+std::unique_ptr<Stage> make_hosted_stage(render::Renderer& renderer,
+                                         std::unique_ptr<session::Server> host,
+                                         const HostOptions& options, const PlayerSetup& players,
+                                         bool bot, bool deterministic) {
+    return create_stage(renderer, connect_to_local_host(std::move(host), options), players,
+                        options.user_folder, bot, deterministic);
 }
 
 std::unique_ptr<Stage> make_connected_stage(render::Renderer& renderer,

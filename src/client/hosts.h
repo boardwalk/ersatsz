@@ -12,6 +12,16 @@
 
 namespace client {
 
+struct WorldSetup {
+    std::string map;
+    // Nothing is saved if unset.
+    std::optional<std::filesystem::path> save_folder;
+    int levels = land::kLandLevels;
+    std::optional<world::Cell> start;
+    // Flattens the land to 100 m above the sea.
+    bool flat = true;
+};
+
 // Return nothing if the level cannot be made or the saved world cannot be
 // read; `already_open` is set if another process has it open.
 [[nodiscard]] std::unique_ptr<session::Server> create_level_host(const game::Recipe& recipe,

@@ -28,6 +28,7 @@ local ui = {}
 ui.theme = {
     text = { size = 14, color = { 0.92, 0.92, 0.9 } },
     dim = { 0.55, 0.57, 0.6 },
+    warning = { 0.95, 0.7, 0.4 },
     gap = 4,
     accent = { 0.36, 0.6, 0.93 },
     focus = { 0.6, 0.78, 1 },

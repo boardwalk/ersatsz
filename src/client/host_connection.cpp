@@ -12,12 +12,12 @@
 #include "user/servers.h"
 
 #include <algorithm>
-#include <array>
-#include <cstdio>
+#include <cstdint>
 #include <deque>
 #include <exception>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <optional>
 #include <random>
 #include <ranges>
@@ -67,30 +67,79 @@ void append_to_tape(std::optional<Tape>& tape, const session::Link& link) {
     }
 }
 
+// A host in this program, and the clients that joined it from elsewhere.
+class OwnHost {
+public:
+    OwnHost(std::unique_ptr<session::Server> server, std::unique_ptr<net::Udp> socket,
+            bool keep_time, const net::KeyPair& keys)
+        : server_(std::move(server)), keys_(keys) {
+        if (socket) {
+            remote_clients_.emplace(*server_, std::move(socket), std::random_device()(), keys_);
+            if (keep_time) {
+                pacer_.emplace();
+            }
+        }
+    }
+
+    void run_tick() {
+        if (pacer_) {
+            pacer_->wait(server_->get_simulation().get_tick_rate());
+        }
+        if (remote_clients_) {
+            remote_clients_->receive();
+        }
+        server_->run_tick();
+        if (remote_clients_) {
+            remote_clients_->send();
+        }
+    }
+
+    [[nodiscard]] session::Server& get_server() const {
+        return *server_;
+    }
+    [[nodiscard]] const std::optional<session::HostTransport>& get_remote_clients() const {
+        return remote_clients_;
+    }
+    [[nodiscard]] const net::Key& get_key() const {
+        return keys_.public_key;
+    }
+
+private:
+    std::unique_ptr<session::Server> server_;
+    net::KeyPair keys_;
+    std::optional<session::HostTransport> remote_clients_;
+    std::optional<Pacer> pacer_;
+};
+
+std::vector<std::string> describe_prediction(const session::PredictionStats& stats,
+                                             std::uint64_t ticks_ahead) {
+    std::vector<std::string> status = {
+        std::format("host: {} ticks ahead, {} wrong guesses", ticks_ahead, stats.wrong_guesses),
+    };
+    if (stats.mismatches > 0) {
+        status.push_back(std::format("host: {} ticks differ from the server's, which is a bug",
+                                     stats.mismatches));
+    }
+    return status;
+}
+
 // Draws straight from the host's simulation. When recording it also follows
 // the host as a remote client would, to get the messages to record.
 class LocalConnection final : public HostConnection {
 public:
     LocalConnection(std::unique_ptr<session::Server> host, std::unique_ptr<net::Udp> socket,
                     const HostOptions& options, const net::KeyPair& keys)
-        : host_(std::move(host)), keys_(keys) {
+        : host_(std::move(host), std::move(socket), options.keep_time, keys) {
         if (options.record) {
             tape_.emplace();
-            host_->get_link()->to_host.emplace_back(session::Follow{.resend = false});
-            host_->receive_messages();
-        }
-        const bool pace = options.keep_time;
-        if (socket) {
-            remote_clients_.emplace(*host_, std::move(socket), std::random_device()(), keys_);
-            if (pace) {
-                pacer_.emplace();
-            }
+            host_.get_server().get_link()->to_host.emplace_back(session::Follow{.resend = false});
+            host_.get_server().receive_messages();
         }
     }
 
     void ask(const session::ClientMessage& asked) override {
-        host_->get_link()->to_host.push_back(asked);
-        host_->receive_messages();
+        host_.get_server().get_link()->to_host.push_back(asked);
+        host_.get_server().receive_messages();
     }
 
     [[nodiscard]] std::vector<session::HostMessage> take_messages() override {
@@ -104,19 +153,10 @@ public:
             tape_->begin_tick();
         }
         for (const auto& [seat, input] : asked) {
-            host_->get_link()->to_host.emplace_back(
+            host_.get_server().get_link()->to_host.emplace_back(
                 session::Input{.seat = seat, .input = input, .tick = {}});
         }
-        if (pacer_) {
-            pacer_->wait(host_->get_simulation().get_tick_rate());
-        }
-        if (remote_clients_) {
-            remote_clients_->receive();
-        }
-        host_->run_tick();
-        if (remote_clients_) {
-            remote_clients_->send();
-        }
+        host_.run_tick();
         take_link_messages();
         if (tape_) {
             tape_->add_looks(looks);
@@ -129,29 +169,32 @@ public:
     }
 
     [[nodiscard]] const game::Simulation& get_simulation() const override {
-        return host_->get_simulation();
+        return host_.get_server().get_simulation();
     }
 
     [[nodiscard]] bool can_slow_down() const override {
-        return !remote_clients_;
+        return !host_.get_remote_clients();
     }
 
     [[nodiscard]] std::vector<std::string> get_status() const override {
-        if (!remote_clients_) {
+        if (!host_.get_remote_clients()) {
             return {};
         }
-        return {"host: " + std::to_string(remote_clients_->count_clients()) + " other clients"};
+        return {
+            "host: " + std::to_string(host_.get_remote_clients()->count_clients()) +
+                " other clients",
+        };
     }
 
     [[nodiscard]] std::optional<net::Key> get_host_key() const override {
-        return keys_.public_key;
+        return host_.get_key();
     }
 
 private:
     // Records every message, and keeps those meant for the stage.
     void take_link_messages() {
-        std::deque<session::HostMessage>& from = host_->get_link()->to_client;
-        append_to_tape(tape_, *host_->get_link());
+        std::deque<session::HostMessage>& from = host_.get_server().get_link()->to_client;
+        append_to_tape(tape_, *host_.get_server().get_link());
         for (session::HostMessage& each : from) {
             if (!is_simulation_message(each)) {
                 messages_.push_back(std::move(each));
@@ -160,12 +203,9 @@ private:
         from.clear();
     }
 
-    std::unique_ptr<session::Server> host_;
-    net::KeyPair keys_;
+    OwnHost host_;
     std::optional<Tape> tape_;
     std::vector<session::HostMessage> messages_;
-    std::optional<session::HostTransport> remote_clients_;
-    std::optional<Pacer> pacer_;
 };
 
 int convert_to_ticks(const session::Server& host, double seconds) {
@@ -179,25 +219,20 @@ public:
     LaggedConnection(std::unique_ptr<session::Server> host, const SimulatedLag& away,
                      std::unique_ptr<net::Udp> socket, const HostOptions& options,
                      const net::KeyPair& keys)
-        : host_(std::move(host)), tape_(options.record ? std::optional(Tape()) : std::nullopt),
-          lag_(host_->connect(true),
+        : host_(std::move(host), std::move(socket), options.keep_time, keys),
+          tape_(options.record ? std::optional(Tape()) : std::nullopt),
+          lag_(host_.get_server().connect(true),
                {
-                   .delay = convert_to_ticks(*host_, away.delay),
-                   .jitter = convert_to_ticks(*host_, away.jitter),
+                   .delay = convert_to_ticks(host_.get_server(), away.delay),
+                   .jitter = convert_to_ticks(host_.get_server(), away.jitter),
                    .loss = away.loss,
                    .seed = 1,
                },
                std::make_unique<session::MessageReader>(away.map)),
-          ahead_(lag_.get_link()), keys_(keys) {
-        if (socket) {
-            remote_clients_.emplace(*host_, std::move(socket), std::random_device()(), keys_);
-            if (options.keep_time) {
-                pacer_.emplace();
-            }
-        }
+          ahead_(lag_.get_link()) {
         // Run until the host's first snapshot has made the round trip.
         constexpr double kMaxSeconds = 10.0;
-        const int most = convert_to_ticks(*host_, kMaxSeconds);
+        const int most = convert_to_ticks(host_.get_server(), kMaxSeconds);
         for (int tick = 0; tick < most && ahead_.get_simulation() == nullptr; ++tick) {
             this->run_tick({}, {});
         }
@@ -224,16 +259,7 @@ public:
         messages_.append_range(std::views::as_rvalue(ahead_.receive_messages()));
         ahead_.run_tick(asked);
         lag_.advance();
-        if (pacer_) {
-            pacer_->wait(host_->get_simulation().get_tick_rate());
-        }
-        if (remote_clients_) {
-            remote_clients_->receive();
-        }
-        host_->run_tick();
-        if (remote_clients_) {
-            remote_clients_->send();
-        }
+        host_.run_tick();
         if (tape_) {
             tape_->add_prediction(asked);
             tape_->add_looks(looks);
@@ -250,21 +276,13 @@ public:
     }
 
     [[nodiscard]] bool can_slow_down() const override {
-        return !remote_clients_;
+        return !host_.get_remote_clients();
     }
 
     [[nodiscard]] std::vector<std::string> get_status() const override {
         const session::PredictionStats stats = ahead_.get_stats();
-        std::array<char, 96> line{};
-        std::snprintf(
-            line.data(), line.size(), "host: %llu ticks ahead, %llu wrong guesses",
-            static_cast<unsigned long long>(stats.predicted - host_->get_simulation().get_tick()),
-            static_cast<unsigned long long>(stats.wrong_guesses));
-        std::vector<std::string> status = {line.data()};
-        if (stats.mismatches > 0) {
-            status.push_back("host: " + std::to_string(stats.mismatches) +
-                             " ticks differ from the server's, which is a bug");
-        }
+        std::vector<std::string> status = describe_prediction(
+            stats, stats.predicted - host_.get_server().get_simulation().get_tick());
         if (lag_.get_traffic().unreadable > 0) {
             status.push_back("host: " + std::to_string(lag_.get_traffic().unreadable) +
                              " messages could not be sent");
@@ -273,17 +291,14 @@ public:
     }
 
     [[nodiscard]] std::optional<net::Key> get_host_key() const override {
-        return keys_.public_key;
+        return host_.get_key();
     }
 
 private:
-    std::unique_ptr<session::Server> host_;
+    OwnHost host_;
     std::optional<Tape> tape_;
     session::LaggedLink lag_;
     session::Predictor ahead_;
-    net::KeyPair keys_;
-    std::optional<session::HostTransport> remote_clients_;
-    std::optional<Pacer> pacer_;
     std::vector<session::HostMessage> messages_;
 };
 
@@ -409,15 +424,8 @@ public:
 
     [[nodiscard]] std::vector<std::string> get_status() const override {
         const session::PredictionStats stats = ahead_.get_stats();
-        std::array<char, 96> line{};
-        std::snprintf(line.data(), line.size(), "host: %llu ticks ahead, %llu wrong guesses",
-                      static_cast<unsigned long long>(stats.predicted - stats.confirmed),
-                      static_cast<unsigned long long>(stats.wrong_guesses));
-        std::vector<std::string> status = {line.data()};
-        if (stats.mismatches > 0) {
-            status.push_back("host: " + std::to_string(stats.mismatches) +
-                             " ticks differ from the server's, which is a bug");
-        }
+        std::vector<std::string> status =
+            describe_prediction(stats, stats.predicted - stats.confirmed);
         if (joining_.count_unreadable() > 0) {
             status.push_back("host: " + std::to_string(joining_.count_unreadable()) +
                              " messages could not be read");

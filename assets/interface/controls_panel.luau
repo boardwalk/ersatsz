@@ -15,7 +15,6 @@ panel.on_back = function() end
 local TITLE_WIDTH = 130
 local BOUND_WIDTH = 260
 local SMALL = 12
-local WARNING: ui.Color = { 0.95, 0.7, 0.4 }
 
 local DEVICES = { "Keyboard and mouse", "Gamepad" }
 local WAYS = { "Press", "Tap", "Hold" }
@@ -118,7 +117,7 @@ local function make_rows(group: host.ControlGroup): { sections.Row }
                 if bindings.label == "" then "Nothing" else bindings.label,
                 key = key,
                 width = BOUND_WIDTH,
-                color = if is_shared(bindings) then WARNING else nil,
+                color = if is_shared(bindings) then ui.theme.warning else nil,
                 on_click = function()
                     start_editing(key)
                 end,
@@ -260,7 +259,7 @@ local function make_binding_row(control: host.Control, which: number, bound: hos
     end
     local lines: ui.GroupProps = { gap = 2, key = which, ui.row(row) }
     if bound.shared ~= "" then
-        table.insert(lines, ui.text({ `Also used for: {bound.shared}`, size = SMALL, color = WARNING }))
+        table.insert(lines, ui.text({ `Also used for: {bound.shared}`, size = SMALL, color = ui.theme.warning }))
     end
     return ui.column(lines)
 end
@@ -334,7 +333,7 @@ local function make_view(): ui.Node
         table.insert(column, node)
     end
     if controls.told ~= "" then
-        table.insert(column, ui.text({ controls.told, key = "told", color = WARNING }))
+        table.insert(column, ui.text({ controls.told, key = "told", color = ui.theme.warning }))
     end
     return ui.column(column)
 end

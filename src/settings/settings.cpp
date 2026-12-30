@@ -572,7 +572,7 @@ bool NamedSetting::prepare(const Value& value) const {
     const std::string* text = std::get_if<std::string>(&value.content);
     for (std::size_t i = 0; text != nullptr && i < count_; ++i) {
         if (*text == names_.at(i)) {
-            prepared_ = i;
+            set_prepared(i);
             return true;
         }
     }
@@ -599,19 +599,17 @@ void NamedSetting::add_name(const char* name, bool is_default) noexcept {
     }
     names_[count_] = name;
     if (is_default) {
-        default_ = count_;
-        value_ = count_;
-        prepared_ = count_;
+        set_default(count_);
     }
     count_ += 1;
 }
 
 Number::Number(const Section& section, const char* key, float default_value, float min, float max,
                const char* help, Reload reload, Digits digits) noexcept
-    : Setting(section, key, help, reload), default_(default_value), min_(min), max_(max),
-      digits_(digits), value_(default_value), prepared_(default_value) {}
+    : StoredSetting(section, key, default_value, help, reload), min_(min), max_(max),
+      digits_(digits) {}
 
-Value Number::convert_to_value(float value) {
+Value Number::convert_to_value(const float& value) const {
     std::array<char, 32> text{};
     const char* const end = std::to_chars(text.data(), text.data() + text.size(), value).ptr;
     double read = 0.0;
@@ -636,21 +634,20 @@ bool Number::prepare(const Value& value) const {
     if (rounded < min_ || rounded > max_) {
         return false;
     }
-    prepared_ = rounded;
+    set_prepared(rounded);
     return true;
 }
 
 Boolean::Boolean(const Section& section, const char* key, bool default_value, const char* help,
                  Reload reload) noexcept
-    : Setting(section, key, help, reload), default_(default_value), value_(default_value),
-      prepared_(default_value) {}
+    : StoredSetting(section, key, default_value, help, reload) {}
 
 bool Boolean::prepare(const Value& value) const {
     const bool* boolean = std::get_if<bool>(&value.content);
     if (boolean == nullptr) {
         return false;
     }
-    prepared_ = *boolean;
+    set_prepared(*boolean);
     return true;
 }
 

@@ -1,8 +1,7 @@
 #include "client/recording.h"
 #include "files/files.h"
+#include "net/bytes.h"
 
-#include <algorithm>
-#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstring>
@@ -12,69 +11,9 @@ namespace client {
 
 namespace {
 
-static_assert(std::endian::native == std::endian::little,
-              "recordings use the machine's byte order, which must be little-endian");
-
 constexpr std::string_view kMagic = "ersatsz recording\n";
 // Limits how much is lost if the game crashes.
 constexpr std::uint64_t kFlushEvery = 60;
-
-class Writer {
-public:
-    template <typename T> void put(T value) {
-        std::array<char, sizeof(T)> bytes{};
-        std::memcpy(bytes.data(), &value, sizeof(T));
-        bytes_.append(bytes.data(), bytes.size());
-    }
-    void put_text(std::string_view text) {
-        put(static_cast<std::uint32_t>(text.size()));
-        bytes_.append(text);
-    }
-    [[nodiscard]] const std::string& get_bytes() const {
-        return bytes_;
-    }
-
-private:
-    std::string bytes_;
-};
-
-// Reads past the end return empty values and set truncated_.
-class Reader {
-public:
-    explicit Reader(std::string_view bytes) : bytes_(bytes) {}
-    template <typename T> T take() {
-        if (bytes_.size() < sizeof(T)) {
-            truncated_ = true;
-            bytes_ = {};
-            return T{};
-        }
-        std::array<char, sizeof(T)> bytes{};
-        std::copy_n(bytes_.begin(), sizeof(T), bytes.begin());
-        bytes_.remove_prefix(sizeof(T));
-        return std::bit_cast<T>(bytes);
-    }
-    std::string take_text() {
-        const auto size = take<std::uint32_t>();
-        if (bytes_.size() < size) {
-            truncated_ = true;
-            bytes_ = {};
-            return {};
-        }
-        std::string text(bytes_.substr(0, size));
-        bytes_.remove_prefix(size);
-        return text;
-    }
-    [[nodiscard]] bool is_empty() const {
-        return bytes_.empty();
-    }
-    [[nodiscard]] bool is_truncated() const {
-        return truncated_;
-    }
-
-private:
-    std::string_view bytes_;
-    bool truncated_ = false;
-};
 
 } // namespace
 
@@ -88,9 +27,9 @@ bool Recorder::start(const std::filesystem::path& path, std::string_view initial
     if (!file_) {
         return false;
     }
-    Writer out;
-    out.put_text(initial_tape);
-    file_ << kMagic << out.get_bytes();
+    net::Writer out;
+    out.write_counted(initial_tape);
+    file_ << kMagic << out.take();
     file_.flush();
     return file_.good();
 }
@@ -99,13 +38,13 @@ void Recorder::add_frame(const RecordedFrame& frame) {
     if (!file_.is_open()) {
         return;
     }
-    Writer out;
-    out.put(static_cast<std::uint8_t>(frame.marked));
-    out.put(frame.ticks);
-    out.put(frame.seconds);
-    out.put(frame.tick_fraction);
-    out.put_text(frame.tape);
-    file_ << out.get_bytes();
+    net::Writer out;
+    out.write_u8(static_cast<std::uint8_t>(frame.marked));
+    out.write_u32(frame.ticks);
+    out.write_u32(std::bit_cast<std::uint32_t>(frame.seconds));
+    out.write_u32(std::bit_cast<std::uint32_t>(frame.tick_fraction));
+    out.write_counted(frame.tape);
+    file_ << out.take();
     frames_ += 1;
     if (frame.marked || frames_ % kFlushEvery == 0) {
         file_.flush();
@@ -121,21 +60,21 @@ std::optional<Recording> read_recording(const std::filesystem::path& path) {
     if (!bytes.starts_with(kMagic)) {
         return std::nullopt;
     }
-    Reader in(std::string_view(bytes).substr(kMagic.size()));
+    net::Reader in(std::string_view(bytes).substr(kMagic.size()));
     Recording recording;
-    recording.initial_tape = in.take_text();
-    if (in.is_truncated()) {
+    recording.initial_tape = in.read_counted();
+    if (!in.is_valid()) {
         return std::nullopt;
     }
     // Drop a last frame that was only partly written.
-    while (!in.is_empty()) {
+    while (in.count_remaining() > 0) {
         RecordedFrame frame;
-        frame.marked = in.take<std::uint8_t>() != 0;
-        frame.ticks = in.take<std::uint32_t>();
-        frame.seconds = in.take<float>();
-        frame.tick_fraction = in.take<float>();
-        frame.tape = in.take_text();
-        if (in.is_truncated()) {
+        frame.marked = in.read_u8() != 0;
+        frame.ticks = in.read_u32();
+        frame.seconds = std::bit_cast<float>(in.read_u32());
+        frame.tick_fraction = std::bit_cast<float>(in.read_u32());
+        frame.tape = in.read_counted();
+        if (!in.is_valid()) {
             break;
         }
         recording.frames.push_back(std::move(frame));

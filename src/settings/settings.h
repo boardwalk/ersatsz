@@ -179,18 +179,9 @@ private:
     mutable const Setting* next_ = nullptr;
 };
 
-class Number final : public Setting {
+// Keeps the default, the current and the prepared value of a setting.
+template <typename T> class StoredSetting : public Setting {
 public:
-    Number(const Section& section, const char* key, float default_value, float min, float max,
-           const char* help, Reload reload = Reload::Live, Digits digits = Digits::Any) noexcept;
-
-    [[nodiscard]] float get() const {
-        require_main_thread();
-        return value_;
-    }
-
-    [[nodiscard]] std::string describe_expected() const override;
-    bool prepare(const Value& value) const override;
     void prepare_default() const override {
         prepared_ = default_;
     }
@@ -212,6 +203,47 @@ public:
     [[nodiscard]] Value get_prepared() const override {
         return convert_to_value(prepared_);
     }
+
+protected:
+    StoredSetting(const Section& section, const char* key, T default_value, const char* help,
+                  Reload reload)
+        : Setting(section, key, help, reload) {
+        set_default(std::move(default_value));
+    }
+    ~StoredSetting() = default;
+
+    [[nodiscard]] virtual Value convert_to_value(const T& value) const = 0;
+
+    void set_default(T value) {
+        value_ = value;
+        prepared_ = value;
+        default_ = std::move(value);
+    }
+    void set_prepared(T value) const {
+        prepared_ = std::move(value);
+    }
+    [[nodiscard]] const T& get_value() const {
+        require_main_thread();
+        return value_;
+    }
+
+private:
+    T default_{};
+    mutable T value_{};
+    mutable T prepared_{};
+};
+
+class Number final : public StoredSetting<float> {
+public:
+    Number(const Section& section, const char* key, float default_value, float min, float max,
+           const char* help, Reload reload = Reload::Live, Digits digits = Digits::Any) noexcept;
+
+    [[nodiscard]] float get() const {
+        return get_value();
+    }
+
+    [[nodiscard]] std::string describe_expected() const override;
+    bool prepare(const Value& value) const override;
     [[nodiscard]] Description describe() const override {
         return {
             .kind = Description::Kind::Number,
@@ -222,114 +254,63 @@ public:
         };
     }
 
-private:
+protected:
     // Rounds to the shortest text, such as 0.15 instead of 0.15000000596.
-    [[nodiscard]] static Value convert_to_value(float value);
+    [[nodiscard]] Value convert_to_value(const float& value) const override;
 
-    float default_;
+private:
     float min_;
     float max_;
     Digits digits_;
-    mutable float value_;
-    mutable float prepared_;
 };
 
-class Boolean final : public Setting {
+class Boolean final : public StoredSetting<bool> {
 public:
     Boolean(const Section& section, const char* key, bool default_value, const char* help,
             Reload reload = Reload::Live) noexcept;
 
     [[nodiscard]] bool get() const {
-        require_main_thread();
-        return value_;
+        return get_value();
     }
 
     [[nodiscard]] std::string describe_expected() const override {
         return "true or false";
     }
     bool prepare(const Value& value) const override;
-    void prepare_default() const override {
-        prepared_ = default_;
-    }
-    void prepare_current() const override {
-        prepared_ = value_;
-    }
-    [[nodiscard]] bool has_change() const override {
-        return prepared_ != value_;
-    }
-    void commit() const override {
-        value_ = prepared_;
-    }
-    [[nodiscard]] Value get_current() const override {
-        return {value_};
-    }
-    [[nodiscard]] Value get_default() const override {
-        return {default_};
-    }
-    [[nodiscard]] Value get_prepared() const override {
-        return {prepared_};
-    }
     [[nodiscard]] Description describe() const override {
         return {.kind = Description::Kind::Boolean, .min = 0.0F, .max = 0.0F, .names = {}};
     }
 
-private:
-    bool default_;
-    mutable bool value_;
-    mutable bool prepared_;
+protected:
+    [[nodiscard]] Value convert_to_value(const bool& value) const override {
+        return {value};
+    }
 };
 
 // The part of a Choice that does not depend on its type. Values are positions
 // in the list of names.
-class NamedSetting : public Setting {
+class NamedSetting : public StoredSetting<std::size_t> {
 public:
     static constexpr std::size_t kMaxNames = 8;
 
     [[nodiscard]] std::string describe_expected() const override;
     bool prepare(const Value& value) const override;
-    void prepare_default() const override {
-        prepared_ = default_;
-    }
-    void prepare_current() const override {
-        prepared_ = value_;
-    }
-    [[nodiscard]] bool has_change() const override {
-        return prepared_ != value_;
-    }
-    void commit() const override {
-        value_ = prepared_;
-    }
-    [[nodiscard]] Value get_current() const override {
-        return get_name(value_);
-    }
-    [[nodiscard]] Value get_default() const override {
-        return get_name(default_);
-    }
-    [[nodiscard]] Value get_prepared() const override {
-        return get_name(prepared_);
-    }
     [[nodiscard]] Description describe() const override;
 
 protected:
     NamedSetting(const Section& section, const char* key, const char* help, Reload reload) noexcept
-        : Setting(section, key, help, reload) {}
+        : StoredSetting(section, key, 0, help, reload) {}
     ~NamedSetting() = default;
 
     void add_name(const char* name, bool is_default) noexcept;
-    [[nodiscard]] std::size_t get_index() const {
-        return value_;
-    }
 
-private:
-    [[nodiscard]] Value get_name(std::size_t index) const {
+    [[nodiscard]] Value convert_to_value(const std::size_t& index) const override {
         return {std::string(names_.at(index))};
     }
 
+private:
     std::array<const char*, kMaxNames> names_{};
     std::size_t count_ = 0;
-    std::size_t default_ = 0;
-    mutable std::size_t value_ = 0;
-    mutable std::size_t prepared_ = 0;
 };
 
 // One of a few names, each for a value of `E`.
@@ -348,8 +329,7 @@ public:
     }
 
     [[nodiscard]] E get() const {
-        require_main_thread();
-        return values_.at(get_index());
+        return values_.at(get_value());
     }
 
 private:

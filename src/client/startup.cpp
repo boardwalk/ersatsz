@@ -64,11 +64,15 @@ bool parse_size(const std::string& text, render::Extent& size) {
     return true;
 }
 
-// A kind of dungeon and a seed may follow the name, as in made:KIND:7, made:KIND
-// and made:7. Returns false if the seed is invalid.
+// A kind of dungeon and a seed may follow the name, as in made:KIND:7, made:KIND and made:7.
+// Returns false if there is no such scene, or the seed is invalid.
 bool parse_scene(std::string_view value, Options& options) {
     const std::size_t colon = value.find(':');
     options.scene = value.substr(0, colon);
+    constexpr std::array<std::string_view, 4> kScenes = {"world", "menu", "made", "land"};
+    if (!std::ranges::contains(kScenes, options.scene)) {
+        return false;
+    }
     if (colon == std::string_view::npos) {
         return true;
     }
@@ -163,22 +167,12 @@ std::optional<SimulatedLag> get_simulated_lag(const Options& options) {
 }
 
 bool has_bot(const Options& options) {
-    return options.bot || options.headless;
+    return options.bot || (options.headless && !options.serve);
 }
 
 // Windowed sessions are always recorded.
 bool should_record(const Options& options) {
     return (!options.headless || options.record) && !options.replay;
-}
-
-HostOptions make_host_options(const Options& options) {
-    return {
-        .lag = get_simulated_lag(options),
-        .listen = options.open,
-        .keep_time = options.headless,
-        .record = should_record(options),
-        .user_folder = get_save_folder(options),
-    };
 }
 
 // Without a window, the password comes from standard input.
@@ -202,25 +196,6 @@ PlayerSetup make_player_setup(const Options& options) {
 std::string get_dungeon_kind(const Options& options) {
     return options.dungeon.value_or(
         dungeon::Generator(script::read_scripts()).get_kinds().front().plans.front());
-}
-
-std::unique_ptr<Stage> create_stage(const Options& options, render::Renderer& renderer,
-                                    const std::optional<std::filesystem::path>& save_folder) {
-    if (options.join) {
-        return make_joined_stage(renderer, make_join_setup(options));
-    }
-    const int levels = static_cast<int>(std::lround(kLandLevels.get()));
-    if (options.scene == "made") {
-        return make_generated_stage(renderer, get_dungeon_kind(options), options.seed,
-                                    has_bot(options), make_host_options(options));
-    }
-    if (options.scene == "land") {
-        return make_land_stage(renderer, levels, options.headless, make_host_options(options));
-    }
-    if (options.scene == "world") {
-        return make_world_stage(renderer, make_world_setup(options, save_folder));
-    }
-    return nullptr;
 }
 
 } // namespace
@@ -247,8 +222,8 @@ Options parse_options(int argc, char** argv) {
             std::exit(2);
         }
     }
-    if (options.bot && options.scene != "dungeon" && options.scene != "made") {
-        std::println(stderr, "ersatsz: a bot only plays the scenes dungeon and made");
+    if (options.bot && options.scene != "made") {
+        std::println(stderr, "ersatsz: a bot only plays the scene made");
         std::exit(2);
     }
     return options;
@@ -324,56 +299,68 @@ JoinSetup make_join_setup(const Options& options) {
     return setup;
 }
 
-WorldSetup make_world_setup(const Options& options,
-                            const std::optional<std::filesystem::path>& save_folder) {
-    return {
-        .players = make_player_setup(options),
-        .map = get_map_path(),
-        .save_folder = save_folder,
-        .host = make_host_options(options),
-        .levels = static_cast<int>(std::lround(kLandLevels.get())),
-        .start = get_world_start(options),
-        .flat = !options.map_land,
-        .deterministic = options.headless,
-    };
+std::unique_ptr<session::Server>
+create_host(const Options& options, const std::optional<std::filesystem::path>& save_folder,
+            bool* already_open) {
+    const int levels = static_cast<int>(std::lround(kLandLevels.get()));
+    std::unique_ptr<session::Server> host;
+    if (options.scene == "made") {
+        host = create_level_host(
+            game::make_generated_dungeon_recipe(get_dungeon_kind(options), options.seed),
+            has_bot(options));
+    } else if (options.scene == "land") {
+        host = create_level_host(game::make_trial_land_recipe(levels), false);
+    } else {
+        host = create_world_host(
+            {
+                .map = get_map_path(),
+                .save_folder = save_folder,
+                .levels = levels,
+                .start = get_world_start(options),
+                .flat = !options.map_land,
+            },
+            already_open);
+    }
+    if (!host) {
+        logging::log_error(kLog, "could not start the scene {}", options.scene);
+    }
+    return host;
 }
 
-std::unique_ptr<session::Server>
-create_host(const Options& options, const std::optional<std::filesystem::path>& save_folder) {
-    if (options.scene == "made") {
-        return create_level_host(
-            game::make_generated_dungeon_recipe(get_dungeon_kind(options), options.seed),
-            options.bot);
+std::unique_ptr<Stage> create_hosted_stage(const Options& options, render::Renderer& renderer,
+                                           const std::optional<std::filesystem::path>& save_folder,
+                                           const std::optional<ListenAddress>& listen,
+                                           bool* already_open) {
+    std::unique_ptr<session::Server> host = create_host(options, save_folder, already_open);
+    if (!host) {
+        return nullptr;
     }
-    if (options.scene == "land") {
-        return create_level_host(
-            game::make_trial_land_recipe(static_cast<int>(std::lround(kLandLevels.get()))), false);
-    }
-    return options.scene == "world" ? create_world_host(make_world_setup(options, save_folder))
-                                    : nullptr;
+    const bool is_made = options.scene == "made";
+    return make_hosted_stage(renderer, std::move(host),
+                             {
+                                 .lag = get_simulated_lag(options),
+                                 .listen = listen,
+                                 .keep_time = options.headless,
+                                 .record = should_record(options),
+                                 .user_folder = get_save_folder(options),
+                             },
+                             make_player_setup(options), is_made && has_bot(options),
+                             is_made || options.headless);
 }
 
 std::unique_ptr<Stage>
 create_configured_stage(const Options& options, render::Renderer& renderer,
                         const std::optional<std::filesystem::path>& save_folder) {
-    std::unique_ptr<Stage> stage = create_stage(options, renderer, save_folder);
-    if (stage == nullptr && options.join) {
-        // Already logged.
-    } else if (stage == nullptr && options.scene == "world") {
-        logging::log_error(kLog, "could not start the world");
-    } else if (stage == nullptr && options.scene == "made") {
-        logging::log_error(kLog, "there is no kind of dungeon named {}", get_dungeon_kind(options));
-    } else if (stage == nullptr) {
-        logging::log_error(kLog, "unknown scene {}", options.scene);
-    } else {
-        if (options.has_camera) {
-            stage->set_camera(static_cast<float>(options.camera[0]),
-                              static_cast<float>(options.camera[1]),
-                              static_cast<float>(options.camera[2]));
-        }
-        if (options.open_map) {
-            stage->open_map();
-        }
+    std::unique_ptr<Stage> stage =
+        options.join ? make_joined_stage(renderer, make_join_setup(options))
+                     : create_hosted_stage(options, renderer, save_folder, options.open);
+    if (stage != nullptr && options.has_camera) {
+        stage->set_camera(static_cast<float>(options.camera[0]),
+                          static_cast<float>(options.camera[1]),
+                          static_cast<float>(options.camera[2]));
+    }
+    if (stage != nullptr && options.open_map) {
+        stage->open_map();
     }
     return stage;
 }

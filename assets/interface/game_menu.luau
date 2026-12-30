@@ -3,55 +3,50 @@
 
 local host = require("@host")
 local ui = require("@game/interface/ui")
+local forms = require("@game/interface/forms")
 local controls_panel = require("@game/interface/controls_panel")
 local settings_panel = require("@game/interface/settings_panel")
 
 local menu = {}
-
-local WIDTH = 220
 
 local may_add = false
 local may_leave = false
 
 local window: ui.Window
 
-local function make_choice(words: string, key: string, on_click: (node: ui.Node) -> ()): ui.Node
-    return ui.button({ words, key = key, width = WIDTH, on_click = on_click })
-end
-
 local function make_view(): ui.Node
     local column: ui.GroupProps = {
         gap = 8,
-        make_choice("Resume", "resume", function()
+        forms.make_choice("Resume", "resume", function()
             window:close()
         end),
     }
     if may_add then
         table.insert(
             column,
-            make_choice("Add a player", "add_player", function()
+            forms.make_choice("Add a player", "add_player", function()
                 window:close()
                 host.request({ what = "add_player" })
             end)
         )
     end
-    table.insert(column, make_choice("Controls", "controls", function()
+    table.insert(column, forms.make_choice("Controls", "controls", function()
         controls_panel.open()
     end))
-    table.insert(column, make_choice("Settings", "settings", function()
+    table.insert(column, forms.make_choice("Settings", "settings", function()
         settings_panel.open()
     end))
     if may_leave then
         table.insert(
             column,
-            make_choice("Main menu", "main_menu", function()
+            forms.make_choice("Main menu", "main_menu", function()
                 host.request({ what = "leave_game" })
             end)
         )
     end
     table.insert(
         column,
-        make_choice("Quit", "quit", function()
+        forms.make_choice("Quit", "quit", function()
             host.request({ what = "quit" })
         end)
     )

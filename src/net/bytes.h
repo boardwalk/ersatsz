@@ -26,6 +26,12 @@ public:
         bytes_.append(value);
     }
 
+    // Writes their count first, for `read_counted`.
+    void write_counted(std::string_view value) {
+        write_u32(static_cast<std::uint32_t>(value.size()));
+        write_bytes(value);
+    }
+
     [[nodiscard]] std::size_t get_size() const {
         return bytes_.size();
     }
@@ -71,6 +77,10 @@ public:
         const std::string_view read = bytes_.substr(position_, count);
         position_ += count;
         return read;
+    }
+
+    [[nodiscard]] std::string_view read_counted() {
+        return read_bytes(read_u32());
     }
 
     [[nodiscard]] std::size_t count_remaining() const {

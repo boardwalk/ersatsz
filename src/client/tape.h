@@ -1,6 +1,7 @@
 #pragma once
 
 #include "client/look.h"
+#include "net/bytes.h"
 #include "session/wire.h"
 
 #include <deque>
@@ -27,7 +28,7 @@ public:
     [[nodiscard]] std::string take();
 
 private:
-    std::string bytes_;
+    net::Writer writer_;
 };
 
 struct TapeMessage {

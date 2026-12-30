@@ -1,8 +1,8 @@
 #include "transport_checks.h"
 #include "common/scripts.h"
+#include "common/wires.h"
 
 #include "far.h"
-#include "wires.h"
 
 #include "common/check.h"
 #include "game/host.h"
@@ -25,7 +25,9 @@
 
 namespace hostcheck {
 
+using check::End;
 using check::expect;
+using check::Wires;
 
 namespace {
 

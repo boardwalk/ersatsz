@@ -4,6 +4,7 @@
 
 local host = require("@host")
 local ui = require("@game/interface/ui")
+local forms = require("@game/interface/forms")
 local controls_panel = require("@game/interface/controls_panel")
 local settings_panel = require("@game/interface/settings_panel")
 
@@ -37,19 +38,8 @@ local function open_page(to: string)
     window:focus_first(from)
 end
 
-local function make_back_button(): ui.Node
-    return ui.button({
-        "Back",
-        key = "back",
-        on_click = function()
-            open_page("choices")
-        end,
-    })
-end
-
-local function make_field_row(words: string, field: ui.Node): ui.Node
-    field.label = words
-    return ui.row({ gap = 8, ui.text({ words, width = 90, color = ui.theme.dim }), field })
+local function go_back()
+    open_page("choices")
 end
 
 local function connect()
@@ -58,56 +48,26 @@ end
 
 local function make_choices_page(): { ui.Node }
     return {
-        ui.button({
-            "Play",
-            key = "play",
-            width = 220,
-            on_click = function()
-                host.request({ what = "play" })
-            end,
-        }),
-        ui.button({
-            "Host a server",
-            key = "host",
-            width = 220,
-            on_click = function()
-                open_page("host")
-            end,
-        }),
-        ui.button({
-            "Connect to a server",
-            key = "connect",
-            width = 220,
-            on_click = function()
-                open_page("connect")
-            end,
-        }),
-        ui.button({
-            "Controls",
-            key = "controls",
-            width = 220,
-            on_click = function()
-                chosen = "controls"
-                controls_panel.open()
-            end,
-        }),
-        ui.button({
-            "Settings",
-            key = "settings",
-            width = 220,
-            on_click = function()
-                chosen = "settings"
-                settings_panel.open()
-            end,
-        }),
-        ui.button({
-            "Quit",
-            key = "quit",
-            width = 220,
-            on_click = function()
-                host.request({ what = "quit" })
-            end,
-        }),
+        forms.make_choice("Play", "play", function()
+            host.request({ what = "play" })
+        end),
+        forms.make_choice("Host a server", "host", function()
+            open_page("host")
+        end),
+        forms.make_choice("Connect to a server", "connect", function()
+            open_page("connect")
+        end),
+        forms.make_choice("Controls", "controls", function()
+            chosen = "controls"
+            controls_panel.open()
+        end),
+        forms.make_choice("Settings", "settings", function()
+            chosen = "settings"
+            settings_panel.open()
+        end),
+        forms.make_choice("Quit", "quit", function()
+            host.request({ what = "quit" })
+        end),
     }
 end
 
@@ -117,7 +77,7 @@ end
 
 local function make_host_page(): { ui.Node }
     return {
-        make_field_row(
+        forms.make_field_row(
             "Address",
             ui.field({
                 key = "where",
@@ -128,16 +88,7 @@ local function make_host_page(): { ui.Node }
                 on_enter = start_server,
             })
         ),
-        ui.row({
-            gap = 8,
-            enter_first = true,
-            ui.button({
-                "Host",
-                key = "go",
-                on_click = start_server,
-            }),
-            make_back_button(),
-        }),
+        forms.make_buttons("Host", "go", start_server, go_back),
     }
 end
 
@@ -154,7 +105,7 @@ local function make_connect_page(): { ui.Node }
         }
     end
     return {
-        make_field_row(
+        forms.make_field_row(
             "Address",
             ui.field({
                 key = "address",
@@ -165,12 +116,7 @@ local function make_connect_page(): { ui.Node }
                 on_enter = connect,
             })
         ),
-        ui.row({
-            gap = 8,
-            enter_first = true,
-            ui.button({ "Connect", key = "go", on_click = connect }),
-            make_back_button(),
-        }),
+        forms.make_buttons("Connect", "go", connect, go_back),
     }
 end
 
@@ -181,7 +127,7 @@ local function make_view(): ui.Node
         table.insert(column, row)
     end
     if told ~= "" then
-        table.insert(column, ui.text({ told, color = if busy then ui.theme.dim else { 0.95, 0.7, 0.4 } }))
+        table.insert(column, ui.text({ told, color = if busy then ui.theme.dim else ui.theme.warning }))
     end
     return ui.column(column)
 end

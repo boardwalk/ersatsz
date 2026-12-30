@@ -24,6 +24,10 @@
 #include <string_view>
 #include <vector>
 
+namespace session {
+class Server;
+}
+
 namespace client {
 
 // Something the client can run and show, such as a world or the menu. Each
@@ -143,27 +147,11 @@ struct PlayerSetup {
 
 // On failure, the functions below log the reason and return nothing.
 
-std::unique_ptr<Stage> make_generated_stage(render::Renderer& renderer, const std::string& kind,
-                                            std::uint64_t seed, bool bot,
-                                            const HostOptions& options = {});
-
-// `levels` is the number of detail levels. `deterministic` waits for terrain
-// meshes, so that the same frame always looks the same.
-std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int levels, bool deterministic,
-                                       const HostOptions& options = {});
-
-struct WorldSetup {
-    PlayerSetup players;
-    std::string map;
-    // Nothing is saved if unset.
-    std::optional<std::filesystem::path> save_folder;
-    HostOptions host;
-    int levels = land::kLandLevels;
-    std::optional<world::Cell> start;
-    // Flattens the land to 100 m above the sea.
-    bool flat = true;
-    bool deterministic = false;
-};
+// `deterministic` waits for terrain meshes, so that the same frame always looks the same.
+std::unique_ptr<Stage> make_hosted_stage(render::Renderer& renderer,
+                                         std::unique_ptr<session::Server> host,
+                                         const HostOptions& options, const PlayerSetup& players,
+                                         bool bot, bool deterministic);
 
 // Any host is trusted if there is no `user_folder`.
 struct JoinSetup {
@@ -199,10 +187,6 @@ public:
 
 // `join` holds everything but the address, which the menu asks for.
 std::unique_ptr<MenuStage> make_menu_stage(render::Renderer& renderer, const JoinSetup& join);
-
-// The game itself. `already_open` is set if another process has the saved world open.
-std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldSetup& setup,
-                                        bool* already_open = nullptr);
 
 // `initial_tape` is the tape from before the first frame.
 std::unique_ptr<Stage> make_replay_stage(render::Renderer& renderer, std::string_view initial_tape,

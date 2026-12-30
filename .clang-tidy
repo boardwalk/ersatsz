@@ -10,6 +10,7 @@ Checks: >
   -bugprone-easily-swappable-parameters,
   -modernize-use-trailing-return-type,
   -portability-avoid-pragma-once,
+  -portability-template-virtual-member-function,
   -readability-identifier-length,
   -readability-magic-numbers
 WarningsAsErrors: '*'

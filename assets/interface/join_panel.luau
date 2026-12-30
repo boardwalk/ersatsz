@@ -4,6 +4,7 @@
 
 local host = require("@host")
 local ui = require("@game/interface/ui")
+local forms = require("@game/interface/forms")
 
 local panel = {}
 
@@ -45,20 +46,8 @@ local function cancel_joining()
     host.request({ what = "stay_out" })
 end
 
-local function make_back_button(): ui.Node
-    return ui.button({
-        "Back",
-        key = "back",
-        disabled = current.busy,
-        on_click = function()
-            host.request({ what = "go_back" })
-        end,
-    })
-end
-
-local function make_field_row(words: string, field: ui.Node): ui.Node
-    field.label = words
-    return ui.row({ gap = 8, ui.text({ words, width = 90, color = ui.theme.dim }), field })
+local function go_back()
+    host.request({ what = "go_back" })
 end
 
 local function send_login()
@@ -99,25 +88,15 @@ local function make_accounts_page(): { ui.Node }
     end
     return {
         ui.list(rows),
-        ui.row({
-            gap = 8,
-            enter_first = true,
-            ui.button({
-                "Use another account",
-                key = "other",
-                disabled = current.busy,
-                on_click = function()
-                    host.request({ what = "show_login_page" })
-                end,
-            }),
-            make_back_button(),
-        }),
+        forms.make_buttons("Use another account", "other", function()
+            host.request({ what = "show_login_page" })
+        end, go_back, current.busy),
     }
 end
 
 local function make_login_page(): { ui.Node }
     return {
-        make_field_row(
+        forms.make_field_row(
             "Name",
             ui.field({
                 key = "name",
@@ -128,7 +107,7 @@ local function make_login_page(): { ui.Node }
                 end,
             })
         ),
-        make_field_row(
+        forms.make_field_row(
             "Password",
             ui.field({
                 key = "password",
@@ -161,24 +140,14 @@ local function make_login_page(): { ui.Node }
                 window:refresh()
             end,
         }),
-        ui.row({
-            gap = 8,
-            enter_first = true,
-            ui.button({ "Log in", key = "go", disabled = current.busy, on_click = send_login }),
-            make_back_button(),
-        }),
+        forms.make_buttons("Log in", "go", send_login, go_back, current.busy),
     }
 end
 
 local function make_create_page(): { ui.Node }
     return {
         ui.text({ `There's no account called {current.name} yet.` }),
-        ui.row({
-            gap = 8,
-            enter_first = true,
-            ui.button({ "Create account", key = "go", disabled = current.busy, on_click = create_account }),
-            make_back_button(),
-        }),
+        forms.make_buttons("Create account", "go", create_account, go_back, current.busy),
     }
 end
 
@@ -205,26 +174,16 @@ local function make_characters_page(): { ui.Node }
     end
     table.insert(
         nodes,
-        ui.row({
-            gap = 8,
-            enter_first = true,
-            ui.button({
-                "New character",
-                key = "new",
-                disabled = current.busy,
-                on_click = function()
-                    host.request({ what = "show_name_page" })
-                end,
-            }),
-            make_back_button(),
-        })
+        forms.make_buttons("New character", "new", function()
+            host.request({ what = "show_name_page" })
+        end, go_back, current.busy)
     )
     return nodes
 end
 
 local function make_name_page(): { ui.Node }
     return {
-        make_field_row(
+        forms.make_field_row(
             "Name",
             ui.field({
                 key = "called",
@@ -236,12 +195,7 @@ local function make_name_page(): { ui.Node }
                 on_enter = create_character,
             })
         ),
-        ui.row({
-            gap = 8,
-            enter_first = true,
-            ui.button({ "Create", key = "go", disabled = current.busy, on_click = create_character }),
-            make_back_button(),
-        }),
+        forms.make_buttons("Create", "go", create_character, go_back, current.busy),
     }
 end
 
@@ -277,7 +231,7 @@ local function make_view(): ui.Node
         table.insert(column, row)
     end
     if current.told ~= "" then
-        table.insert(column, ui.text({ current.told, color = { 0.95, 0.7, 0.4 } }))
+        table.insert(column, ui.text({ current.told, color = ui.theme.warning }))
     end
     return ui.column(column)
 end
@@ -290,7 +244,7 @@ window = ui.window({
     on_close = cancel_joining,
     on_back = function()
         if not current.busy then
-            host.request({ what = "go_back" })
+            go_back()
         end
     end,
 })
