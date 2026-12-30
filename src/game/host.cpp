@@ -33,7 +33,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 42;
+constexpr std::uint64_t kFormat = 43;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kObjectsKey = "world/objects";
@@ -629,12 +629,6 @@ sim::CharacterObjects Host::remove_character(sim::CharacterId id) {
     return simulation_->remove_character(id);
 }
 
-void Host::set_modes(sim::CharacterId id, std::uint8_t modes) {
-    report_change(ModesSet{.character = id, .modes = modes},
-                  std::vector{get_part(*simulation_, id)});
-    simulation_->set_modes(id, modes);
-}
-
 void Host::send_to_partition(PartitionMessage message) {
     simulation_->send_to_partition(message.at, message.name, message.values);
     std::vector<PartId> touched{get_column(world::normalize(message.at))};
@@ -714,18 +708,6 @@ void Host::handle(session::ClientId client, const Leave& leave) {
     remove_player(client, leave.seat);
 }
 
-void Host::handle(session::ClientId client, const SetMode& set) {
-    // Only admins may do this, also in the host's own program.
-    if (ActivePlayer* active = find_player_in_seat(client, set.seat);
-        active != nullptr && simulation_->has_body(active->character) &&
-        has_permission(client, set.seat, account::kAdmin)) {
-        const unsigned modes = simulation_->get_body(active->character).modes;
-        const unsigned mask = set.mode & unsigned{sim::kFlying};
-        set_modes(active->character,
-                  static_cast<std::uint8_t>(set.on ? modes | mask : modes & ~mask));
-    }
-}
-
 void Host::handle(session::ClientId client, const AskCharacter& ask) {
     ActivePlayer* active = find_player_in_seat(client, ask.seat);
     if (active == nullptr || !simulation_->has_body(active->character)) {
@@ -742,15 +724,6 @@ void Host::handle(session::ClientId client, const AskCharacter& ask) {
             std::vector{get_part(*simulation_, active->character)});
     } else if (!std::exchange(clients_[client].sent_invalid_request, true)) {
         logging::log_warning(kLog, "ignoring invalid requests from client {}", client);
-    }
-}
-
-void Host::handle(session::ClientId client, const MoveCharacter& move) {
-    // Ignore invalid positions.
-    if (ActivePlayer* active = find_player_in_seat(client, move.seat);
-        active != nullptr && is_in_world(move.feet) &&
-        has_permission(client, move.seat, account::kAdmin)) {
-        move_player(*active, move.feet);
     }
 }
 
@@ -798,20 +771,19 @@ void Host::handle(session::ClientId client, const Join& request) {
     if (!player.name.empty()) {
         sim::set_value(arriving.character.values, sim::kName, player.name);
     }
+    set_account_flags(arriving, client, request.seat);
     // A saved character goes back to where it was.
     world::Position& at = arriving.character.position;
     if (!world_) {
         // Try places further east until one is free.
         constexpr float kApart = 1.2F;
         constexpr int kFurthest = 64;
-        player.start = level_.start;
         at = level_.start;
         for (int east = 1; east < kFurthest && !is_clear_of_players(at); ++east) {
             at = world::add_offset(level_.start, {kApart * static_cast<float>(east), 0.0F, 0.0F});
         }
     } else if (!saved) {
-        choose_start(player);
-        at = player.start;
+        at = choose_start(number);
     }
     absent_players_.erase(number);
     if (has_accounts()) {
@@ -830,7 +802,6 @@ void Host::handle(session::ClientId client, const Join& request) {
                               .number = number,
                               .name = player.name,
                               .character = joined.character,
-                              .start = player.start,
                               .feet = feet,
                           });
     // New characters belong to the account from now on.
@@ -885,15 +856,16 @@ world::Position Host::find_free_beside(sim::CharacterId player) const {
     return first.feet;
 }
 
-void Host::choose_start(places::Player& player) {
+world::Position Host::choose_start(sim::CharacterId number) {
     if (!planner_) {
-        return;
+        return level_.start;
     }
-    player.start = planner_->find_start(player.number.value);
+    const world::Position start = planner_->find_start(number.value);
     // Nobody is there to see them appear.
     while (!coming_places_.empty()) {
         finish_place(coming_places_.begin()->first);
     }
+    return start;
 }
 
 void Host::remove_player(session::ClientId client, Seat seat) {
@@ -982,10 +954,14 @@ void Host::save(Trails trails, const ActivePlayer* leaving) {
               record::encode_cbor(simulation_->get_objects().save_asleep()));
     columns_->save(batch, simulation_->get_objects().get_column_contents());
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
-        const SavedPlayer saved{
+        SavedPlayer saved{
             .player = active->player,
             .character = simulation_->get_objects().copy_character(active->character),
         };
+        // Copies of what the player and the account say, set again when the character joins.
+        for (const std::string_view copied : {sim::kName, sim::kAccountFlags}) {
+            sim::set_value(saved.character.character.values, copied, {});
+        }
         batch.put(make_key(kPlayerPrefix, saved.player.number), record::encode_cbor(saved));
         if (trails == Trails::Everyone || active.get() == leaving) {
             batch.put(make_key(kTrailPrefix, saved.player.number),

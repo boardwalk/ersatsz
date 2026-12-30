@@ -61,7 +61,7 @@ A struct is saved as a map of its fields. A `describe` function beside the struc
 ```cpp
 template <typename Fields> void describe(Fields& fields, Player& player) {
     fields("number", player.number);
-    fields("start", player.start);
+    fields("name", player.name);
 }
 ```
 

@@ -39,10 +39,10 @@ The camera and the interface are outside the simulation, and run on each client 
 ## Objects
 
 - An object has an id that is never reused, a kind, an owner, a position and named values. The simulation stores values without interpreting them, apart from those named below.
-- `box` makes an object solid, and `walks` gives it a body like a character's. `facing` is the way a body faces, which a portal turns, and `travels` counts the times that it went through a portal or was sent elsewhere. Nothing collides with a character whose `flying` is true.
+- `box` makes an object solid, and `walks` gives it a body like a character's. `facing` is the way a body faces, which a portal turns, and `travels` counts the times that it went through a portal or was sent elsewhere.
 - `needs_ground` gives a lying object without a body the ground around it in the physics engine, which otherwise is only there near bodies. A projectile needs it. See Hits below.
 - `leads_to`, a place, makes a lying object a portal to there. `facing` is the way through its doorway, and `turn` is how far it turns whatever goes through, in radians from east towards south. The engine moves bodies through it and draws it, for any kind of object. `assets/kinds/portal.luau` only says that there is nothing else to draw.
-- `body_from`, `body_to` and `body_radius` describe a capsule in the same way, which others collide with instead of the upright body. Attacks and projectiles meet it too. The body itself still stands with its upright shape, on the ground or on a body lower than itself. So dead bodies pile up, and two of them cannot stand on each other.
+- `body_from`, `body_to` and `body_radius` describe a capsule in the same way, which others collide with instead of the upright body. With a `body_radius` of zero, nothing collides with it, as when an admin flies. Attacks and projectiles meet it too. The body itself still stands with its upright shape, on the ground or on a body lower than itself. So dead bodies pile up, and two of them cannot stand on each other.
 - An object either lies in the world, and belongs to the partition there, or is held by another object.
 - A player's character is an object of the kind `character`, with an id that the host chose. Scripts can read its values like any other object's. It always has a body, which a player's input moves. Only the host adds and removes it: a turn that gives or destroys a character is not applied.
 - Objects are never lost. One is made with an owner, given to another owner, or destroyed along with everything it holds. Besides scripts, only its time to disappear ends it.
@@ -154,7 +154,7 @@ To look closely, set `debug.game_speed` below 1: 0.1 runs the game at a tenth of
 | White | for a second: something that disappeared, and what was near it, as they were in the tick before |
 
 - Everything but the ground is visible through walls.
-- Flying characters are missing, because nothing collides with them.
+- Characters that nothing collides with are missing.
 - The physics engine keeps characters 2 cm away from what they touch, so they float by that much.
 - Tests stay for a second, but one that is repeated in every tick, such as for the ground, only shows the last. Only the ones made in a tick are shown, not the camera's. All tests go through `sim::Queries`, which remembers them, and lint fails if other code asks the physics engine directly.
 - Distances that a script computes by itself are not shapes, so they are not shown, such as how far a baddie sees.

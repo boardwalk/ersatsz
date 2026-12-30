@@ -1547,7 +1547,6 @@ void check_places() {
     places::Places places;
     places::Player player;
     player.number = {7};
-    player.start = found.start;
     const Cell about(2 * kFurthest, 0, 2 * kFurthest);
     for (int wanted = 0; wanted < 2; ++wanted) {
         if (const std::optional<PlaceAndWay> next =

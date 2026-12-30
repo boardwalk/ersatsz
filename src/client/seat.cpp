@@ -40,7 +40,7 @@ constexpr float kMaxViewAngle = 0.8F;
 // closer and its near plane would clip the doorway.
 constexpr float kCameraPassDistance = 0.2F;
 
-// The height above the character's feet the camera looks at when flying.
+// The height above the feet that the view is centred on.
 constexpr float kFocusHeight = 1.0F;
 
 constexpr render::Color kSky{0.035F, 0.05F, 0.08F};
@@ -135,14 +135,13 @@ render::Mat4 get_doorway_transform(const world::Portal& portal, const world::Pos
 
 } // namespace
 
-Seat::Seat(StageState& state, const game::Welcome& welcome, std::function<bool()> can_fly)
+Seat::Seat(StageState& state, const game::Welcome& welcome)
     : state_(state), renderer_(state.renderer), connection_(state.connection.get()),
       requested_feet_(welcome.feet), character_number_(welcome.number), name_(welcome.name),
       level_(state.level), portals_(state.portals), seat_(welcome.seat),
       character_id_(welcome.character), deterministic_(state.deterministic), bot_(state.bot),
-      start_(welcome.start), focus_(world::add_offset(level_.start, {0.0F, kFocusHeight, 0.0F})),
-      can_fly_(std::move(can_fly)), cube_(state.cube), sphere_(state.sphere),
-      screen_bit_(allocate_view_bits(state)), through_bit_(screen_bit_ + 1),
+      focus_(world::add_offset(level_.start, {0.0F, kFocusHeight, 0.0F})), cube_(state.cube),
+      sphere_(state.sphere), screen_bit_(allocate_view_bits(state)), through_bit_(screen_bit_ + 1),
       map_bit_(screen_bit_ + 2),
       meshes_(view::add_view_meshes(state.renderer, state.level, state.level_meshes,
                                     state.land_pool, world::get_cell(welcome.feet),
@@ -533,13 +532,7 @@ std::vector<std::string> Seat::get_status() const {
     std::array<char, 64> along{};
     std::snprintf(along.data(), along.size(), "%.3f km east, %.3f km south",
                   cell.x / cells_per_kilometre, cell.z / cells_per_kilometre);
-    std::vector<std::string> status = {sector.data(), along.data()};
-    const sim::Simulation& simulation = connection_->get_simulation();
-    const bool in = simulation.has_body(character_id_);
-    if (in && (simulation.get_body(character_id_).modes & sim::kFlying) != 0) {
-        status.emplace_back("flying");
-    }
-    return status;
+    return {sector.data(), along.data()};
 }
 
 void Seat::set_camera(float yaw, float pitch, float distance) {
@@ -650,34 +643,12 @@ sim::BodyView Seat::interpolate_character() const {
     return view;
 }
 
-void Seat::reset_to_start() {
-    request_placement(start_);
-}
-
 void Seat::toggle_map() {
     map_open_ = !map_open_;
     if (map_open_) {
         map_camera_.open(FollowCamera::get_pivot(get_camera_subject()), camera_.get_yaw());
     }
     jump_pending_ = true;
-}
-
-// The host decides whether the player may fly.
-void Seat::toggle_flying() {
-    const sim::Simulation& simulation = connection_->get_simulation();
-    const bool flying = simulation.has_body(character_id_) &&
-                        (simulation.get_body(character_id_).modes & sim::kFlying) != 0;
-    connection_->ask(game::SetMode{.seat = seat_, .mode = sim::kFlying, .on = !flying});
-}
-
-// Asks the host to move the character to `feet`.
-void Seat::request_placement(const world::Position& feet) {
-    connection_->ask(game::MoveCharacter{.seat = seat_, .feet = feet});
-    // A remote host takes a while, so show it there already.
-    requested_feet_ = feet;
-    latest_.feet = feet;
-    latest_.velocity = {};
-    reset_camera();
 }
 
 // Allows for the character having moved a little since it was placed.
@@ -970,11 +941,6 @@ void Seat::handle_press(const bindings::Press& press) {
         if (!bot_ && !latest_look_) {
             toggle_map();
         }
-    } else if (action == &kToggleFlying && !bot_ && can_fly_()) {
-        toggle_flying();
-    } else if (action == &kReturnToStart && !bot_ && can_fly_()) {
-        // Only those who may fly may move themselves.
-        reset_to_start();
     } else if (action == &kLeave) {
         wants_to_leave_ = true;
     }

@@ -5,6 +5,8 @@ metadata:
   type: project
 ---
 
+**Replaced 2026-12-30, by the user's steer:** no modes, messages or permission checks for flying in the engine. "All we need here to handle flying is Account level values accessible to kind scripts": the host puts the account's flags on the character (`account_flags`), and the character's script allows flying from an ordinary button. That someone can see who is an admin does not matter: "Our defense should not be obscurity." The character switches off its collisions itself (`body_radius = 0`). Returning to the start was removed: "we shouldn't be supporting it". Other such powers are to be done the same way. Still true from below: flying is a debug mode, uniform and not made tight.
+
 Decided by the user on 2026-12-19, while working out how the camera goes on the wire. Built the same day: `sim::Controller::modes` with `sim::kFlying`, read by the character step (`fly`), set by `Simulation::mode` between ticks; the client asks with `host::Mode{seat, mode, on}`, the host checks the admin flag and tells followers `host::Moded`; `sim::kDown` is the one new action flag, `sim::kFlySpeed` the one speed. The client has no flying code left but the F key that asks.
 
 **What the user said**

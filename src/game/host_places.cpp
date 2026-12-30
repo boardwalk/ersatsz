@@ -297,7 +297,7 @@ void Host::check_made_place(const places::Place& place) {
 }
 
 // Puts players at the nearest free spot who are lost where a place has changed, or where
-// they have just arrived: by joining, landing, a portal, or going to a remembered position.
+// they have just arrived: by joining, a portal, or going to a remembered position.
 void Host::move_lost_players() {
     const std::vector<sim::ObjectId> changed = std::exchange(changed_places_, {});
     if (!world_ || !level_.land) {
@@ -307,11 +307,6 @@ void Host::move_lost_players() {
     const world::Land& land = *level_.land;
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
         const sim::BodyView character = simulation_->get_body(active->character);
-        // Flying characters go through everything, so landing counts as arriving.
-        if ((character.modes & sim::kFlying) != 0) {
-            active->checked_travels.reset();
-            continue;
-        }
         const std::uint32_t travels = simulation_->count_travels(active->character);
         const bool has_arrived = active->checked_travels != travels;
         active->checked_travels = travels;

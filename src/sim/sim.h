@@ -24,9 +24,6 @@
 // explains partitions, objects and turns.
 namespace sim {
 
-// Bits of a character's modes. Flying characters go through everything.
-constexpr std::uint8_t kFlying = 1;
-
 using Inputs = std::map<CharacterId, Input>;
 
 // The size of a body. assets/kinds/shared/movement.luau moves it.
@@ -81,7 +78,6 @@ struct BodyView {
     world::Vec3 facing;
     bool on_ground = false;
     world::Vec3 ground_up{0.0F, 1.0F, 0.0F};
-    std::uint8_t modes = 0;
 };
 
 class Simulation {
@@ -126,7 +122,6 @@ public:
     void add_character(CharacterObjects added);
     // The caller must keep what this returns, or it is destroyed.
     [[nodiscard]] CharacterObjects remove_character(CharacterId id);
-    void set_modes(CharacterId id, std::uint8_t modes);
 
     // Call when placed pieces or the ground have changed over these areas.
     void reload_ground(const std::vector<world::Area>& areas);

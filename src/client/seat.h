@@ -26,8 +26,7 @@ namespace client {
 class Seat {
 public:
     // If the host is remote, the simulation may not have the character yet.
-    // `can_fly` is asked each time, because an admin can change it.
-    Seat(StageState& state, const game::Welcome& welcome, std::function<bool()> can_fly);
+    Seat(StageState& state, const game::Welcome& welcome);
 
     ~Seat();
     Seat(const Seat&) = delete;
@@ -140,10 +139,7 @@ private:
     [[nodiscard]] view::Place find_place(const world::Position& point) const;
     void snap_to_simulation();
     [[nodiscard]] sim::BodyView interpolate_character() const;
-    void reset_to_start();
     void toggle_map();
-    void toggle_flying();
-    void request_placement(const world::Position& feet);
     [[nodiscard]] bool has_arrived();
     [[nodiscard]] FollowCamera::Subject get_camera_subject() const;
     [[nodiscard]] const world::Portal* find_doorway_ahead(const sim::BodyView& character) const;
@@ -196,7 +192,6 @@ private:
     bool deterministic_;
     bool bot_;
     // Requests for the next tick.
-    world::Position start_;
     world::Position feet_before_;
     // `progress` goes from 0 to 1.
     struct FadingPlace {
@@ -232,7 +227,6 @@ private:
     world::Vec3 crossing_direction_;
     bindings::Player controls_;
     bool wants_to_leave_ = false;
-    std::function<bool()> can_fly_;
 
     view::Place current_place_;
 

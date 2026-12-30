@@ -190,14 +190,6 @@ bool FollowerWorld::apply(const PlaceRemoved& change) {
     return true;
 }
 
-bool FollowerWorld::apply(const ModesSet& change) {
-    if (!simulation_->has_body(change.character)) {
-        return false;
-    }
-    simulation_->set_modes(change.character, change.modes);
-    return true;
-}
-
 bool FollowerWorld::apply(const IdsGranted& change) {
     simulation_->grant_ids(change.column, change.range);
     return true;

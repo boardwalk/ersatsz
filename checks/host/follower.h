@@ -50,6 +50,15 @@ using Placements = std::map<sim::ObjectId, places::Placement>;
     return world::add_offset(world::make_position(entrance), {2.0F, 0.5F, 0.0F});
 }
 
+// Asks the small game's character of a seat to go somewhere, or with "bind" to make that the
+// position that it goes back to.
+[[nodiscard]] inline game::AskCharacter make_move(const session::Server& host, game::Seat seat,
+                                                  sim::CharacterId who, const world::Position& to,
+                                                  std::string name = "go") {
+    const world::Vec3 offset = world::get_offset(host.get_simulation().get_body(who).feet, to);
+    return {.seat = seat, .name = std::move(name), .values = {{"offset", offset}}};
+}
+
 // The messages on the host's own link. `following` has those that a simulation
 // follows, and `said` has all of them.
 struct Sorted {

@@ -258,16 +258,13 @@ Host::CommandResult Host::update_flag(const std::string& name, const std::string
         return std::unexpected("there is no flag " + flag);
     }
     save_account(*account);
-    // The clients that are logged in to it go by its flags.
-    for (const auto& [client, info] : clients_) {
-        for (const auto& [seat, logged_in] : info.accounts) {
-            if (logged_in == account->name) {
-                server_->send(client, LoginAccepted{
-                                          .seat = seat,
-                                          .name = account->name,
-                                          .flags = account->flags,
-                                      });
-            }
+    for (const std::unique_ptr<ActivePlayer>& active : players_) {
+        const std::optional<account::Account> theirs = get_account(active->client, active->seat);
+        if (theirs && theirs->name == account->name) {
+            // Everyone takes the character out and puts it back with the new flags.
+            sim::CharacterObjects character = remove_character(active->character);
+            set_account_flags(character, active->client, active->seat);
+            add_character(std::move(character));
         }
     }
     record::Map answer;

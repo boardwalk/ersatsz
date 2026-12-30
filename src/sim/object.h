@@ -223,6 +223,8 @@ public:
 inline constexpr std::string_view kBox = "box";
 // The name that a player gave their character. The host sets it when the character joins.
 inline constexpr std::string_view kName = "name";
+// Of that player's account, separated by commas.
+inline constexpr std::string_view kAccountFlags = "account_flags";
 
 // The world time in seconds when a lying object disappears.
 inline constexpr std::string_view kDecaysAt = "decays_at";
@@ -240,7 +242,7 @@ inline constexpr std::string_view kTravels = "travels";
 inline constexpr std::string_view kLeadsTo = "leads_to";
 inline constexpr std::string_view kTurn = "turn";
 
-// The capsule that others collide with in place of a body's upright one.
+// The capsule that others collide with in place of a body's upright one. Zero radius: none.
 inline constexpr std::string_view kBodyFrom = "body_from";
 inline constexpr std::string_view kBodyTo = "body_to";
 inline constexpr std::string_view kBodyRadius = "body_radius";

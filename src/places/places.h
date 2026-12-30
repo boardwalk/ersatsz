@@ -150,7 +150,6 @@ private:
 struct Player {
     sim::CharacterId number;
     std::string name;
-    world::Position start;
     Trail trail;
 };
 

@@ -27,6 +27,7 @@
 #include "record/cbor.h"
 #include "record/fields.h"
 #include "record/struct_cbor.h"
+#include "record/variant.h"
 #include "script_checks.h"
 #include "session/lag.h"
 #include "session/link.h"
@@ -242,8 +243,7 @@ void check_shared_level() {
             session::Input{.seat = {1}, .input = walk_west_and_use(tick), .tick = {}});
         host.run_tick();
     }
-    static_cast<void>(send_request(
-        host, game::MoveCharacter{.seat = {2}, .feet = simulation.get_body(stander).feet}));
+    static_cast<void>(send_request(host, game::Leave{.seat = {2}}));
     host.run_tick();
     host.run_tick();
     expect(is_ball_held_by(simulation, taker) && !is_ball_on_ground(simulation),
@@ -562,11 +562,12 @@ void check_messages_as_bytes() {
     if (far.welcomes.empty()) {
         return;
     }
-    asks.emplace_back(game::SetMode{.seat = {1}, .mode = sim::kFlying, .on = true});
+    far.run_both(host, {{{1}, sim::make_input({"toggle_flying"})}});
     for (int tick = 0; tick < 30; ++tick) {
         far.run_both(host, {{{1}, sim::make_input({sim::kJumpControl})}});
     }
-    asks.emplace_back(game::MoveCharacter{.seat = {1}, .feet = far.welcomes.front().start});
+    asks.emplace_back(
+        hostcheck::make_move(host, {1}, far.welcomes.front().character, far.welcomes.front().feet));
     for (int tick = 0; tick < 30; ++tick) {
         far.run_both(host, {{{1}, sim::make_push_input(1.0F, 0.0F)}});
     }
@@ -611,8 +612,13 @@ void check_flying() {
     const world::Position from = simulation.get_body(walker).feet;
     // This is 1.2 m east of the walker, who walks east through it.
     const world::Position stood = simulation.get_body(flier).feet;
-    static_cast<void>(
-        send_request(host, game::SetMode{.seat = {2}, .mode = sim::kFlying, .on = true}));
+    const auto toggle_flying = [&] {
+        host.get_link()->to_host.emplace_back(
+            session::Input{.seat = {2}, .input = sim::make_input({"toggle_flying"}), .tick = {}});
+        host.run_tick();
+        host.get_link()->to_host.emplace_back(session::Input{.seat = {2}, .input = {}, .tick = {}});
+    };
+    toggle_flying();
     for (int tick = 0; tick < 60; ++tick) {
         host.get_link()->to_host.emplace_back(
             session::Input{.seat = {1}, .input = sim::make_push_input(1.0F, 0.0F), .tick = {}});
@@ -630,21 +636,13 @@ void check_flying() {
     // Flying is 20 m a second (checks/small_game/kinds/character.luau).
     expect(std::abs(risen - 20.0F) < 0.5F && follower.is_in_step(host),
            "a flying character rises at the flying speed, and the follower matches");
-    static_cast<void>(
-        send_request(host, game::SetMode{.seat = {2}, .mode = sim::kFlying, .on = false}));
+    toggle_flying();
     for (int tick = 0; tick < 240; ++tick) {
         host.run_tick();
     }
     expect(std::abs(world::get_offset(stood, simulation.get_body(flier).feet).y) < 0.1F &&
                follower.is_in_step(host),
            "a character that stops flying falls to the ground");
-    const world::Position down = world::add_offset(stood, {0.0F, 0.0F, 3.0F});
-    static_cast<void>(send_request(host, game::MoveCharacter{.seat = {2}, .feet = down}));
-    expect(measure_distance(simulation.get_body(flier).feet, down) < 0.01F,
-           "a character can be moved to any place");
-    host.run_tick();
-    expect(follower.is_in_step(host) && follower.ticks == 361,
-           "the follower has the moved character in the same place");
 }
 
 void check_level() {
@@ -707,8 +705,15 @@ void check_level() {
     // Requests that only a broken client would make.
     const sim::CharacterId back = host.get_simulation().get_characters().front();
     const world::Position stands = host.get_simulation().get_body(back).feet;
-    world::Position nowhere = stands;
-    nowhere.offset.x = std::numeric_limits<float>::quiet_NaN();
+    const auto go_nowhere = [&](game::Seat seat) {
+        const world::Vec3 nowhere(std::numeric_limits<float>::quiet_NaN(), 0.0F, 0.0F);
+        const game::AskCharacter asked{
+            .seat = seat,
+            .name = "go",
+            .values = {{"offset", nowhere}},
+        };
+        static_cast<void>(send_request(host, asked));
+    };
     const std::size_t before = host.count_players();
     const sim::CharacterId highest{~std::uint64_t{0}};
     expect(send_request(host, game::Join{.seat = {7}, .character = highest, .name = {}})
@@ -718,10 +723,10 @@ void check_level() {
                        .refused.size() == 1 &&
                host.count_players() == before,
            "a character number that is not saved is refused");
-    static_cast<void>(send_request(host, game::MoveCharacter{.seat = {1}, .feet = nowhere}));
-    static_cast<void>(send_request(host, game::MoveCharacter{.seat = {2}, .feet = nowhere}));
+    go_nowhere({1});
+    go_nowhere({2});
     expect(measure_distance(stands, host.get_simulation().get_body(back).feet) < 0.001F,
-           "a character with an impossible position is not placed there");
+           "a character does not get a request with an impossible offset");
     host.run_tick();
     expect(early.is_in_step(host) && late.is_in_step(host) && early.ticks == 151 &&
                late.ticks == 61,
@@ -770,6 +775,16 @@ Answered ask(session::Server& host, session::Link& link, std::vector<session::Cl
         }
     }
     return all;
+}
+
+// Presses the button that makes the small game's character of seat 1 fly.
+bool can_fly(session::Server& host, session::Link& link, sim::CharacterId who) {
+    link.to_host.emplace_back(
+        session::Input{.seat = {1}, .input = sim::make_input({"toggle_flying"}), .tick = {}});
+    host.run_tick();
+    const auto* flying =
+        std::get_if<bool>(host.get_simulation().get_objects().get_value(who, "flying"));
+    return flying != nullptr && *flying;
 }
 
 // Opens a world twice, with nothing saved in between.
@@ -917,10 +932,7 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
                    gone.listed->empty() && gone.refused == 1,
                "a seat that leaves before playing is logged out too");
         const sim::CharacterId who = joined.welcomes.front().character;
-        static_cast<void>(
-            ask(host, *one, {game::SetMode{.seat = {1}, .mode = sim::kFlying, .on = true}}));
-        expect(host.get_simulation().get_body(who).modes == 0,
-               "an account without permission cannot fly");
+        expect(!can_fly(host, *one, who), "an account without permission cannot fly");
         // The host's own player also logs in, and is no admin either.
         const Answered own =
             ask(host, *host.get_link(),
@@ -928,10 +940,9 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
                     game::Join{.seat = {1}, .character = {}, .name = "Cat"},
                     game::Login{.seat = {1}, .name = "cat", .proof = {3}, .create = true},
                     game::Join{.seat = {1}, .character = {}, .name = "Cat"},
-                    game::SetMode{.seat = {1}, .mode = sim::kFlying, .on = true},
                 });
         expect(own.refused == 1 && own.logged_in && own.welcomes.size() == 1 &&
-                   host.get_simulation().get_body(own.welcomes.front().character).modes == 0,
+                   !can_fly(host, *host.get_link(), own.welcomes.front().character),
                "a player on the host itself logs in too, and cannot fly without permission");
         host.run_tick();
     }
@@ -959,8 +970,7 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
         host, *link,
         {game::Login{.seat = {1}, .name = "ann", .proof = ann}, game::ListCharacters{.seat = {1}}});
     expect(denied.denied == 1 && !denied.logged_in && back.logged_in && back.listed &&
-               back.listed->size() == 1 && back.listed->front().number == anns &&
-               back.logged_in->flags == std::vector<std::string>{"admin"},
+               back.listed->size() == 1 && back.listed->front().number == anns,
            "logging in again needs the right password");
     const Answered damaged =
         ask(host, *host.get_link(), {game::Login{.seat = {4}, .name = "dora", .proof = wrong}});
@@ -973,10 +983,16 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
         return;
     }
     const sim::CharacterId who = joined.welcomes.front().character;
-    static_cast<void>(
-        ask(host, *link, {game::SetMode{.seat = {1}, .mode = sim::kFlying, .on = true}}));
-    expect(host.get_simulation().get_body(who).modes == sim::kFlying,
-           "an account with permission can fly");
+    expect(can_fly(host, *link, who), "an account with permission can fly");
+    const game::AdminCommand unmake = game::RemoveFlag{.account = "ann", .flag = "admin"};
+    link->to_host.emplace_back(game::Command{
+        .seat = {1},
+        .number = 1,
+        .value = record::make_variant_value(unmake),
+    });
+    host.receive_messages();
+    expect(host.get_simulation().get_objects().get_value(who, sim::kAccountFlags) == nullptr,
+           "a character knows at once that its account has lost a flag");
     // After two wrong proofs, every attempt on the account must wait a second,
     // from any connection.
     const std::shared_ptr<session::Link> guesser = host.connect();
@@ -1338,7 +1354,7 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
         }
     };
     const auto put = [&](const world::Position& feet) {
-        theirs.link->to_host.emplace_back(game::MoveCharacter{.seat = {1}, .feet = feet});
+        theirs.link->to_host.emplace_back(hostcheck::make_move(host, {1}, two, feet));
         ticks(2);
     };
     ticks(30);
@@ -1385,12 +1401,11 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
     put(world::add_offset(far_east, {0.0F, 0.0F, 6.0F}));
     expect(mine.is_in_step(host) && theirs.apply_messages(host),
            "a character that moves from one part to another is in the new part");
-    static_cast<void>(send_request(host, game::MoveCharacter{
-                                             .seat = {1},
-                                             .feet = world::add_offset(start, {4.0F, 0.0F, 0.0F}),
-                                         }));
+    static_cast<void>(send_request(
+        host, hostcheck::make_move(host, {1}, one, world::add_offset(start, {4.0F, 0.0F, 0.0F}))));
     ticks(120, sim::make_push_input(1.0F, 0.0F));
-    expect(host.get_simulation().count_travels(one) == 1 &&
+    // Once to go there, and once through the portal.
+    expect(host.get_simulation().count_travels(one) == 2 &&
                measure_distance(host.get_simulation().get_body(one).feet,
                                 host.get_simulation().get_body(two).feet) < 100.0F,
            "the player goes in at one portal and comes out at the other");

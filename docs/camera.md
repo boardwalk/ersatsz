@@ -33,7 +33,7 @@ Its connection to the game (`camera.cpp`), where only the ideas were taken:
 | Mouse look with an exact angle for each pixel | Yes |
 | Right stick with speed, curve, dead zone and inversion, and 0.6 of the speed up and down | Yes |
 | A reset that swings the camera behind the player, at the starting distance and pitch | Yes |
-| Cuts, where the camera jumps instead of moving | Yes, for our own cases: the start, a character that is put somewhere else, the start and end of flying, and `--camera`. Going through a portal is not a cut. |
+| Cuts, where the camera jumps instead of moving | Yes, for our own cases: the start, a character that is put somewhere else, and `--camera`. Going through a portal is not a cut. |
 | Speed averaged over half a second | No. It hid the steps of bzr's animations. We use the simulation's speed. |
 | Detecting a turn on the spot from the direction that the player faces | Yes |
 | Wall sweeps by cell, the classic camera, first person, looking down, the map, the radar, the game's camera keys | No |

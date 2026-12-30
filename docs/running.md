@@ -107,7 +107,6 @@ All of these can be changed under Controls in the menu, or in `bindings.luau`.
 | Inventory | I | d-pad down |
 | Map | M | d-pad up |
 | Fly, or stop flying (admins) | F | top face button |
-| Return to the start (admins) | R | back button |
 | Leave, with several players | hold Backspace | hold the back button |
 | Full screen | F11 or Alt+Return | |
 | Screenshot | F12 | |

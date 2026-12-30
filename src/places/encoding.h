@@ -57,7 +57,6 @@ template <typename Fields> void describe(Fields& fields, Placement& placement) {
 template <typename Fields> void describe(Fields& fields, Player& player) {
     fields("number", player.number);
     fields("name", player.name);
-    fields("start", player.start);
     fields("seconds_played", player.trail.seconds_played);
 }
 

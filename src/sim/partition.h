@@ -189,7 +189,7 @@ public:
         return const_cast<Character&>(std::as_const(*this).get_character(id)); // NOLINT
     }
 
-    // Leaves out what only its object says: the facing and the modes.
+    // Leaves out the facing, which only its object says.
     [[nodiscard]] BodyView get_view(const Character& character) const {
         const bool is_standing = is_on_ground(character);
         return {
@@ -199,7 +199,6 @@ public:
             .on_ground = is_standing,
             .ground_up = is_standing ? convert_from_jolt(get_ground_normal(character))
                                      : world::Vec3(0.0F, 1.0F, 0.0F),
-            .modes = 0,
         };
     }
 
@@ -261,8 +260,8 @@ public:
     }
 
     // Asks the physics engine for every body it has, so that nothing can be
-    // forgotten. Flying characters are left out: nothing collides with them.
-    void collect_collisions(Collisions& found, const std::set<ObjectId>& flying) const {
+    // forgotten. Those that nothing collides with are left out.
+    void collect_collisions(Collisions& found) const {
         const std::vector<CollisionShape> before = found.shapes;
         JPH::BodyIDVector ids;
         physics_.GetBodies(ids);
@@ -285,7 +284,7 @@ public:
             }
         }
         for (const Character& character : characters_) {
-            if (flying.contains(character.id)) {
+            if (!nearby_bodies_.contains(character.id)) {
                 continue;
             }
             const bool is_reshaped = nearby_characters_.reshaped.contains(character.body->GetID());
@@ -314,6 +313,10 @@ public:
 
     void collect_motions(std::vector<CharacterMotion>& motions, const Objects& objects) const {
         for (const Character& character : characters_) {
+            const auto* radius = std::get_if<double>(objects.get_value(character.id, kBodyRadius));
+            if (radius != nullptr && *radius == 0.0) {
+                continue;
+            }
             motions.push_back({
                 .id = character.id,
                 .feet = get_feet(character),
@@ -408,8 +411,13 @@ public:
             return partition_.get_feet(get_character());
         }
         void set_position(const world::Position& position) override {
-            get_body().SetPosition(
-                convert_to_jolt(world::get_offset(partition_.origin_, position)));
+            JPH::CharacterVirtual& body = get_body();
+            body.SetPosition(convert_to_jolt(world::get_offset(partition_.origin_, position)));
+            // Finds out if it stands on something there.
+            body.RefreshContacts(
+                partition_.physics_.GetDefaultBroadPhaseLayerFilter(physics::kLayerMoving),
+                partition_.physics_.GetDefaultLayerFilter(physics::kLayerMoving), {}, {},
+                partition_.shared_.get_scratch().temp_allocator);
         }
         [[nodiscard]] world::Vec3 get_velocity() const override {
             return convert_from_jolt(get_character().body->GetLinearVelocity());

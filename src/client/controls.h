@@ -68,9 +68,6 @@ inline const bindings::Action kFlyDown(kWorldLayer, "fly_down", bindings::Kind::
 inline const bindings::Action kToggleFlying(kWorldLayer, "toggle_flying", bindings::Kind::Button,
                                             {"pad:north", "key:f"},
                                             "start or stop flying, if you are allowed to");
-inline const bindings::Action kReturnToStart(kWorldLayer, "return_to_start", bindings::Kind::Button,
-                                             {"key:r"},
-                                             "return to the start, if you are allowed to");
 inline const bindings::Action kLeave(kWorldLayer, "leave", bindings::Kind::Button,
                                      {"pad:back (hold 1)", "key:backspace (hold 1)"},
                                      "leave the game while the others keep playing");
@@ -79,9 +76,9 @@ inline const bindings::Action kToggleMap(kWorldLayer, "toggle_map", bindings::Ki
 
 // The buttons whose state goes to the simulation under the action's name,
 // besides the push of kMove. The character's script reads them.
-inline const std::array<const bindings::Action*, 12> kCharacterButtons = {
-    &kJump,  &kSprint, &kFlyDown, &kUse,   &kSlot1, &kSlot2,
-    &kSlot3, &kSlot4,  &kSlot5,   &kSlot6, &kSlot7, &kSlot8,
+inline const std::array<const bindings::Action*, 13> kCharacterButtons = {
+    &kJump,  &kSprint, &kFlyDown, &kToggleFlying, &kUse,   &kSlot1, &kSlot2,
+    &kSlot3, &kSlot4,  &kSlot5,   &kSlot6,        &kSlot7, &kSlot8,
 };
 
 // Goes before all others, but only while a window of the interface is open.

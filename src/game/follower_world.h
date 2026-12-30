@@ -65,7 +65,6 @@ private:
     [[nodiscard]] bool apply(const PlaceComing& change);
     [[nodiscard]] bool apply(const PlaceAdded& sited);
     [[nodiscard]] bool apply(const PlaceRemoved& change);
-    [[nodiscard]] bool apply(const ModesSet& change);
     [[nodiscard]] bool apply(const IdsGranted& change);
     [[nodiscard]] bool apply(const ScriptsSwitched& change);
     [[nodiscard]] bool apply(const ClockSet& change);

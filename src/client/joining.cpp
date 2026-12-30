@@ -149,7 +149,6 @@ void Joining::handle_message(const session::HostMessage& message) {
             accounts->realm, state_.connection->get_host_key().value_or(net::Key()));
         accounts_received_ = true;
     } else if (const auto* in = std::get_if<game::LoginAccepted>(&message)) {
-        account_flags_[in->seat] = in->flags;
         handle_login_answer(in->seat, nullptr);
     } else if (const auto* denied = std::get_if<game::LoginDenied>(&message)) {
         handle_login_answer(denied->seat, denied);
@@ -233,16 +232,6 @@ std::optional<Device> Joining::finish_joining(session::Seat seat) {
         joiner_.reset();
     }
     return device;
-}
-
-// The host decides. This is for not trying in vain.
-bool Joining::can_fly(session::Seat seat) const {
-    if (!accounts_.enabled) {
-        return true;
-    }
-    const auto flags = account_flags_.find(seat);
-    return flags != account_flags_.end() &&
-           std::ranges::find(flags->second, account::kAdmin) != flags->second.end();
 }
 
 const char* Joining::get_page_name(Page page) {

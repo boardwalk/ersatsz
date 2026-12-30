@@ -35,10 +35,6 @@
 
 namespace sim {
 
-// A character with this value set to true is flying: nothing collides with
-// it, and it does not count as standing.
-constexpr std::string_view kFlyingName = "flying";
-
 class Simulation::State final : public Bodies {
 public:
     State(const std::vector<world::Piece>& pieces, GroundSource ground, PlacedSource nearby,
@@ -73,20 +69,10 @@ public:
                    : nullptr;
     }
 
-    [[nodiscard]] bool is_flying(ObjectId id) const {
-        const auto* on = std::get_if<bool>(objects_.get_value(id, kFlyingName));
-        return on != nullptr && *on;
-    }
-
     [[nodiscard]] BodyView get_view(ObjectId id) const {
         BodyView view = get_partition_of(id).get_view(get_character(id));
         const auto* way = std::get_if<world::Vec3>(objects_.get_value(id, kFacing));
         view.facing = way != nullptr ? *way : world::Vec3(1.0F, 0.0F, 0.0F);
-        if (is_flying(id)) {
-            view.modes = kFlying;
-            view.on_ground = false;
-            view.ground_up = {0.0F, 1.0F, 0.0F};
-        }
         return view;
     }
 
@@ -134,10 +120,6 @@ public:
         update_partitions();
         update_surroundings();
         return objects_.take_character(id);
-    }
-
-    void set_modes(ObjectId id, std::uint8_t modes) {
-        objects_.set_object_value(id, kFlyingName, (modes & kFlying) != 0 ? Value(true) : Value());
     }
 
     // Each player's controls in this tick, and those held in the one before.
@@ -217,15 +199,9 @@ public:
     }
 
     [[nodiscard]] Collisions get_collisions() const {
-        std::set<ObjectId> flying;
-        for (const auto& [id, column] : column_of_character_) {
-            if (is_flying(id)) {
-                flying.insert(id);
-            }
-        }
         Collisions found;
         for (const auto& [column, partition] : partitions_) {
-            partition->collect_collisions(found, flying);
+            partition->collect_collisions(found);
         }
         return found;
     }
@@ -432,7 +408,6 @@ private:
         for (const auto& [column, partition] : partitions_) {
             partition->collect_motions(motions, objects_);
         }
-        std::erase_if(motions, [&](const CharacterMotion& each) { return is_flying(each.id); });
         for (const CharacterMotion& each : motions) {
             motions_over[get_column(each.feet)].push_back(&each);
         }
@@ -625,10 +600,6 @@ void Simulation::add_character(CharacterObjects added) {
 
 CharacterObjects Simulation::remove_character(CharacterId id) {
     return state_->remove_character(id);
-}
-
-void Simulation::set_modes(CharacterId id, std::uint8_t modes) {
-    state_->set_modes(id, modes);
 }
 
 const std::vector<world::Portal>& Simulation::get_portals_near(ObjectId id) const {

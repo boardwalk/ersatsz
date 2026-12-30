@@ -462,10 +462,7 @@ private:
         // Keep the seats sorted, since that is the order of the panes.
         const auto after = std::ranges::find_if(
             seats_, [&](const auto& each) { return each->get_seat() > welcome.seat; });
-        Seat& joined = **seats_.insert(
-            after, std::make_unique<Seat>(state_, welcome, [this, seat = welcome.seat] {
-                return joining_.can_fly(seat);
-            }));
+        Seat& joined = **seats_.insert(after, std::make_unique<Seat>(state_, welcome));
         joined.set_device(device);
         update_seats();
     }

@@ -161,6 +161,9 @@ private:
     [[nodiscard]] bool has_permission(session::ClientId client, Seat seat,
                                       std::string_view flag) const;
     void save_account(const account::Account& account);
+    // For the script of the character. Without accounts, everyone is an admin.
+    void set_account_flags(sim::CharacterObjects& character, session::ClientId client,
+                           Seat seat) const;
     // Makes others wait after repeated wrong proofs, but not the host's own player.
     void limit_logins(const std::string& name);
     using CommandResult = std::expected<record::Value, std::string>;
@@ -168,8 +171,6 @@ private:
     void handle(session::ClientId client, const ListCharacters& list);
     void handle(session::ClientId client, const Join& request);
     void handle(session::ClientId client, const Leave& leave);
-    void handle(session::ClientId client, const SetMode& set);
-    void handle(session::ClientId client, const MoveCharacter& move);
     void handle(session::ClientId client, const AskCharacter& ask);
     void handle(session::ClientId client, const Login& login);
     void handle(session::ClientId client, const Command& message);
@@ -218,10 +219,9 @@ private:
     void report_change(Change change, std::optional<std::vector<PartId>> touched);
     void add_character(sim::CharacterObjects added);
     [[nodiscard]] sim::CharacterObjects remove_character(sim::CharacterId id);
-    void set_modes(sim::CharacterId id, std::uint8_t modes);
     void send_to_partition(PartitionMessage message);
     void send_all_to_partitions(std::vector<PartitionMessage> messages);
-    void choose_start(places::Player& player);
+    [[nodiscard]] world::Position choose_start(sim::CharacterId number);
     [[nodiscard]] world::Position find_free_beside(sim::CharacterId player) const;
     void remove_player(session::ClientId client, Seat seat);
     [[nodiscard]] world::Position get_feet(const ActivePlayer& active) const;

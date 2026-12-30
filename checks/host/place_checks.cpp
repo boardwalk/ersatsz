@@ -176,7 +176,8 @@ Placements check_player_progress(const std::shared_ptr<const land::MapLand>& map
         told(receive_all(host));
     };
     const auto put = [&](const world::Position& feet) {
-        told(send_request(host, game::MoveCharacter{.seat = {1}, .feet = feet}));
+        const sim::CharacterId who = host.get_simulation().get_characters().front();
+        told(send_request(host, make_move(host, {1}, who, feet)));
         ticks(3);
     };
     if (log_in(host, {1}, "ann")) {
@@ -276,7 +277,7 @@ void check_place_range(const std::shared_ptr<const land::MapLand>& map) {
         return std::hypot(east, south) / world::kCellsPerMetre;
     };
     const auto put = [&](const world::Position& feet) {
-        told(send_request(host, game::MoveCharacter{.seat = {1}, .feet = feet}));
+        told(send_request(host, make_move(host, {1}, who, feet)));
         for (int tick = 0; tick < 3; ++tick) {
             host.run_tick();
         }

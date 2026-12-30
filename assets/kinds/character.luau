@@ -16,6 +16,8 @@ local visits = require("@game/kinds/shared/visits")
 type Character = movement.Moving & melee_attack.Attacking & ranged_attack.Attacking & health.Living & visits.Visiting & {
     -- The name that its player gave it. The host sets it. Without accounts, there is none.
     name: string?,
+    -- The flags of that player's account, separated by commas. The host sets these too.
+    account_flags: string?,
     -- The object that `use` would use now, for the client to show.
     usable: types.Object?,
     -- The world time when health comes back, while some is missing.
@@ -363,6 +365,24 @@ end
 
 local COLOR = vector.create(0.22, 0.72, 0.30)
 
+local function is_admin(self: Self): boolean
+    local flags = self.account_flags
+    return flags ~= nil and table.find(string.split(flags, ","), "admin") ~= nil
+end
+
+-- Only admins can fly. Nothing bumps into them or hits them meanwhile.
+local function update_flying(self: Self, sim: types.Sim)
+    local wants = self.flying == true
+    if sim:is_pressed(self, "toggle_flying") then
+        wants = not wants
+    end
+    local flies = if wants and is_admin(self) then true else nil
+    if self.flying ~= flies then
+        self.flying = flies
+        self.body_radius = if flies then 0 else nil
+    end
+end
+
 local character: types.Kind<Character> = {
     -- Choices that the player makes in a panel.
     requests = {
@@ -394,6 +414,7 @@ local character: types.Kind<Character> = {
         if faced and sim:is_pressed(self, "use") then
             sim:use(faced)
         end
+        update_flying(self, sim)
         local was_resting = self.steer_way == nil
         local push = get_push(self, sim)
         movement.step(self, sim, {

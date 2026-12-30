@@ -3,13 +3,11 @@
 #include "admin.h"
 #include "common/check.h"
 #include "common/scripts.h"
-#include "game/commands.h"
 #include "game/host.h"
 #include "game/messages.h"
 #include "heard.h"
 #include "record/fields.h"
 #include "record/struct_cbor.h"
-#include "record/variant.h"
 #include "session/link.h"
 #include "session/server.h"
 #include "store/store.h"
@@ -53,8 +51,8 @@ std::vector<std::string> read_logins(session::Link& link) {
         const session::HostMessage& each = link.to_client.front();
         if (const auto* denied = std::get_if<game::LoginDenied>(&each)) {
             told.push_back(denied->reason);
-        } else if (const auto* accepted = std::get_if<game::LoginAccepted>(&each)) {
-            told.push_back(accepted->flags.empty() ? "in" : "in as " + accepted->flags.front());
+        } else if (std::holds_alternative<game::LoginAccepted>(each)) {
+            told.emplace_back("in");
         }
     }
     return told;
@@ -69,15 +67,6 @@ void check_logins(session::Server& host) {
         return read_logins(link);
     };
     expect(log_in(*bob, "bob", {1, 2, 3}) == std::vector<std::string>{"in"}, "a client logs in");
-    host.get_link()->to_host.emplace_back(game::Command{
-        .seat = {1},
-        .number = 1,
-        .value = record::make_variant_value(
-            game::AdminCommand(game::SetFlag{.account = "bob", .flag = "admin"})),
-    });
-    host.receive_messages();
-    expect(read_logins(*bob) == std::vector<std::string>{"in as admin"},
-           "a client that is logged in is told when the flags of its account change");
     const std::shared_ptr<session::Link> stranger = host.connect();
     for (const char* name : {"one", "two", "three", "four", "five"}) {
         static_cast<void>(log_in(*stranger, name, {4}));

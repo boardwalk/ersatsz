@@ -33,21 +33,10 @@ template <typename Fields> void describe(Fields& fields, Leave& leave) {
     fields("seat", leave.seat);
 }
 
-template <typename Fields> void describe(Fields& fields, SetMode& mode) {
-    fields("seat", mode.seat);
-    fields("mode", mode.mode);
-    fields("on", mode.on);
-}
-
 template <typename Fields> void describe(Fields& fields, AskCharacter& ask) {
     fields("seat", ask.seat);
     fields("name", ask.name);
     fields("values", ask.values);
-}
-
-template <typename Fields> void describe(Fields& fields, MoveCharacter& move) {
-    fields("seat", move.seat);
-    fields("feet", move.feet);
 }
 
 template <typename Fields> void describe(Fields& fields, Recipe& recipe) {
@@ -72,7 +61,6 @@ template <typename Fields> void describe(Fields& fields, Welcome& welcome) {
     fields("number", welcome.number);
     fields("name", welcome.name);
     fields("character", welcome.character);
-    fields("start", welcome.start);
     fields("feet", welcome.feet);
 }
 
@@ -100,7 +88,6 @@ template <typename Fields> void describe(Fields& fields, LoginDenied& denied) {
 template <typename Fields> void describe(Fields& fields, LoginAccepted& accepted) {
     fields("seat", accepted.seat);
     fields("name", accepted.name);
-    fields("flags", accepted.flags);
 }
 
 template <typename Fields> void describe(Fields& fields, AccountsInfo& accounts) {
@@ -144,11 +131,6 @@ template <typename Fields> void describe(Fields& fields, RequestMade& request) {
     fields("character", request.character);
     fields("name", request.name);
     fields("values", request.values);
-}
-
-template <typename Fields> void describe(Fields& fields, ModesSet& set) {
-    fields("character", set.character);
-    fields("modes", set.modes);
 }
 
 template <typename Fields> void describe(Fields& fields, PlaceShown& shown) {

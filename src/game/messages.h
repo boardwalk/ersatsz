@@ -47,21 +47,6 @@ struct Leave {
     Seat seat;
 };
 
-// Turns a mode such as sim::kFlying on or off. The host may ignore it.
-struct SetMode {
-    static constexpr std::string_view kName = "set_mode";
-    Seat seat;
-    std::uint8_t mode = 0;
-    bool on = false;
-};
-
-// The host may ignore this too.
-struct MoveCharacter {
-    static constexpr std::string_view kName = "move_character";
-    Seat seat;
-    world::Position feet;
-};
-
 // A choice that a player made in a panel, such as "use" or "drop" with an
 // `object`. The host ignores it unless the character's script declares it.
 struct AskCharacter {
@@ -118,12 +103,10 @@ struct AccountsInfo {
     account::Realm realm{};
 };
 
-// `flags` are the account's special permissions.
 struct LoginAccepted {
     static constexpr std::string_view kName = "login_accepted";
     Seat seat;
     std::string name;
-    std::vector<std::string> flags;
 };
 struct LoginDenied {
     static constexpr std::string_view kName = "login_denied";
@@ -166,7 +149,6 @@ struct Welcome {
     sim::CharacterId number;
     std::string name;
     Entity character;
-    world::Position start;
     world::Position feet;
 };
 

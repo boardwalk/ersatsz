@@ -67,7 +67,6 @@ public:
     [[nodiscard]] bool is_expected(session::Seat seat) const;
     // Call when the host has let the player in. Returns their device.
     std::optional<bindings::Device> finish_joining(session::Seat seat);
-    [[nodiscard]] bool can_fly(session::Seat seat) const;
 
 private:
     // The pages of the join window (interface::Joining).
@@ -145,7 +144,6 @@ private:
     // The realm is mixed with the host's key (account::make_client_realm).
     game::AccountsInfo accounts_;
     bool accounts_received_ = false;
-    std::map<session::Seat, std::vector<std::string>> account_flags_;
     std::optional<Joiner> joiner_;
     // Work that was cancelled but has not finished.
     std::vector<work::Task<account::Proof>> abandoned_proofs_;

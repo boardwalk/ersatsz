@@ -53,6 +53,18 @@ bool Host::has_permission(session::ClientId client, Seat seat, std::string_view 
     return account && account->has_flag(flag);
 }
 
+void Host::set_account_flags(sim::CharacterObjects& character, session::ClientId client,
+                             Seat seat) const {
+    std::string flags(has_accounts() ? "" : account::kAdmin);
+    if (const std::optional<account::Account> account = get_account(client, seat)) {
+        for (const std::string& flag : account->flags) {
+            flags += (flags.empty() ? "" : ",") + flag;
+        }
+    }
+    sim::set_value(character.character.values, sim::kAccountFlags,
+                   flags.empty() ? sim::Value() : sim::Value(std::move(flags)));
+}
+
 void Host::limit_logins(const std::string& name) {
     constexpr double kFirstWait = 1.0; // seconds
     constexpr double kLongestWait = 60.0;
@@ -140,7 +152,6 @@ void Host::handle(session::ClientId client, const Login& login) {
     server_->send(client, LoginAccepted{
                               .seat = login.seat,
                               .name = account.name,
-                              .flags = account.flags,
                           });
     info.accounts[login.seat] = account.name;
 }

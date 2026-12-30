@@ -118,14 +118,8 @@ struct ClockSet {
     double time = 0.0;
 };
 
-// Replaces all of the character's modes.
-struct ModesSet {
-    static constexpr std::string_view kName = "modes_set";
-    sim::CharacterId character;
-    std::uint8_t modes = 0;
-};
-using Change = std::variant<CharacterAdded, CharacterRemoved, ContentsAdded, PartitionMessage,
-                            RequestMade, PlaceComing, PlaceAdded, PlaceRemoved, ModesSet,
-                            IdsGranted, ScriptsSwitched, ClockSet>;
+using Change =
+    std::variant<CharacterAdded, CharacterRemoved, ContentsAdded, PartitionMessage, RequestMade,
+                 PlaceComing, PlaceAdded, PlaceRemoved, IdsGranted, ScriptsSwitched, ClockSet>;
 
 } // namespace game

@@ -39,7 +39,9 @@ Account names have 3 to 24 letters, digits, hyphens and underscores, and are sav
 
 ## Flags
 
-An account can have flags, which are words that allow it to do more. `admin` allows everything, such as flying, going back to the start and sending [commands](commands.md). `accounts` only allows creating accounts and setting passwords, but not the password of an account that has a flag. It is for a service that makes accounts for players. Nobody has a flag unless it is given to them, and playing on the host itself makes no difference.
+An account can have flags, which are words that allow it to do more. `admin` allows everything, such as flying and sending [commands](commands.md). `accounts` only allows creating accounts and setting passwords, but not the password of an account that has a flag. It is for a service that makes accounts for players. Nobody has a flag unless it is given to them, and playing on the host itself makes no difference.
+
+The host puts the flags of an account on its characters, as the value `account_flags`, when they join and whenever the flags change. So a script decides what a flag allows: flying is a few lines in `assets/kinds/character.luau`, and the engine knows nothing about it. Everyone can see the flags of a character. A world that keeps no accounts gives everyone `admin`.
 
 ## Changing accounts
 

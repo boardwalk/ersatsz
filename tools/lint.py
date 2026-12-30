@@ -167,7 +167,6 @@ LINE_CEILINGS = {
     "checks/host/main.cpp": 1500,
     "build.py": 1150,
     "assets/interface/ui.luau": 1650,
-    "src/game/host.cpp": 1030,
     "src/client/seat.cpp": 1040,
     "src/land/map_land.cpp": 1150,
 }

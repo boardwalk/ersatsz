@@ -226,11 +226,10 @@ enum class Goes : std::uint8_t { Out, Inside, Aside, Under };
 constexpr float kUnder = 10.0F;
 constexpr world::Vec3 kAside(4.0F, 0.0F, -3.0F);
 
-// A visit can end with steps like this: go somewhere, or press a control.
+// A visit can end with steps like this: remember a position, or press a control.
 struct Step {
-    std::optional<Goes> goes;
+    std::optional<Goes> binds;
     const char* pressed = nullptr;
-    std::optional<bool> flies;
 };
 
 world::Position get_destination(Goes goes, const world::Land& land,
@@ -263,15 +262,10 @@ world::Vec3 measure_from_inside(const session::Server& host, const world::Land& 
 void run_steps(session::Server& host, const world::Land& land, const places::Placement& placement,
                const std::vector<Step>& steps) {
     for (const Step& step : steps) {
-        if (step.flies) {
+        if (step.binds) {
             host.get_link()->to_host.emplace_back(
-                game::SetMode{.seat = {1}, .mode = sim::kFlying, .on = *step.flies});
-        }
-        if (step.goes) {
-            host.get_link()->to_host.emplace_back(game::MoveCharacter{
-                .seat = {1},
-                .feet = get_destination(*step.goes, land, placement),
-            });
+                make_move(host, {1}, host.get_simulation().get_characters().front(),
+                          get_destination(*step.binds, land, placement), "bind"));
         }
         for (int tick = 0; tick < 30; ++tick) {
             const bool is_pressing = step.pressed != nullptr && tick < 2;
@@ -331,8 +325,9 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
         }
     }
     const world::Vec3 from_inside = measure_from_inside(host, land, first);
-    host.get_link()->to_host.emplace_back(
-        game::MoveCharacter{.seat = {1}, .feet = get_destination(goes, land, first)});
+    host.get_link()->to_host.emplace_back(make_move(host, {1},
+                                                    host.get_simulation().get_characters().front(),
+                                                    get_destination(goes, land, first)));
     run(60);
     for (const script::SharedScripts& each : {reloaded, repaired}) {
         if (!each) {
@@ -440,29 +435,17 @@ void check_coming_back(const std::shared_ptr<const land::MapLand>& map,
                narrow.in_step,
            "whoever is in rock after a place changed is put at the nearest free spot");
 
-    // The character flies under the land, remembers that spot, and later goes back to it
-    // on foot. Nothing there would hold it, and the physics engine cannot help.
-    const std::vector<Step> remember = {
-        {.goes = Goes::Under, .pressed = nullptr, .flies = true},
-        {.goes = {}, .pressed = "bind", .flies = {}},
-        {.goes = Goes::Out, .pressed = nullptr, .flies = false},
-    };
-    const Visit flown = make_visit(map, keep, 5, make_scripts(42, 8), Goes::Out, nullptr, remember);
+    // The character remembers a spot under the land, and later goes back to it. Nothing
+    // there would hold it, and the physics engine cannot help.
+    const Visit bound = make_visit(map, keep, 5, make_scripts(42, 8), Goes::Out, nullptr,
+                                   {{.binds = Goes::Under, .pressed = nullptr}});
     const Visit back = make_visit(map, keep, 5, make_scripts(42, 8), Goes::Out, nullptr,
-                                  {{.goes = {}, .pressed = "fly_down", .flies = {}}});
-    const float risen = back.ends_from_inside.y - (flown.ends_from_inside.y - kUnder);
-    expect(risen > 2.0F && get_length(back.ends_from_inside - flown.ends_from_inside) < 15.0F &&
+                                  {{.binds = {}, .pressed = "fly_down"}});
+    const float risen = back.ends_from_inside.y - (bound.ends_from_inside.y - kUnder);
+    expect(risen > 2.0F && get_length(back.ends_from_inside - bound.ends_from_inside) < 15.0F &&
                back.in_step,
            "whoever goes back to a position under the land, where there is no room, arrives "
            "at the nearest free spot");
-    const Visit landed = make_visit(map, keep, 5, make_scripts(42, 8), Goes::Out, nullptr,
-                                    {
-                                        {.goes = Goes::Under, .pressed = nullptr, .flies = true},
-                                        {.goes = {}, .pressed = nullptr, .flies = false},
-                                    });
-    expect(landed.ends_from_inside.y - (flown.ends_from_inside.y - kUnder) > 2.0F && landed.in_step,
-           "whoever stops flying under the land is put at the nearest free spot");
-
     // Scripts that cannot make the place at all, and then the old ones again.
     script::Scripts broken = *make_scripts(42, 8);
     std::string& hall = broken.at("dungeon/hall");
@@ -471,7 +454,7 @@ void check_coming_back(const std::shared_ptr<const land::MapLand>& map,
     const Visit repaired = make_visit(map, keep, 5, make_scripts(42, 8), Goes::Out,
                                       std::make_shared<const script::Scripts>(std::move(broken)),
                                       {}, make_scripts(42, 8));
-    expect(repaired.seen == landed.seen && !repaired.seen.empty() && repaired.in_step,
+    expect(repaired.seen == back.seen && !repaired.seen.empty() && repaired.in_step,
            "a place that some scripts could not make is there again with better ones");
 }
 

@@ -436,7 +436,7 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
                                                                         placed->placement)
                                                .outside.holes);
         } else if (const game::Welcome* welcome = std::get_if<game::Welcome>(&told)) {
-            level.start = welcome->start;
+            level.start = welcome->feet;
         }
     }
     if (!check_land_surface(*level.land)) {

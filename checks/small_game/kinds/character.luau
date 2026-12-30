@@ -11,6 +11,8 @@ type Character = {
     start: types.Position?,
     falls: number?,
     flying: boolean?,
+    body_radius: number?,
+    account_flags: string?,
 }
 type Self = types.Self<Character>
 
@@ -96,30 +98,38 @@ local function drop(self: Self, sim: types.Sim, held: types.Object?)
 end
 
 local character: types.Kind<Character> = {
-    requests = { drop = { object = "object" } },
+    -- `go` moves it by an offset, and `bind` makes the position there the one that it goes
+    -- back to. Both are for checks that need a character somewhere.
+    requests = { drop = { object = "object" }, go = { offset = "vector" }, bind = { offset = "vector" } },
     step = function(self, sim)
         if not sim:has_body(self) then
             return
         end
-        -- `bind` makes this the position that it goes back to.
-        local start: types.Position? = self.start
-        if not start or sim:is_pressed(self, "bind") then
-            start = sim:get_position(self)
-            self.start = start
-        end
+        local position = sim:get_position(self)
+        self.start = self.start or position
         -- Holds a value for each tower that it has entered.
         for _, message in sim:get_messages(self) do
             local values: any = self
             values[`{message.what} {message.from}`] = true
         end
         for _, request in sim:get_requests(self) do
-            drop(self, sim, request.object)
+            if request.what == "drop" then
+                drop(self, sim, request.object)
+            elseif request.what == "go" and position then
+                sim:travel(self, sim:add_offset(position, request.offset))
+            elseif request.what == "bind" and position then
+                self.start = sim:add_offset(position, request.offset)
+            end
         end
         local usable = find_usable(self, sim)
         if usable and sim:is_pressed(self, "use") then
             sim:use(usable)
         end
         local push = get_push(self, sim)
+        if sim:is_pressed(self, "toggle_flying") and self.account_flags == "admin" then
+            self.flying = not self.flying
+            self.body_radius = if self.flying then 0 else nil
+        end
         if self.flying then
             fly(self, sim, push)
             return
@@ -130,8 +140,8 @@ local character: types.Kind<Character> = {
         if has_fallen then
             self.falls = (self.falls or 0) + 1
         end
-        if start and (has_fallen or sim:is_pressed(self, "fly_down")) then
-            sim:travel(self, start)
+        if self.start and (has_fallen or sim:is_pressed(self, "fly_down")) then
+            sim:travel(self, self.start)
         end
     end,
     get_look = function()
