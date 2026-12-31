@@ -40,6 +40,7 @@ type Character = movement.Moving & melee_attack.Attacking & ranged_attack.Attack
     steer_way: number?,
     steer_turned: number?,
     steer_angle: number?,
+    -- A sprint goes on by itself, until the player takes the stick again.
     sprinting: boolean?,
     -- The world time when the stick came to rest, while it still sprints.
     sprint_rests_at: number?,
@@ -55,6 +56,9 @@ local STEER_AGAIN = math.rad(25)
 -- A stick that is flicked round is at rest for a moment, which does not end a
 -- sprint.
 local SPRINT_REST = 0.13 -- seconds
+-- In a sprint that goes on by itself, a stick pushed less than this counts as at rest. A
+-- released one can swing past its middle.
+local STICK_TAKEN = 0.5
 
 -- An attack still starts if its button was pressed this long before the last one ended.
 local EARLY_ATTACK = 0.15 -- seconds
@@ -134,11 +138,35 @@ local function forget_steering(self: Self)
     end
 end
 
+local function make_push(heading: number): vector
+    return vector.create(-math.sin(heading), 0, -math.cos(heading))
+end
+
+-- Returns the push of a sprint that goes on by itself: the way the character went when the
+-- stick was released, turned by the player's own turning of the camera since then.
+local function get_push_onward(self: Self, sim: types.Sim): vector
+    local yaw, _, turned = get_camera_angles(self, sim)
+    local way = self.steer_way or 0
+    if self.steer_angle then
+        way = math.atan2(-self.forward.x, -self.forward.z)
+        self.steer_angle = nil
+    elseif yaw ~= 0 or turned ~= 0 then
+        way = wrap_angle(way + turned - (self.steer_turned or 0))
+    else
+        -- With the map open, no camera is sent.
+        turned = self.steer_turned or 0
+    end
+    if self.steer_way ~= way or self.steer_turned ~= turned then
+        self.steer_way = way
+        self.steer_turned = turned
+    end
+    return make_push(way)
+end
+
 -- Turns the stick into a push along the ground: east and south. The camera's
 -- yaw says which way is forward. Without a camera, it is north.
-local function get_push(self: Self, sim: types.Sim): vector
-    local stick = sim:get_control(self, "move")
-    local length = math.sqrt(stick.x * stick.x + stick.y * stick.y)
+local function get_push(self: Self, sim: types.Sim, stick: vector): vector
+    local length = vector.magnitude(stick)
     if length == 0 then
         forget_steering(self)
         return NO_PUSH
@@ -149,7 +177,7 @@ local function get_push(self: Self, sim: types.Sim): vector
     local way: number = self.steer_way or 0
     local start_turned = self.steer_turned or 0
     local start_angle = self.steer_angle or 0
-    if self.steer_way == nil or math.abs(wrap_angle(angle - start_angle)) > STEER_AGAIN then
+    if self.steer_way == nil or self.steer_angle == nil or math.abs(wrap_angle(angle - start_angle)) > STEER_AGAIN then
         way = yaw + angle
         start_turned = turned
         start_angle = angle
@@ -158,7 +186,7 @@ local function get_push(self: Self, sim: types.Sim): vector
         self.steer_angle = angle
     end
     local heading = way + (turned - start_turned) + wrap_angle(angle - start_angle)
-    return vector.create(-math.sin(heading), 0, -math.cos(heading)) * math.min(length, 1)
+    return make_push(heading) * math.min(length, 1)
 end
 
 local function set_sprint(self: Self, sprinting: boolean, rests_at: number?)
@@ -172,21 +200,31 @@ local function set_sprint(self: Self, sprinting: boolean, rests_at: number?)
     end
 end
 
--- Returns whether it sprints. The button starts and ends it, or is held when a push
--- begins. Letting go of the stick ends it too.
-local function update_sprint(self: Self, sim: types.Sim, pushing: boolean, was_resting: boolean): boolean
+-- The button starts a sprint during a push, or if it is held when one begins. The sprint
+-- goes on without the stick, and ends when that is pushed again.
+local function update_sprint(self: Self, sim: types.Sim, pushing: boolean, was_resting: boolean)
     local sprinting = self.sprinting == true
-    local rests_at: number? = nil
-    if sim:is_pressed(self, "sprint") then
-        sprinting = pushing and not sprinting
-    elseif pushing then
-        sprinting = sprinting or was_resting and sim:is_held(self, "sprint")
-    elseif sprinting then
-        rests_at = self.sprint_rests_at or sim:get_world_time()
+    local rests_at = self.sprint_rests_at
+    if not sprinting then
+        sprinting = pushing and (sim:is_pressed(self, "sprint") or was_resting and sim:is_held(self, "sprint"))
+    elseif pushing and rests_at then
         sprinting = sim:get_seconds_since(rests_at) < SPRINT_REST
     end
-    set_sprint(self, sprinting, rests_at)
-    return sprinting
+    set_sprint(self, sprinting, if pushing then nil else rests_at or sim:get_world_time())
+end
+
+-- Returns the push along the ground, and updates the sprint.
+local function steer(self: Self, sim: types.Sim): vector
+    local stick = sim:get_control(self, "move") * vector.create(1, 1, 0)
+    if self.sprinting and vector.magnitude(stick) < STICK_TAKEN then
+        stick = NO_PUSH
+    end
+    local pushing = stick ~= NO_PUSH
+    update_sprint(self, sim, pushing, self.steer_way == nil)
+    if self.sprinting and not pushing then
+        return get_push_onward(self, sim)
+    end
+    return get_push(self, sim, stick)
 end
 
 -- Returns the offset from the point that the character reaches from to the
@@ -412,11 +450,10 @@ local character: types.Kind<Character> = {
             sim:use(faced)
         end
         update_flying(self, sim)
-        local was_resting = self.steer_way == nil
-        local push = get_push(self, sim)
+        local push = steer(self, sim)
         movement.step(self, sim, {
             push = push,
-            sprint = update_sprint(self, sim, push ~= NO_PUSH, was_resting),
+            sprint = self.sprinting,
             jump = sim:is_held(self, "jump"),
             jump_pressed = sim:is_pressed(self, "jump"),
             down = sim:is_held(self, "fly_down"),

@@ -104,7 +104,7 @@ The cursor hides once the mouse has been still for 2 seconds, and comes back whe
 |---|---|---|
 | Move | WASD or arrow keys | left stick |
 | Jump, or fly up | Space | bottom face button |
-| Sprint, until you stop or press it again | left Shift | click the left stick |
+| Sprint on by yourself, turning with the camera, until you use the stick or the keys again | left Shift | click the left stick |
 | Fly down | C | right face button |
 | Turn the camera | drag with the right button | right stick |
 | Zoom | wheel | |

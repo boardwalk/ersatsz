@@ -23,7 +23,7 @@ local actions: { Action } = {
         help = "run",
     },
     { name = "jump", keys = { "pad:south", "key:space" }, help = "jump, or fly up" },
-    { name = "sprint", keys = { "pad:l3", "key:left_shift" }, help = "sprint until you stop, or press it again" },
+    { name = "sprint", keys = { "pad:l3", "key:left_shift" }, help = "sprint on by yourself, until you steer again" },
     { name = "use", keys = { "pad:west", "key:e" }, help = "use the object in front of you" },
     { name = "slot_1", keys = { "pad:r1", "key:1" }, help = "use the skill in slot 1" },
     { name = "slot_2", keys = { "pad:r2", "key:2" }, help = "use the skill in slot 2" },
