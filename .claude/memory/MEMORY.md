@@ -98,3 +98,4 @@
 - [Basic features whole](basic-features-whole.md) — 2026-12-30: basic engine concepts (orientation, bodies) are built in full and general; "do we need it" is for game rules and special cases
 - [Dynamic bodies](dynamic-bodies.md) — 2026-12-30: bodies moved by forces, and characters as ordinary dynamic bodies with a ride spring and grip in a script; no character controller of Jolt; the boulder trap built in Luau
 - [Trying things out](trying-things-out.md) — 2026-12-30: the test ground `--scene made:testing`, a stand for every new feature; later one generic command that sends any message to any object, through `ersatsz-command`, admins only; no typing in the game
+- [Server deployment](server-deployment.md) — 2026-12-30: a workflow run by hand puts the release `latest` in place of the server on the runner's machine, through the system's podman; kept plain on purpose

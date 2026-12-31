@@ -1,0 +1,66 @@
+# Runs the release "latest" as the server on the runner's machine, in place of the one that
+# runs there now. Everyone who is playing is disconnected. The world stays.
+#
+# Start this by hand on the Actions page, after the build for Linux (ci.yml) has finished.
+# docs/admin.md says what has to be there the first time.
+#
+# The job talks to the podman of the runner's machine, through its socket, so the server
+# goes on when the job ends. The runner's configuration must list the socket under
+# valid_volumes. Whoever has it can do anything on that machine.
+
+name: Deploy the server
+
+on:
+  workflow_dispatch:
+
+# Lets the job ask for the pass that it downloads the package with.
+enable-openid-connect: true
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: docker
+    container:
+      # The same version as podman on the runner's machine.
+      image: quay.io/podman/stable:v6.2.1-immutable
+      volumes:
+        - /run/podman/podman.sock:/run/podman/podman.sock
+    env:
+      CONTAINER_HOST: unix:///run/podman/podman.sock
+    steps:
+      - name: Check out the release
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet .
+          git config http.extraheader "Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git fetch --quiet --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" refs/tags/latest
+          git checkout --quiet FETCH_HEAD
+          git config --unset http.extraheader
+
+      # Forgejo does not let the job's own token download from a private
+      # repository, so this uses an authorized integration: see docs/admin.md.
+      - name: Download the package
+        env:
+          # Names the integration. It is not a secret.
+          AUDIENCE: u:1:49baa2dd-8b73-4e96-9532-b7999d0940bf
+        run: |
+          pass=$(curl --fail --silent --show-error -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | python3 -c 'import json, sys; print(json.load(sys.stdin)["value"])')
+          mkdir image
+          curl --fail --silent --show-error --location -H "Authorization: bearer $pass" --output-dir image --remote-name \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/latest/ersatsz-linux-x86_64.tar.gz"
+
+      - name: Build the image
+        run: podman --remote build --file tools/server.Containerfile --tag localhost/ersatsz-server image
+
+      # The server saves its world when it is stopped.
+      - name: Replace the server
+        run: |
+          podman --remote stop --ignore --time 60 ersatsz-server
+          podman --remote rm --ignore ersatsz-server
+          podman --remote run --detach --name ersatsz-server --restart always --stop-timeout 60 \
+            --publish 24642:24642/udp --volume /root/ersatsz-server:/data localhost/ersatsz-server
+
+      - name: Remove the old image
+        run: podman --remote image prune --force --filter label=ersatsz-server

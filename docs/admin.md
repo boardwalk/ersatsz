@@ -42,7 +42,7 @@ The volume must be listed under `valid_volumes` in the runner's `config.yml`, wh
 
 ### Downloading the packages
 
-Forgejo does not let a job's own token download releases from a private repository. So the workflow uses an authorized integration, which is in the Forgejo settings of the user who owns the repository, under `Authorized Integrations`. It lets `steam.yml` on `main` read this repository. Its audience is written in `steam.yml`; it is not a secret.
+Forgejo does not let a job's own token download releases from a private repository. So the workflow uses an authorized integration, which is in the Forgejo settings of the user who owns the repository, under `Authorized Integrations`. It lets `steam.yml` and `deploy.yml` on `main` read this repository. Its audience is written in both; it is not a secret.
 
 ### When an upload fails
 
@@ -64,3 +64,34 @@ sudo podman run --rm -v ersatsz-steam-login:/root/.local/share/Steam -v $PWD:/r:
 ```
 
 Without `--preview`, it uploads the packages in `build/dist` and sets them live on `latest`.
+
+## The server
+
+The workflow `Deploy the server` runs the release `latest` as a server on the runner's machine, in place of the one that runs there (`.forgejo/workflows/deploy.yml` and `tools/server.Containerfile`). It is started by hand on the Actions page, once the workflow `CI` has finished for the last push.
+
+- Everyone who is playing is disconnected. The old server saves its world before it stops, and the new one goes on with it.
+- **The game and the server have to be of the same release.** A mismatch is not refused, and goes wrong in other ways. So publish to Steam at the same time.
+- If the release has another world format, the old world is moved aside and a new one is made, without any accounts.
+- Nothing checks that the new server works. `sudo podman logs ersatsz-server` shows what it says.
+
+The server is the container `ersatsz-server` of the system's podman. It listens on UDP port 24642 and starts with the machine. Its world is in `/root/ersatsz-server`, which the backup covers.
+
+### Before the first time
+
+1. Make the folder: `sudo mkdir /root/ersatsz-server`.
+2. Forward UDP port 24642 to the machine, if people are to join from outside.
+
+The download uses the same authorized integration as Steam (see Downloading the packages). The runner's `config.yml` must list `/run/podman/podman.sock` under `valid_volumes`. A job that has the socket can do anything on the machine.
+
+### The first admin
+
+A new world has no accounts. This makes one, with a password that it reads from the terminal. `ersatsz-store` has to be built from the release's commit:
+
+```sh
+sudo podman stop ersatsz-server
+sudo build/linux-x86_64-release/bin/ersatsz-store account /root/ersatsz-server/world NAME create
+sudo build/linux-x86_64-release/bin/ersatsz-store account /root/ersatsz-server/world NAME flag admin
+sudo podman start ersatsz-server
+```
+
+The admin can make the others with `ersatsz-command` while the server runs ([commands.md](commands.md)).
