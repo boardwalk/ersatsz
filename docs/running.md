@@ -8,10 +8,16 @@ With no options it opens a window and starts at the menu. "The user's folder" be
 
 ## What to play
 
-- `--scene NAME`: `world` is the game (the default). `made` is a single dungeon (`made:SEED` picks the seed, otherwise 1, and `made:crypt:SEED` also picks the plan, and `random` is the other one). `menu` shows the menu.
+- `--scene NAME`: `world` is the game (the default). `made` is a single dungeon (`made:SEED` picks the seed, otherwise 1, and `made:crypt:SEED` also picks the plan, and `random` is the other one). `made:testing` is the test ground. `menu` shows the menu.
 - `--start E,S`: in the world, new players start E km east and S km south of the middle. Saved characters return to where they were.
 - `--map-land`: use the hills, cliffs and sea of the map in the world. Without this the land is flat.
 - `--bot`: let a bot play `made`.
+
+### The test ground
+
+`--scene made:testing` is a street with a stand for each thing to try: portals in every orientation, a ramp with a boulder, doors, a chest, a baddie and more. Nothing in it is random, and the planner never puts one in the world. Each stand has a sign. Nearly all portals lead back to the start. Using the orange block at the start makes everything again, so that a trap or a door is ready at once.
+
+To add a stand, add it to the list in `assets/dungeon/stands.luau`. It can have solid parts, pits and objects of any kind. Give every new feature one.
 
 ## Playing with others
 

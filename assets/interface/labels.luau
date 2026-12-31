@@ -11,6 +11,7 @@ type Label = { name: string, stripe: host.Color }
 local STRIPES = {
     player = { 0.36, 0.6, 0.93 },
     enemy = { 0.86, 0.2, 0.16 },
+    sign = { 0.62, 0.45, 0.25 },
 }
 
 -- Labels fade out over the last metres of this.
@@ -51,6 +52,8 @@ local function make_label(object: host.Object): Label?
         return { name = object.name or "Character", stripe = STRIPES.player }
     elseif object.kind == "baddie" and not health.is_dead(object) then
         return { name = "Baddie", stripe = STRIPES.enemy }
+    elseif object.kind == "signpost" then
+        return { name = object.text, stripe = STRIPES.sign }
     end
     return nil
 end

@@ -97,3 +97,4 @@
 - [Bodies from kinds](bodies-from-kinds.md) — 2026-12-30: `get_body` of a kind gives an object's capsule or box from its values, like `get_look`; every object has a full 3D orientation that turns both; nothing special for the dead, no contrived tests
 - [Basic features whole](basic-features-whole.md) — 2026-12-30: basic engine concepts (orientation, bodies) are built in full and general; "do we need it" is for game rules and special cases
 - [Dynamic bodies](dynamic-bodies.md) — 2026-12-30: bodies moved by forces, and characters as ordinary dynamic bodies with a ride spring and grip in a script; no character controller of Jolt; the boulder trap built in Luau
+- [Trying things out](trying-things-out.md) — 2026-12-30: the test ground `--scene made:testing`, a stand for every new feature; later one generic command that sends any message to any object, through `ersatsz-command`, admins only; no typing in the game
