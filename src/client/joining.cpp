@@ -4,7 +4,6 @@
 #include "client/controls.h"
 #include "client/seat.h"
 #include "logging/logging.h"
-#include "net/noise.h"
 
 #include <algorithm>
 #include <cctype>
@@ -142,11 +141,7 @@ void Joining::handle_message(const session::HostMessage& message) {
             joiner_->awaits_characters = false;
         }
     } else if (const auto* accounts = std::get_if<game::AccountsInfo>(&message)) {
-        // Mix in the host's key, so that a login sent to an impostor is useless on
-        // the real host.
         accounts_ = *accounts;
-        accounts_.realm = account::make_client_realm(
-            accounts->realm, state_.connection->get_host_key().value_or(net::Key()));
         accounts_received_ = true;
     } else if (const auto* in = std::get_if<game::LoginAccepted>(&message)) {
         handle_login_answer(in->seat, nullptr);

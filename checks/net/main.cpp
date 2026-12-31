@@ -35,12 +35,6 @@ using check::Wires;
 
 constexpr net::Address kServerAt{.ip = 1, .port = 7000};
 
-// The same number always gives the same keys.
-net::KeyPair make_own_keys(std::uint8_t number) {
-    net::Key secret{};
-    secret.fill(number);
-    return net::make_key_pair(secret);
-}
 constexpr std::uint64_t kBuild = 0xB111D;
 
 // Starts with its number, so that messages can be told apart.
@@ -55,9 +49,9 @@ std::string make_message(int number, std::size_t length) {
 
 void check_sending() {
     Wires wires;
-    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1));
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1);
     net::Client client(std::make_unique<End>(wires, net::Address{.ip = 2, .port = 9}), kServerAt,
-                       kBuild, 2, make_own_keys(2));
+                       kBuild, 2);
     const auto tick = [&] {
         wires.now += 1;
         client.run_tick();
@@ -149,13 +143,13 @@ void check_sending() {
 
 void check_refusing() {
     Wires wires;
-    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1), 1);
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, 1);
     net::Client other_build(std::make_unique<End>(wires, net::Address{.ip = 3, .port = 9}),
-                            kServerAt, kBuild + 1, 3, make_own_keys(3));
+                            kServerAt, kBuild + 1, 3);
     net::Client first(std::make_unique<End>(wires, net::Address{.ip = 4, .port = 9}), kServerAt,
-                      kBuild, 4, make_own_keys(4));
+                      kBuild, 4);
     net::Client second(std::make_unique<End>(wires, net::Address{.ip = 5, .port = 9}), kServerAt,
-                       kBuild, 5, make_own_keys(5));
+                       kBuild, 5);
     // Sends an empty packet, noise, and a packet of an unknown connection.
     End stranger(wires, net::Address{.ip = 6, .port = 9});
     stranger.send(kServerAt, "");
@@ -203,11 +197,11 @@ void check_refusing() {
 // Both say hello before either has finished connecting.
 void check_last_place() {
     Wires wires;
-    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1), 1);
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, 1);
     net::Client first(std::make_unique<End>(wires, net::Address{.ip = 4, .port = 9}), kServerAt,
-                      kBuild, 4, make_own_keys(4));
+                      kBuild, 4);
     net::Client second(std::make_unique<End>(wires, net::Address{.ip = 5, .port = 9}), kServerAt,
-                       kBuild, 5, make_own_keys(5));
+                       kBuild, 5);
     std::size_t came = 0;
     for (int ticks = 0; ticks < 60; ++ticks) {
         wires.now += 1;
@@ -459,11 +453,11 @@ void check_packing() {
 
 void check_timeouts() {
     Wires wires;
-    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1));
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1);
     net::Client client(std::make_unique<End>(wires, net::Address{.ip = 2, .port = 9}), kServerAt,
-                       kBuild, 2, make_own_keys(2));
+                       kBuild, 2);
     net::Client nobody(std::make_unique<End>(wires, net::Address{.ip = 7, .port = 9}),
-                       net::Address{.ip = 99, .port = 1}, kBuild, 7, make_own_keys(7));
+                       net::Address{.ip = 99, .port = 1}, kBuild, 7);
     for (int ticks = 0; ticks < 300; ++ticks) {
         wires.now += 1;
         client.run_tick();
@@ -490,9 +484,9 @@ void check_timeouts() {
 // Someone who sees the packets of a client sends copies of them from elsewhere.
 void check_copied_packets() {
     Wires wires;
-    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1));
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1);
     net::Client client(std::make_unique<End>(wires, net::Address{.ip = 2, .port = 9}), kServerAt,
-                       kBuild, 2, make_own_keys(2));
+                       kBuild, 2);
     const net::Address stranger{.ip = 6, .port = 9};
     const auto tick = [&] {
         wires.now += 1;
@@ -575,7 +569,7 @@ std::string make_hello(char id) {
 // Each hello costs the server much more than its sender.
 void check_many_hellos() {
     Wires wires;
-    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1));
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1);
     const net::Address stranger{.ip = 50, .port = 9};
     for (int number = 0; number < 100; ++number) {
         wires.send(stranger, kServerAt, make_hello(static_cast<char>(number)));
@@ -588,7 +582,7 @@ void check_many_hellos() {
 
 void check_forged_hello() {
     Wires wires;
-    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1));
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1);
     // A client's hello from an address that never hears the answer.
     const net::Address forged{.ip = 50, .port = 9};
     const std::string hello = make_hello('\x07');
@@ -603,8 +597,7 @@ void check_forged_hello() {
            "no connection");
 
     auto client = std::make_unique<net::Client>(
-        std::make_unique<End>(wires, net::Address{.ip = 2, .port = 9}), kServerAt, kBuild, 2,
-        make_own_keys(2));
+        std::make_unique<End>(wires, net::Address{.ip = 2, .port = 9}), kServerAt, kBuild, 2);
     std::vector<std::uint64_t> came;
     for (int ticks = 0; ticks < 10; ++ticks) {
         wires.now += 1;
@@ -625,26 +618,19 @@ void check_forged_hello() {
 
 void check_sealing() {
     Wires wires;
-    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1));
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1);
     net::Client client(std::make_unique<End>(wires, net::Address{.ip = 2, .port = 9}), kServerAt,
-                       kBuild, 2, make_own_keys(2), make_own_keys(1).public_key);
-    net::Client wary(std::make_unique<End>(wires, net::Address{.ip = 3, .port = 9}), kServerAt,
-                     kBuild, 3, make_own_keys(3), make_own_keys(9).public_key);
+                       kBuild, 2);
     std::uint64_t id = 0;
     for (int ticks = 0; ticks < 40; ++ticks) {
         wires.now += 1;
         client.run_tick();
-        wary.run_tick();
         server.run_tick();
         for (const std::uint64_t each : server.take_connected()) {
             id = each;
         }
     }
-    expect(client.get_connection() != nullptr &&
-               client.get_host_key() == make_own_keys(1).public_key,
-           "a client knows its server's public key");
-    expect(wary.get_refusal() == net::Refusal::WrongKey && wary.get_connection() == nullptr,
-           "a client that expects another key does not connect");
+    expect(client.get_connection() != nullptr, "a client connects to a server");
     if (client.get_connection() == nullptr || server.find_connection(id) == nullptr) {
         return;
     }
@@ -670,9 +656,9 @@ void check_slow_and_moved_host() {
     wires.delay = 40;
     const net::Address asked_at{.ip = 77, .port = 7000};
     wires.also[asked_at] = kServerAt;
-    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1));
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1);
     net::Client client(std::make_unique<End>(wires, net::Address{.ip = 2, .port = 9}), asked_at,
-                       kBuild, 2, make_own_keys(2));
+                       kBuild, 2);
     std::vector<std::string> sent;
     std::vector<std::string> got;
     std::uint64_t id = 0;
@@ -815,8 +801,8 @@ void check_sockets() {
     if (!at) {
         return;
     }
-    net::Server server(std::move(*listening), kBuild, 1, make_own_keys(1));
-    net::Client client(std::move(*calling), *at, kBuild, 2, make_own_keys(2));
+    net::Server server(std::move(*listening), kBuild, 1);
+    net::Client client(std::move(*calling), *at, kBuild, 2);
     std::vector<std::string> got;
     std::uint64_t id = 0;
     bool sent = false;

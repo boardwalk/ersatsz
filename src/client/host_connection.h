@@ -39,11 +39,6 @@ public:
         return std::nullopt;
     }
 
-    // The host proved that it owns this key. Unset when replaying.
-    [[nodiscard]] virtual std::optional<net::Key> get_host_key() const {
-        return std::nullopt;
-    }
-
     // For the player, or empty while there is a connection.
     [[nodiscard]] virtual std::string get_loss_reason() const {
         return {};

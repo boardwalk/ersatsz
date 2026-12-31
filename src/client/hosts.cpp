@@ -1,6 +1,5 @@
 #include "client/hosts.h"
 
-#include "files/files.h"
 #include "game/host.h"
 #include "logging/logging.h"
 #include "net/udp.h"
@@ -18,7 +17,6 @@
 #include <optional>
 #include <random>
 #include <string>
-#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -68,40 +66,6 @@ std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool
         game::create_host(std::move(*made), std::move(*opened), scripts, false, recipe));
 }
 
-std::optional<net::KeyPair>
-load_or_create_keys(const std::optional<std::filesystem::path>& folder) {
-    if (!folder) {
-        return net::make_key_pair(net::generate_random_key());
-    }
-    const std::filesystem::path file = *folder / "identity.key";
-    std::error_code error;
-    if (std::filesystem::exists(file, error) || error) {
-        const std::optional<net::Key> secret = net::parse_key(files::read(file).value_or(""));
-        if (!secret) {
-            logging::log_error(kLog,
-                               "could not read a key from {}: repair the file, or delete it "
-                               "to get a new key",
-                               file.string());
-            return std::nullopt;
-        }
-        return net::make_key_pair(*secret);
-    }
-    const net::KeyPair made = net::make_key_pair(net::generate_random_key());
-    if (!files::write(file, net::format_key(made.secret) + '\n', files::Readers::Owner)) {
-        logging::log_error(kLog, "could not save the key to {}", file.string());
-        return std::nullopt;
-    }
-    return made;
-}
-
-std::optional<net::KeyPair> load_host_keys(const session::Server& host,
-                                           const std::optional<std::filesystem::path>& folder) {
-    if (const auto secret = host.get_host_secret()) {
-        return net::make_key_pair(*secret);
-    }
-    return load_or_create_keys(folder);
-}
-
 std::unique_ptr<net::Udp> listen_on(const ListenAddress& address) {
     net::Address on{.ip = 0, .port = address.port};
     if (!address.address.empty()) {
@@ -125,19 +89,13 @@ std::unique_ptr<net::Udp> listen_on(const ListenAddress& address) {
     return std::move(*socket);
 }
 
-int run_server(std::unique_ptr<session::Server> host, const ListenAddress& address,
-               const std::optional<std::filesystem::path>& folder) {
+int run_server(std::unique_ptr<session::Server> host, const ListenAddress& address) {
     std::unique_ptr<net::Udp> socket = listen_on(address);
     if (!socket) {
         return 1;
     }
     logging::log_info(kLog, "running a server without a window");
-    const std::optional<net::KeyPair> key_pair = load_host_keys(*host, folder);
-    if (!key_pair) {
-        return 1;
-    }
-    logging::log_info(kLog, "the server's key is {}", net::format_key(key_pair->public_key));
-    session::HostTransport hosting(*host, std::move(socket), std::random_device()(), *key_pair);
+    session::HostTransport hosting(*host, std::move(socket), std::random_device()());
     std::signal(SIGINT, request_stop);
     std::signal(SIGTERM, request_stop);
     // When further behind than this, drop the ticks instead of catching up.

@@ -78,8 +78,6 @@ public:
     virtual void add_inputs(game::Inputs& inputs) = 0;
     // From kLowestSendRate to kHighestSendRate.
     [[nodiscard]] virtual std::uint32_t get_send_rate() const = 0;
-    // The secret key that belongs to a saved world, if there is one.
-    [[nodiscard]] virtual std::optional<std::array<std::uint8_t, 32>> get_host_secret() const = 0;
     virtual void finish_tick() = 0;
 };
 
@@ -118,10 +116,6 @@ public:
 
     [[nodiscard]] std::uint32_t get_send_rate() const {
         return game_->get_send_rate();
-    }
-
-    [[nodiscard]] std::optional<std::array<std::uint8_t, 32>> get_host_secret() const {
-        return game_->get_host_secret();
     }
 
     // The game calls the functions from here on.

@@ -30,9 +30,7 @@ To add a stand, add it to the list in `assets/dungeon/stands.luau`. It can have 
 
 A saved world has accounts, and each account can only play its own characters. On your own world, the login page makes a new account if the name is unknown. On a server, an admin has to make it ([accounts.md](accounts.md)). When you log in, the password never leaves the machine: the server gets a proof derived from it, which is saved in `logins.txt` if the player asks for that.
 
-When joining a server, the user's folder (or the one given with `--keep`) holds this machine's key (`identity.key`) and the keys of the servers it has met (`hosts.txt`). A server whose key has changed is refused.
-
-A saved world has the key of its server in it, so it can be moved to another machine as it is. Whoever can read the world's folder can pose as the server.
+A saved world can be moved to another machine as it is, with its accounts.
 
 ## Files
 

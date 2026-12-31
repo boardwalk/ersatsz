@@ -643,3 +643,5 @@ believe, the encryption step"). My split: (a) sealing; (b) accounts.
     window's pages as pictures from made-up recordings, the live path
     with a scratch-only switch that was taken out again. Not tried by
     anyone in a real window when written.
+
+**2026-12-30, no remembered keys:** the user was "skeptical that any of this trust on first use stuff is necessary in this context", after a "Connect anyway" button was built for servers that had been reset. So `hosts.txt`, `identity.key` and `world/host_key` are gone, and each end makes a new key at every start. Passwords depend only on the world's realm. They accepted that someone who redirects traffic could use a login. If it matters later: ship the public keys of our own servers with the game (docs/network.md). Do not bring trust on first use back.

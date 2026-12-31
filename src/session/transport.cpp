@@ -23,9 +23,9 @@ constexpr std::size_t kMaxWaitingRequests = 1000;
 } // namespace
 
 HostTransport::HostTransport(Server& host, std::unique_ptr<net::Datagrams> datagrams,
-                             std::uint64_t seed, const net::KeyPair& own)
+                             std::uint64_t seed)
     : host_(host),
-      server_(std::move(datagrams), kBuild, seed, own, kMaxClients, build_wire_dictionary()) {}
+      server_(std::move(datagrams), kBuild, seed, kMaxClients, build_wire_dictionary()) {}
 
 void HostTransport::receive() {
     server_.set_tick_rate(host_.get_simulation().get_tick_rate());
@@ -126,9 +126,8 @@ void HostTransport::send_if_due(std::uint64_t id, RemoteLink& remote) {
 }
 
 ClientTransport::ClientTransport(std::unique_ptr<net::Datagrams> datagrams,
-                                 const net::Address& host, std::string map_path, std::uint64_t seed,
-                                 const net::KeyPair& own, std::optional<net::Key> expected)
-    : client_(std::move(datagrams), host, kBuild, seed, own, expected, build_wire_dictionary()),
+                                 const net::Address& host, std::string map_path, std::uint64_t seed)
+    : client_(std::move(datagrams), host, kBuild, seed, build_wire_dictionary()),
       reader_(std::move(map_path)), link_(std::make_shared<Link>()) {}
 
 void ClientTransport::receive() {

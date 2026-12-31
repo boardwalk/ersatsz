@@ -141,7 +141,6 @@ private:
     PlayerSetup player_setup_;
     std::optional<std::filesystem::path> user_folder_;
     ProcessMessages process_messages_;
-    // The realm is mixed with the host's key (account::make_client_realm).
     game::AccountsInfo accounts_;
     bool accounts_received_ = false;
     std::optional<Joiner> joiner_;

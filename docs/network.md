@@ -31,10 +31,9 @@ An end that leaves says so in a few packets. An end that is silent for ten secon
 
 The handshake is the Noise framework's XX pattern (`Noise_XX_25519_ChaChaPoly_BLAKE2b`, revision 34, noiseprotocol.org), using Monocypher.
 
-Each end has a permanent key pair, and its public key is its identity. The ends learn each other's public keys during the handshake, and get two shared keys, one for each direction. Someone who listens in or changes the messages cannot get those keys.
+Each end makes a new key pair when it starts. From the handshake, both get two shared keys, one for each direction. Someone who only listens in cannot get those keys. Both ends must agree on the protocol and the build, or the handshake fails.
 
-- A client that has met the server before expects the same public key, and refuses any other. On the first visit it has nothing to compare with, so someone in between could pose as the server.
-- Both ends must agree on the protocol and the build, or the handshake fails.
+Nothing proves to a client which server it talks to. So someone who can redirect a player's traffic could pose as the server and use the login that the player sends. Clients used to remember the key of each server, which did not protect the first visit either, and refused every server that was reset. That was removed on 2026-12-30. If it matters one day, the game can ship with the public keys of our own servers.
 
 After that, every packet is sealed: nobody else can read, change or forge it. A packet belongs to its connection because of its seal, not its address, so an end whose address changes stays connected.
 

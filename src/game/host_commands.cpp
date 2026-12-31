@@ -165,10 +165,10 @@ std::optional<std::string> Host::start_password_change(PasswordChange change,
     if (password_changes_.size() >= kMostAtOnce) {
         return "too many passwords are being set; try again in a second";
     }
-    change.hash = work::start_task([realm = world_->realm, secret = world_->host_secret,
-                                    name = *name, password = std::string(password)] {
-        return account::hash_new_password(realm, secret, name, password);
-    });
+    change.hash =
+        work::start_task([realm = world_->realm, name = *name, password = std::string(password)] {
+            return account::hash_new_password(realm, name, password);
+        });
     password_changes_.push_back(std::move(change));
     return std::nullopt;
 }

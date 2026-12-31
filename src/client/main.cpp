@@ -647,7 +647,7 @@ int run_server(const client::Options& options, const client::ListenAddress& addr
     if (!host) {
         return 1;
     }
-    return client::run_server(std::move(host), address, client::get_save_folder(options));
+    return client::run_server(std::move(host), address);
 }
 
 struct PlayContext {

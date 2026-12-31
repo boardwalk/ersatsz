@@ -8,7 +8,6 @@
 #include "game/host.h"
 #include "game/messages.h"
 #include "heard.h"
-#include "net/noise.h"
 #include "record/text.h"
 #include "record/value.h"
 #include "session/link.h"
@@ -135,8 +134,7 @@ void check_commands(const std::shared_ptr<const land::MapLand>& map,
         return;
     }
     make_admin(*opened->store, "ann");
-    const account::HostKey key = net::make_key_pair(opened->host_secret).public_key;
-    const account::Realm realm = account::make_client_realm(opened->realm, key);
+    const account::Realm realm = opened->realm;
     session::Server host(
         game::create_host(make_land_level(map), std::move(*opened), check::get_scripts(), false));
     const std::shared_ptr<session::Link> stranger = host.connect();

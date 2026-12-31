@@ -72,7 +72,6 @@ struct WorldState {
     std::optional<world::Cell> start;
     // Mixed into the passwords of accounts (account/account.h).
     account::Realm realm{};
-    account::HostKey host_secret{};
 };
 
 // `start` is for new characters when nobody is playing. Returns nothing if the world cannot
@@ -114,9 +113,6 @@ public:
     [[nodiscard]] std::vector<std::vector<PartId>>
     find_parts_in_reach(const std::vector<std::vector<Entity>>& players) const override;
     void add_inputs(Inputs& inputs) override;
-    [[nodiscard]] std::optional<account::HostKey> get_host_secret() const override {
-        return world_ && world_->store ? std::optional(world_->host_secret) : std::nullopt;
-    }
     [[nodiscard]] std::uint32_t get_send_rate() const override {
         return send_rate_;
     }

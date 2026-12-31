@@ -19,9 +19,8 @@ constexpr std::size_t kMaxPasswordSize = 200; // in bytes
 constexpr std::string_view kWeakPassword = "that password is too easy to guess";
 
 // Makes the hash that a world saves for a new password. Slow on purpose, as make_proof().
-// Returns nothing if the password is weak. `secret` is the world's kHostKeyKey.
-[[nodiscard]] std::optional<ProofHash> hash_new_password(const Realm& realm, const HostKey& secret,
-                                                         std::string_view name,
+// Returns nothing if the password is weak.
+[[nodiscard]] std::optional<ProofHash> hash_new_password(const Realm& realm, std::string_view name,
                                                          std::string_view password);
 
 } // namespace account

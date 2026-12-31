@@ -77,10 +77,10 @@ std::string make_refusal(std::uint64_t hello_id, Refusal reason) {
 } // namespace
 
 Server::Server(std::unique_ptr<Datagrams> datagrams, std::uint64_t build, std::uint64_t seed,
-               const KeyPair& own, std::size_t max_clients, std::string_view dictionary)
+               std::size_t max_clients, std::string_view dictionary)
     : datagrams_(std::move(datagrams)),
       compressor_(dictionary.empty() ? nullptr : std::make_shared<Compressor>(dictionary)),
-      build_(build), own_(own), max_clients_(max_clients), chance_(seed) {}
+      build_(build), max_clients_(max_clients), chance_(seed) {}
 
 void Server::set_tick_rate(timing::TickRate tick_rate) {
     tick_rate_ = tick_rate;
@@ -310,12 +310,12 @@ Connection* Server::find_connection(std::uint64_t id) {
 }
 
 Client::Client(std::unique_ptr<Datagrams> datagrams, const Address& server, std::uint64_t build,
-               std::uint64_t seed, const KeyPair& own, std::optional<Key> expected,
-               std::string_view dictionary)
+               std::uint64_t seed, std::string_view dictionary)
     : datagrams_(std::move(datagrams)),
       compressor_(dictionary.empty() ? nullptr : std::make_shared<Compressor>(dictionary)),
       server_(server), build_(build), hello_id_(chance::Stream(seed).get_next()),
-      handshake_(true, own, generate_random_key(), make_prologue(build)), expected_(expected) {
+      handshake_(true, make_key_pair(generate_random_key()), generate_random_key(),
+                 make_prologue(build)) {
     hello_datagram_ = make_hello(build_, hello_id_, handshake_.write());
 }
 
@@ -351,12 +351,7 @@ void Client::handle_welcome(const Address& from, std::string_view datagram) {
     if (!handshake.read(reader.read_bytes(reader.count_remaining()))) {
         return;
     }
-    if (expected_ && handshake.get_their_key() != *expected_) {
-        refusal_ = Refusal::WrongKey;
-        return;
-    }
     finish_datagram_ = make_finish(id, handshake.write());
-    host_key_ = handshake.get_their_key();
     server_ = from;
     connection_.emplace(id);
     connection_->set_tick_rate(tick_rate_);

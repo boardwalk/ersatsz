@@ -82,9 +82,8 @@ Decisions and explanations belong in the code and the commits, and things that m
 
 ## The transport
 
-- **The first connection to a host trusts whoever answers.** Packets are sealed, both sides have keys (Noise XX, 2026-12-18), and a client remembers the key of every host. But nothing confirms the key the first time. If a host's key changes, its line in `hosts.txt` has to be deleted by hand.
+- **A client trusts whatever server answers.** Packets are sealed, but nothing proves whose server it is, so someone who can redirect a player's traffic could use their login ([network.md](docs/network.md), Keys). Good enough until the game is released.
 - **Refusals are not sealed.** Someone who sees a client's hello can refuse it before the host answers. Each hello also costs the host three key computations before the sender has proved its address, for a few hellos in each tick. So a flood of hellos keeps others from joining. A cheap cookie should come first.
-- **A client's key is a plain file** (`identity.key`, and `world/host_key` in a saved world), readable only by the user. Whoever can read it can use it. A client without a window or `--keep` gets a new key every time.
 - **Keys come from `std::random_device`,** which uses the system's source on Linux. This should be checked on Windows.
 - **There is no congestion control.** A connection sends up to 16 packets a tick, about 1 MB/s, whether they arrive or not.
 - **Lost packets are detected only by time:** after twice the round trip and four ticks. So the stream resumes slowly after a loss. Detecting losses from later packets was tried, but sent too much twice when one tick has many packets.
@@ -132,7 +131,7 @@ On 2026-12-18 the user asked for the game's own rules to be separate from simula
 
 ## The log
 
-- **The last lines of a log reach its file late.** The file is written in blocks of a few thousand bytes, and at once only after an error or in a crash. A host without a window logs its address and key, but they are not in the file until more has been logged (`--log -` shows them at once). If the program is killed, the last lines are lost.
+- **The last lines of a log reach its file late.** The file is written in blocks of a few thousand bytes, and at once only after an error or in a crash. A host without a window logs its address, but it is not in the file until more has been logged (`--log -` shows them at once). If the program is killed, the last lines are lost.
 - **Some messages are not in the log.** SDL writes to the terminal.
 - **The game cannot show its log.** It has to be read as a file.
 

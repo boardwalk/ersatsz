@@ -281,9 +281,7 @@ int update_account(const std::filesystem::path& folder, std::span<const std::str
         }
     } else if ((what == "password" || what == "create") && rest.size() == 2) {
         account::Realm realm{};
-        account::HostKey secret{};
-        if (!read_stored(*store, account::kRealmKey, realm) ||
-            !read_stored(*store, account::kHostKeyKey, secret)) {
+        if (!read_stored(*store, account::kRealmKey, realm)) {
             std::println(stderr, "ersatsz-store: this is not a world's store");
             return 1;
         }
@@ -293,7 +291,7 @@ int update_account(const std::filesystem::path& folder, std::span<const std::str
             return 1;
         }
         const std::optional<account::ProofHash> hash =
-            account::hash_new_password(realm, secret, account.name, *password);
+            account::hash_new_password(realm, account.name, *password);
         if (!hash) {
             std::println(stderr, "ersatsz-store: {}", account::kWeakPassword);
             return 1;

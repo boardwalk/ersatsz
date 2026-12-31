@@ -24,9 +24,6 @@ enum class Refusal : std::uint8_t {
     Protocol = 1,
     Build = 2,
     Full = 3,
-    // The server's key is not the one that the client expected. Servers do not
-    // send this.
-    WrongKey = 4,
 };
 
 // Accepts clients, and keeps a connection for each. docs/network.md explains
@@ -36,7 +33,7 @@ public:
     // Only clients with the same `build` and `dictionary` can connect. Without
     // a dictionary, packets are not compressed.
     Server(std::unique_ptr<Datagrams> datagrams, std::uint64_t build, std::uint64_t seed,
-           const KeyPair& own, std::size_t max_clients = 64, std::string_view dictionary = {});
+           std::size_t max_clients = 64, std::string_view dictionary = {});
     // Tells every client that it leaves.
     ~Server();
     Server(const Server&) = delete;
@@ -87,7 +84,8 @@ private:
     std::unique_ptr<Datagrams> datagrams_;
     std::shared_ptr<Compressor> compressor_;
     std::uint64_t build_;
-    KeyPair own_;
+    // Made anew at every start, because no client remembers it.
+    KeyPair own_ = make_key_pair(generate_random_key());
     std::size_t max_clients_;
     chance::Stream chance_;
     timing::TickRate tick_rate_;
@@ -101,10 +99,8 @@ private:
 // Connects to one server.
 class Client {
 public:
-    // With an `expected` key, a server that has another key is refused.
     Client(std::unique_ptr<Datagrams> datagrams, const Address& server, std::uint64_t build,
-           std::uint64_t seed, const KeyPair& own, std::optional<Key> expected = std::nullopt,
-           std::string_view dictionary = {});
+           std::uint64_t seed, std::string_view dictionary = {});
     // Tells the server that it leaves.
     ~Client();
     Client(const Client&) = delete;
@@ -126,9 +122,6 @@ public:
     [[nodiscard]] Connection* get_connection();
     [[nodiscard]] Refusal get_refusal() const {
         return refusal_;
-    }
-    [[nodiscard]] const std::optional<Key>& get_host_key() const {
-        return host_key_;
     }
     // The server left, or was silent for too long.
     [[nodiscard]] bool has_server_left() const {
@@ -152,8 +145,6 @@ private:
     std::string hello_datagram_;
     std::optional<Connection> connection_;
     Handshake handshake_;
-    std::optional<Key> expected_;
-    std::optional<Key> host_key_;
     std::string finish_datagram_;
     std::uint64_t welcomed_at_ = 0;
     Refusal refusal_ = Refusal::None;

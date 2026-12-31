@@ -19,14 +19,12 @@ With the command, the server gets the password itself, over the encrypted connec
 When someone logs in, the password never leaves their machine:
 
 1. The host has a **realm**, a random number that it made with its world. It sends the realm to the client.
-2. The client combines the realm with the key that the host showed when it connected (`make_client_realm`).
-3. From that, the name and the password, the client computes a **proof** (`make_proof`) with Argon2id. This takes about 0.1 seconds and 32 MB on purpose.
-4. The client sends the proof, and the host compares its hash with the one it saved.
+2. From the realm, the name and the password, the client computes a **proof** (`make_proof`) with Argon2id. This takes about 0.1 seconds and 32 MB on purpose.
+3. The client sends the proof, and the host compares its hash with the one it saved.
 
 This has several effects:
 
-- The same password gives a different proof for each name and each host.
-- A host that pretends to be another one shows a different key, so it only gets proofs that are useless elsewhere.
+- The same password gives a different proof for each name and each world. Accounts and saved logins outlive a restart of the host, but not a new world.
 - Someone who reads what a host has saved finds only hashes of proofs, and cannot log in with them.
 - Someone who gets a proof would have to try passwords one at a time, slowly, to find the password.
 - The host does no slow work when someone logs in.

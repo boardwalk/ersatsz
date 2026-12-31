@@ -16,7 +16,6 @@
 #include <deque>
 #include <exception>
 #include <expected>
-#include <filesystem>
 #include <format>
 #include <optional>
 #include <random>
@@ -46,12 +45,6 @@ private:
     timing::Time due_ = timing::get_time();
 };
 
-// Servers do not need to know a client again, so any key will do.
-net::KeyPair load_client_keys(const std::optional<std::filesystem::path>& user_folder) {
-    const std::optional<net::KeyPair> keys = load_or_create_keys(user_folder);
-    return keys ? *keys : net::make_key_pair(net::generate_random_key());
-}
-
 bool is_simulation_message(const session::HostMessage& told) {
     return std::holds_alternative<session::FollowStarted>(told) ||
            std::holds_alternative<session::SharedUpdate>(told) ||
@@ -71,10 +64,10 @@ void append_to_tape(std::optional<Tape>& tape, const session::Link& link) {
 class OwnHost {
 public:
     OwnHost(std::unique_ptr<session::Server> server, std::unique_ptr<net::Udp> socket,
-            bool keep_time, const net::KeyPair& keys)
-        : server_(std::move(server)), keys_(keys) {
+            bool keep_time)
+        : server_(std::move(server)) {
         if (socket) {
-            remote_clients_.emplace(*server_, std::move(socket), std::random_device()(), keys_);
+            remote_clients_.emplace(*server_, std::move(socket), std::random_device()());
             if (keep_time) {
                 pacer_.emplace();
             }
@@ -100,13 +93,9 @@ public:
     [[nodiscard]] const std::optional<session::HostTransport>& get_remote_clients() const {
         return remote_clients_;
     }
-    [[nodiscard]] const net::Key& get_key() const {
-        return keys_.public_key;
-    }
 
 private:
     std::unique_ptr<session::Server> server_;
-    net::KeyPair keys_;
     std::optional<session::HostTransport> remote_clients_;
     std::optional<Pacer> pacer_;
 };
@@ -128,8 +117,8 @@ std::vector<std::string> describe_prediction(const session::PredictionStats& sta
 class LocalConnection final : public HostConnection {
 public:
     LocalConnection(std::unique_ptr<session::Server> host, std::unique_ptr<net::Udp> socket,
-                    const HostOptions& options, const net::KeyPair& keys)
-        : host_(std::move(host), std::move(socket), options.keep_time, keys) {
+                    const HostOptions& options)
+        : host_(std::move(host), std::move(socket), options.keep_time) {
         if (options.record) {
             tape_.emplace();
             host_.get_server().get_link()->to_host.emplace_back(session::Follow{.resend = false});
@@ -186,10 +175,6 @@ public:
         };
     }
 
-    [[nodiscard]] std::optional<net::Key> get_host_key() const override {
-        return host_.get_key();
-    }
-
 private:
     // Records every message, and keeps those meant for the stage.
     void take_link_messages() {
@@ -217,9 +202,8 @@ int convert_to_ticks(const session::Server& host, double seconds) {
 class LaggedConnection final : public HostConnection {
 public:
     LaggedConnection(std::unique_ptr<session::Server> host, const SimulatedLag& away,
-                     std::unique_ptr<net::Udp> socket, const HostOptions& options,
-                     const net::KeyPair& keys)
-        : host_(std::move(host), std::move(socket), options.keep_time, keys),
+                     std::unique_ptr<net::Udp> socket, const HostOptions& options)
+        : host_(std::move(host), std::move(socket), options.keep_time),
           tape_(options.record ? std::optional(Tape()) : std::nullopt),
           lag_(host_.get_server().connect(true),
                {
@@ -290,10 +274,6 @@ public:
         return status;
     }
 
-    [[nodiscard]] std::optional<net::Key> get_host_key() const override {
-        return host_.get_key();
-    }
-
 private:
     OwnHost host_;
     std::optional<Tape> tape_;
@@ -307,15 +287,12 @@ class RemoteConnection final : public HostConnection {
 public:
     RemoteConnection(std::unique_ptr<net::Udp> socket, const net::Address& host,
                      const JoinSetup& setup)
-        : address_(setup.server.format()),
-          known_key_(user::find_known_key(setup.user_folder, address_)),
-          tape_(setup.record ? std::optional(Tape()) : std::nullopt),
-          joining_(std::move(socket), host, setup.map, std::random_device()(),
-                   load_client_keys(setup.user_folder), known_key_),
+        : tape_(setup.record ? std::optional(Tape()) : std::nullopt),
+          joining_(std::move(socket), host, setup.map, std::random_device()()),
           ahead_(joining_.get_link()), keep_time_(setup.keep_time) {}
 
     // Returns false once connected, refused or timed out.
-    [[nodiscard]] bool step(const JoinSetup& setup) {
+    [[nodiscard]] bool step() {
         // A little longer than the transport waits for an answer.
         constexpr double kMaxSeconds = 11.0;
         if (phase_ != Phase::Finding) {
@@ -324,10 +301,6 @@ public:
         run_tick({}, {});
         waited_ticks_ += 1;
         if (has_simulation()) {
-            // Trust the first key seen at an address.
-            if (!known_key_ && joining_.get_host_key()) {
-                user::save_known_key(setup.user_folder, address_, *joining_.get_host_key());
-            }
             phase_ = Phase::Found;
         } else if (is_lost() || waited_ticks_ > timing::TickRate().convert_to_ticks(kMaxSeconds)) {
             error_ = get_failure_reason();
@@ -357,9 +330,6 @@ public:
 
     [[nodiscard]] bool has_simulation() const {
         return ahead_.get_simulation() != nullptr;
-    }
-    [[nodiscard]] std::optional<net::Key> get_host_key() const override {
-        return joining_.get_host_key();
     }
     [[nodiscard]] std::string get_failure_reason() const {
         const std::string_view refusal = user::get_refusal_reason(joining_.get_refusal());
@@ -442,8 +412,6 @@ private:
     Phase phase_ = Phase::Finding;
     std::uint64_t waited_ticks_ = 0;
     std::string error_;
-    std::string address_;
-    std::optional<net::Key> known_key_;
     // Initializes the physics engine, which a local host would have done.
     game::Runtime runtime_;
     std::optional<Tape> tape_;
@@ -605,10 +573,6 @@ std::unique_ptr<HostConnection> create_replay_connection(std::string_view initia
 
 std::unique_ptr<HostConnection> connect_to_local_host(std::unique_ptr<session::Server> host,
                                                       const HostOptions& options) {
-    const std::optional<net::KeyPair> keys = load_host_keys(*host, options.user_folder);
-    if (!keys) {
-        return nullptr;
-    }
     std::unique_ptr<net::Udp> socket;
     if (options.listen) {
         socket = listen_on(*options.listen);
@@ -617,11 +581,10 @@ std::unique_ptr<HostConnection> connect_to_local_host(std::unique_ptr<session::S
         }
     }
     if (!options.lag) {
-        return std::make_unique<LocalConnection>(std::move(host), std::move(socket), options,
-                                                 *keys);
+        return std::make_unique<LocalConnection>(std::move(host), std::move(socket), options);
     }
     auto far = std::make_unique<LaggedConnection>(std::move(host), *options.lag, std::move(socket),
-                                                  options, *keys);
+                                                  options);
     if (!far->has_simulation()) {
         logging::log_error(kLog, "the host did not send its world");
         return nullptr;
@@ -633,11 +596,11 @@ namespace {
 
 class RemoteAttempt final : public ConnectionAttempt {
 public:
-    RemoteAttempt(std::unique_ptr<RemoteConnection> joined, JoinSetup setup)
-        : connection_(std::move(joined)), setup_(std::move(setup)) {}
+    explicit RemoteAttempt(std::unique_ptr<RemoteConnection> joined)
+        : connection_(std::move(joined)) {}
 
     [[nodiscard]] bool step() override {
-        return connection_ != nullptr && connection_->step(setup_);
+        return connection_ != nullptr && connection_->step();
     }
     [[nodiscard]] std::string get_description() const override {
         return "Connecting";
@@ -658,7 +621,6 @@ public:
 
 private:
     std::unique_ptr<RemoteConnection> connection_;
-    JoinSetup setup_;
     std::string error_;
 };
 
@@ -677,7 +639,7 @@ start_connecting(const JoinSetup& setup) {
         return std::unexpected("could not open a socket: " + socket.error());
     }
     return std::make_unique<RemoteAttempt>(
-        std::make_unique<RemoteConnection>(std::move(*socket), *host, setup), setup);
+        std::make_unique<RemoteConnection>(std::move(*socket), *host, setup));
 }
 
 std::unique_ptr<HostConnection> connect_to_remote_host(const JoinSetup& setup) {

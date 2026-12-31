@@ -16,7 +16,6 @@ namespace account {
 
 // A random number that each host makes with its world.
 using Realm = std::array<std::uint8_t, 16>;
-using HostKey = std::array<std::uint8_t, 32>;
 using Proof = std::array<std::uint8_t, 32>;
 using ProofHash = std::array<std::uint8_t, 32>;
 
@@ -30,10 +29,7 @@ using ProofHash = std::array<std::uint8_t, 32>;
 // Ignores case.
 [[nodiscard]] bool is_same_name(std::string_view one, std::string_view other);
 
-// Includes the host's key, so that a fake host cannot use the proofs it gets.
-[[nodiscard]] Realm make_client_realm(const Realm& realm, const HostKey& host);
-
-// Slow on purpose: about 0.1 seconds and 32 MB. `realm` is from make_client_realm().
+// Slow on purpose: about 0.1 seconds and 32 MB.
 [[nodiscard]] Proof make_proof(const Realm& realm, std::string_view name,
                                std::string_view password);
 
@@ -41,7 +37,6 @@ using ProofHash = std::array<std::uint8_t, 32>;
 [[nodiscard]] bool is_correct_proof(const Proof& proof, const ProofHash& expected);
 
 [[nodiscard]] Realm make_realm();
-[[nodiscard]] HostKey make_host_secret();
 
 // Saved in the store.
 struct Account {
@@ -62,7 +57,6 @@ template <typename Fields> void describe(Fields& fields, Account& account) {
 
 constexpr std::string_view kAccountPrefix = "account/";
 constexpr std::string_view kRealmKey = "world/realm";
-constexpr std::string_view kHostKeyKey = "world/host_key";
 [[nodiscard]] std::string make_key(std::string_view name);
 
 constexpr std::string_view kAdmin = "admin";

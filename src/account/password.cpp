@@ -1,6 +1,5 @@
 #include "account/password.h"
 
-#include <monocypher.h>
 #include <zxcvbn.h>
 
 #include <array>
@@ -19,14 +18,12 @@ bool is_strong_password(std::string_view password, std::string_view name) {
     return ZxcvbnMatch(text.c_str(), easy_words.data(), nullptr) >= kLeastBits;
 }
 
-std::optional<ProofHash> hash_new_password(const Realm& realm, const HostKey& secret,
-                                           std::string_view name, std::string_view password) {
+std::optional<ProofHash> hash_new_password(const Realm& realm, std::string_view name,
+                                           std::string_view password) {
     if (!is_strong_password(password, name)) {
         return std::nullopt;
     }
-    HostKey host{};
-    crypto_x25519_public_key(host.data(), secret.data());
-    return hash_proof(make_proof(make_client_realm(realm, host), name, password));
+    return hash_proof(make_proof(realm, name, password));
 }
 
 } // namespace account

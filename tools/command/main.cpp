@@ -6,7 +6,6 @@
 #include "game/encoding.h"
 #include "game/messages.h"
 #include "net/connection.h"
-#include "net/noise.h"
 #include "net/peer.h"
 #include "net/udp.h"
 #include "record/cbor.h"
@@ -52,11 +51,8 @@ using UserFolder = std::optional<std::filesystem::path>;
 
 class Session {
 public:
-    // With an `expected` key, a server that has another key is refused.
-    Session(std::unique_ptr<net::Datagrams> datagrams, const net::Address& server,
-            std::optional<net::Key> expected)
+    Session(std::unique_ptr<net::Datagrams> datagrams, const net::Address& server)
         : client_(std::move(datagrams), server, session::kBuild, std::random_device()(),
-                  net::make_key_pair(net::generate_random_key()), expected,
                   session::build_wire_dictionary()) {}
 
     // Returns the reason if there is no answer.
@@ -85,10 +81,6 @@ public:
         if (net::Connection* connection = client_.get_connection()) {
             connection->send(session::encode_message(message));
         }
-    }
-
-    [[nodiscard]] net::Key get_host_key() const {
-        return client_.get_host_key().value_or(net::Key());
     }
 
 private:
@@ -131,8 +123,7 @@ std::expected<void, std::string> log_in(Session& session, const UserFolder& fold
     if (!normalized) {
         return std::unexpected("this is not a valid name for an account");
     }
-    const std::vector<user::SavedLogin> saved = user::load_logins(
-        folder, account::make_client_realm(accounts->realm, session.get_host_key()));
+    const std::vector<user::SavedLogin> saved = user::load_logins(folder, accounts->realm);
     const auto login = std::ranges::find(saved, *normalized, &user::SavedLogin::name);
     if (login == saved.end()) {
         return std::unexpected("no login is saved for " + *normalized +
@@ -195,7 +186,7 @@ int run(std::string_view place, const std::string& name, std::string_view text) 
         return print_error("could not open a socket: " + socket.error());
     }
     const UserFolder folder = user::get_user_folder();
-    Session session(std::move(*socket), *server, user::find_known_key(folder, address->format()));
+    Session session(std::move(*socket), *server);
     const auto answer = run_command(session, folder, name, *std::move(command));
     if (!answer) {
         return print_error(answer.error());

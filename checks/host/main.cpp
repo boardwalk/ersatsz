@@ -844,15 +844,6 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
         expect(early.refused == 1 && early.listed && early.listed->empty() &&
                    host.count_players() == 0,
                "a seat that has not logged in has no characters and cannot join");
-        // To a client, a host with the same realm but another key is another
-        // realm.
-        const account::HostKey here{1};
-        const account::HostKey there{2};
-        expect(account::make_client_realm(realm, here) == account::make_client_realm(realm, here) &&
-                   account::make_client_realm(realm, here) !=
-                       account::make_client_realm(realm, there) &&
-                   account::make_client_realm(realm, here) != realm,
-               "a client sees a different realm for each host key");
         ann = account::make_proof(realm, "ann", "a password of ann's");
         // The host only compares proofs, so any will do.
         const account::Proof bob{7, 7, 7};

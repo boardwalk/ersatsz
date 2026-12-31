@@ -24,9 +24,7 @@ constexpr std::uint16_t kPort = 24642;
 // Gives every client that connects a link to the host.
 class HostTransport {
 public:
-    // Clients recognize the host by its keys.
-    HostTransport(Server& host, std::unique_ptr<net::Datagrams> datagrams, std::uint64_t seed,
-                  const net::KeyPair& own);
+    HostTransport(Server& host, std::unique_ptr<net::Datagrams> datagrams, std::uint64_t seed);
 
     // Call these before and after each tick. Packets only leave at the host's send
     // rate, with the messages of the ticks since the last ones.
@@ -58,10 +56,8 @@ private:
 // A link to a host on another machine.
 class ClientTransport {
 public:
-    // `expected` is the host's key, if the client has met it before.
     ClientTransport(std::unique_ptr<net::Datagrams> datagrams, const net::Address& host,
-                    std::string map_path, std::uint64_t seed, const net::KeyPair& own,
-                    std::optional<net::Key> expected = std::nullopt);
+                    std::string map_path, std::uint64_t seed);
 
     [[nodiscard]] const std::shared_ptr<Link>& get_link() const {
         return link_;
@@ -90,9 +86,6 @@ public:
     }
     [[nodiscard]] std::uint64_t count_unreadable() const {
         return unreadable_;
-    }
-    [[nodiscard]] const std::optional<net::Key>& get_host_key() const {
-        return client_.get_host_key();
     }
 
 private:

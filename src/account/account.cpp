@@ -97,18 +97,6 @@ Proof make_proof(const Realm& realm, std::string_view name, std::string_view pas
     return proof;
 }
 
-Realm make_client_realm(const Realm& realm, const HostKey& host) {
-    constexpr std::string_view kWhat = "ersatsz realm";
-    Realm client_realm{};
-    crypto_blake2b_ctx hash;
-    crypto_blake2b_init(&hash, client_realm.size());
-    crypto_blake2b_update(&hash, get_bytes(kWhat), kWhat.size());
-    crypto_blake2b_update(&hash, realm.data(), realm.size());
-    crypto_blake2b_update(&hash, host.data(), host.size());
-    crypto_blake2b_final(&hash, client_realm.data());
-    return client_realm;
-}
-
 ProofHash hash_proof(const Proof& proof) {
     constexpr std::string_view kWhat = "ersatsz account";
     ProofHash proof_hash{};
@@ -144,12 +132,6 @@ Realm make_realm() {
     Realm realm{};
     fill_randomly(realm);
     return realm;
-}
-
-HostKey make_host_secret() {
-    HostKey secret{};
-    fill_randomly(secret);
-    return secret;
 }
 
 bool Account::has_flag(std::string_view flag) const {

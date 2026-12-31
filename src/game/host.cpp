@@ -33,7 +33,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 47;
+constexpr std::uint64_t kFormat = 48;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kObjectsKey = "world/objects";
@@ -196,22 +196,17 @@ bool read_world(WorldState& state) {
         good = good && record::decode_cbor(*bytes, state.send_rate);
     }
     const std::optional<std::string> realm = state.store->get(account::kRealmKey);
-    const std::optional<std::string> host_secret = state.store->get(account::kHostKeyKey);
-    if (!realm && !host_secret) {
+    if (!realm) {
         // A new world.
         state.realm = account::make_realm();
-        state.host_secret = account::make_host_secret();
         store::Batch batch;
         // Written with the format, so that the store is valid even if nothing else is
         // saved.
         batch.put(std::string(kFormatKey), record::encode_cbor(kFormat));
         batch.put(std::string(account::kRealmKey), record::encode_cbor(state.realm));
-        batch.put(std::string(account::kHostKeyKey), record::encode_cbor(state.host_secret));
         state.store->write(std::move(batch));
     } else {
-        // Without either, every password would be wrong.
-        good = good && realm && host_secret && record::decode_cbor(*realm, state.realm) &&
-               record::decode_cbor(*host_secret, state.host_secret);
+        good = good && record::decode_cbor(*realm, state.realm);
     }
     if (!good) {
         logging::log_error(kLog, "could not read the saved world");

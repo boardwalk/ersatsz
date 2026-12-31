@@ -8,7 +8,6 @@
 #include "game/host.h"
 #include "game/level.h"
 #include "game/messages.h"
-#include "net/noise.h"
 #include "session/predictor.h"
 #include "session/server.h"
 #include "session/transport.h"
@@ -35,9 +34,7 @@ namespace {
 // transport.
 struct Elsewhere {
     Elsewhere(Wires& wires, const net::Address& at, const net::Address& host)
-        : joining(std::make_unique<End>(wires, at), host, "", at.ip,
-                  net::make_key_pair(net::generate_random_key())),
-          ahead(joining.get_link()) {}
+        : joining(std::make_unique<End>(wires, at), host, "", at.ip), ahead(joining.get_link()) {}
 
     void run_tick(const std::map<session::Seat, sim::Input>& asked = {}) {
         joining.receive();
@@ -71,8 +68,7 @@ void check_slow_sending() {
     session::Server host(std::move(game));
     Wires wires;
     const net::Address host_at{.ip = 1, .port = session::kPort};
-    session::HostTransport hosting(host, std::make_unique<End>(wires, host_at), 9,
-                                   net::make_key_pair(net::generate_random_key()));
+    session::HostTransport hosting(host, std::make_unique<End>(wires, host_at), 9);
     Elsewhere one(wires, {.ip = 2, .port = 5}, host_at);
     const auto run_ticks = [&](int count) {
         for (int tick = 0; tick < count; ++tick) {
@@ -123,8 +119,7 @@ void check_transport() {
         game::create_host(std::move(*made), std::nullopt, check::get_scripts(), false, recipe));
     Wires wires;
     const net::Address host_at{.ip = 1, .port = session::kPort};
-    session::HostTransport hosting(host, std::make_unique<End>(wires, host_at), 9,
-                                   net::make_key_pair(net::generate_random_key()));
+    session::HostTransport hosting(host, std::make_unique<End>(wires, host_at), 9);
     Elsewhere one(wires, {.ip = 2, .port = 5}, host_at);
     Elsewhere two(wires, {.ip = 3, .port = 5}, host_at);
     bool two_there = true;

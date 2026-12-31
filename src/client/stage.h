@@ -176,7 +176,6 @@ std::unique_ptr<Stage> make_hosted_stage(render::Renderer& renderer,
                                          const HostOptions& options, const PlayerSetup& players,
                                          bool bot, bool deterministic);
 
-// Any host is trusted if there is no `user_folder`.
 struct JoinSetup {
     user::ServerAddress server;
     std::string map;
