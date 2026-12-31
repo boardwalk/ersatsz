@@ -2,7 +2,7 @@
 
     uv run build.py                      build everything (debug)
     uv run build.py --config release     debug, release, asan, tsan or profile
-    uv run build.py run client           build, then run a program
+    uv run build.py run game             build, then run the game, or another program
     uv run build.py run simcheck -- 600  arguments after "--" go to the program
     uv run build.py check                build, then run the checks: the programs in
                                          checks/, the types of the Luau scripts, the
@@ -178,18 +178,12 @@ class Module:
     """One folder of our code. All .cpp files in it are compiled."""
 
     name: str
-    # The name of the program, or None if the module is only linked into others.
-    program: str | None = None
-    # The modules that are linked into this program.
-    uses: tuple[str, ...] = ()
     # The libraries built with CMake whose headers the module can include: "SDL" and
     # "curl". The simulation must not use SDL.
     built: tuple[str, ...] = ()
     # The libraries from LIBRARIES whose headers the module can include. A program is
     # linked with its own libraries and those of its modules.
     libraries: tuple[str, ...] = ()
-    # Whether `build.py package` puts the program into the archive for players.
-    shipped: bool = True
     # The folder, if it is not src/<name>.
     folder: str = ""
 
@@ -198,19 +192,30 @@ class Module:
         return ROOT / (self.folder or f"src/{self.name}")
 
 
-def define_check(name: str, uses: tuple[str, ...] = (), **options) -> Module:
+@dataclass(frozen=True)
+class Program(Module):
+    """A folder of code with a main function. Its name is for `build.py run`, and can be that
+    of a module too."""
+
+    # The name of the file, without .exe.
+    file: str = ""
+    # The modules that are linked into it.
+    uses: tuple[str, ...] = ()
+    # Whether `build.py package` puts it into the archive for players.
+    shipped: bool = False
+
+
+def define_check(name: str, uses: tuple[str, ...] = (), **options) -> Program:
     """A program that checks the game: ersatsz-<name>check, in checks/<name>. Every
     check also gets checks/common and the modules that it needs."""
     shared = ("checks", "files", "fault", "logging")
-    return Module(f"{name}check", program=f"ersatsz-{name}check", shipped=False,
-                  folder=f"checks/{name}", uses=tuple(dict.fromkeys((*shared, *uses))), **options)  # fmt: skip
+    return Program(f"{name}check", file=f"ersatsz-{name}check", folder=f"checks/{name}",
+                   uses=tuple(dict.fromkeys((*shared, *uses))), **options)  # fmt: skip
 
 
-def define_tool(folder: str, program: str, name: str = "", **options) -> Module:
-    """A program for working on the game's files, in tools/<folder>."""
-    options["uses"] = ("files", *options.get("uses", ()))
-    return Module(name or folder, program=program, shipped=False, folder=f"tools/{folder}",
-                  **options)  # fmt: skip
+def define_tool(name: str, uses: tuple[str, ...] = (), **options) -> Program:
+    """A program for working on the game's files: ersatsz-<name>, in tools/<name>."""
+    return Program(name, file=f"ersatsz-{name}", folder=f"tools/{name}", uses=("files", *uses), **options)
 
 
 MODULES = [
@@ -226,13 +231,13 @@ MODULES = [
     # Reads whole files, and writes them completely or not at all.
     Module("files"),
     # Reports crashes in the log.
-    Module("fault", uses=("logging",)),
+    Module("fault"),
     # Finds the game's own files, shipped or downloaded.
-    Module("assets", uses=("files",)),
+    Module("assets"),
     # Seals downloadable files, so that only the game can open them.
     Module("seal", libraries=("monocypher", "zstd")),
     # Downloads files into the user's cache.
-    Module("fetch", uses=("assets", "seal", "files", "logging"), built=("curl",)),
+    Module("fetch", built=("curl",)),
     Module("settings", libraries=("Luau",)),
     # Bindings of actions to buttons, sticks and keys.
     Module("bindings", built=("SDL",)),
@@ -271,9 +276,17 @@ MODULES = [
     Module("interface", libraries=("Luau",)),
     # The visible world: its meshes, and the parts that are shown.
     Module("view"),
-    Module(
-        "client",
-        program="ersatsz",
+    # What the checks share.
+    Module("checks", folder="checks/common"),
+    Module("hand_dungeon", folder="checks/hand_dungeon"),
+]
+
+PROGRAMS = [
+    Program(
+        "game",
+        file="ersatsz",
+        folder="src/client",
+        shipped=True,
         uses=(
             "logging",
             "files",
@@ -308,8 +321,6 @@ MODULES = [
         built=("SDL",),
     ),
     # --- The checks. `build.py check` runs all of them except land.
-    Module("checks", folder="checks/common"),
-    Module("hand_dungeon", folder="checks/hand_dungeon"),
     define_check("sim", uses=("hand_dungeon", "logging", "work", "assets", "record", "script", "world", "land", "dungeon", "places", "physics", "sim")),
     # Runs the checks of the game's scripts, which are scripts too.
     define_check(
@@ -358,17 +369,16 @@ MODULES = [
     ),
     # --- The tools.
     # Makes the map of the world.
-    define_tool("mapgen", "ersatsz-mapgen", uses=("logging", "assets", "record", "script", "world", "land", "dungeon", "places", "image")),
+    define_tool("mapgen", uses=("logging", "assets", "record", "script", "world", "land", "dungeon", "places", "image")),
     # Shows and changes the contents of a store as text.
-    define_tool("store", "ersatsz-store", name="storetool", uses=("logging", "record", "store", "account")),
+    define_tool("store", uses=("logging", "record", "store", "account")),
     # Sends a command to a running server, as an account that the game has saved.
-    define_tool("command", "ersatsz-command", name="commandtool", uses=("logging", "fault", "work", "assets", "record", "store", "script", "world", "land", "dungeon", "places", "physics", "sim", "bot", "account", "user", "session", "game", "net"), built=("SDL",)),
+    define_tool("command", uses=("logging", "fault", "work", "assets", "record", "store", "script", "world", "land", "dungeon", "places", "physics", "sim", "bot", "account", "user", "session", "game", "net"), built=("SDL",)),
     # Seals a file that the game downloads, for `build.py publish`.
-    define_tool("seal", "ersatsz-seal", name="sealtool", uses=("seal",)),
+    define_tool("seal", uses=("seal",)),
     # Measures how dungeons play. Run it by hand (docs/measuring-dungeons.md).
     define_tool(
         "measure",
-        "ersatsz-measure",
         uses=(
             "logging", "fault", "work", "assets", "record", "script", "world", "land", "dungeon", "places", "physics", "sim",
         ),  # fmt: skip
@@ -376,7 +386,6 @@ MODULES = [
     # Runs Luau's type checker and linter on the scripts, for `build.py lint`.
     define_tool(
         "luaucheck",
-        "ersatsz-luaucheck",
         uses=(
             "logging", "fault", "work", "assets", "interface", "text", "settings",
             "record", "store", "script", "world", "land", "dungeon", "places", "physics", "sim", "bot", "account", "session", "game",
@@ -418,7 +427,7 @@ class Plan:
 
     out_dir: Path
     ninja_file: Path
-    programs: dict[str, Path]  # Module name -> program.
+    programs: dict[str, Path]  # The name of the program -> its file.
     # The licences of the libraries in the shipped programs, by library name.
     licences: dict[str, Path]
 
@@ -577,8 +586,8 @@ def write_ninja(
     ]
     after_shaders = " || " + " ".join(map(format_ninja_path, shaders)) if shaders else ""
 
-    objects: dict[str, list[Path]] = {}
-    for module in MODULES:
+    objects: dict[Module, list[Path]] = {}
+    for module in (*MODULES, *PROGRAMS):
         if not module.dir.is_dir():
             fail(f"{module.dir.relative_to(ROOT)} does not exist")
         # A header-only module has nothing to compile.
@@ -589,7 +598,7 @@ def write_ninja(
         for name in module.built:
             flags += ["-isystem", str(built[name].include_dir), *built[name].flags]
         flags += get_use_flags(module.libraries)
-        objects[module.name] = [
+        objects[module] = [
             add_compile_line(source, ROOT, flags, after_shaders) for source in sources
         ]
     lines.append("")
@@ -608,32 +617,29 @@ def write_ninja(
 
     programs: dict[str, Path] = {}
     licences: dict[str, Path] = {}
-    for module in MODULES:
-        if module.program is None:
-            continue
+    by_name = {module.name: module for module in MODULES}
+    for program in PROGRAMS:
         # For another system, build only the programs for players, because the checks
         # and tools cannot run here.
-        if target != get_host_target() and not module.shipped:
+        if target != get_host_target() and not program.shipped:
             continue
-        exe = out_dir / "bin" / (module.program + target.exe_suffix)
-        programs[module.name] = exe
-        inputs = [obj for name in (module.name, *module.uses) for obj in objects[name]]
-        by_name = {m.name: m for m in MODULES}
-        wanted = tuple(
-            lib for name in (module.name, *module.uses) for lib in by_name[name].libraries
-        )
+        exe = out_dir / "bin" / (program.file + target.exe_suffix)
+        programs[program.name] = exe
+        parts = [program, *(by_name[name] for name in program.uses)]
+        inputs = [obj for part in parts for obj in objects[part]]
+        wanted = tuple(library for part in parts for library in part.libraries)
         for library in add_dependencies(wanted):
             inputs += library_objects[library.name]
         inputs += resources
         libs = list(link_flags)
         line = f"build {format_ninja_path(exe)}: link {' '.join(map(format_ninja_path, inputs))}"
-        linked = dict.fromkeys(name for m in (module.name, *module.uses) for name in by_name[m].built)
+        linked = dict.fromkeys(name for part in parts for name in part.built)
         if linked:
             line += " | " + " ".join(format_ninja_path(built[name].library) for name in linked)
         for name in linked:
             libs = built[name].link_args + libs
         lines += [line, f"  libs = {join_for_shell(libs)}"]
-        if module.shipped:
+        if program.shipped:
             for library in add_dependencies(wanted):
                 licences[library.vendor or library.name] = library.dir / library.licence
             for name in linked:
@@ -798,7 +804,7 @@ def start_rendering(
             settings.write_text(RENDER_CHECK_SETTINGS[name])
             arguments = [*arguments, "--settings", str(settings)]
         command = [
-            plan.programs["client"], "--headless", "--validate", "--game", str(game), *arguments,
+            plan.programs["game"], "--headless", "--validate", "--game", str(game), *arguments,
             "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),
         ]  # fmt: skip
         frames[name] = (frame, start(command, env=environment))
@@ -856,7 +862,7 @@ def check_replay(plan: Plan, arguments: list[str], reference: Path, output: Path
     frames = arguments[arguments.index("--frames") + 1]
     run(
         [
-            plan.programs["client"], "--headless", "--validate", "--settings", "-", "--bindings", "-",
+            plan.programs["game"], "--headless", "--validate", "--settings", "-", "--bindings", "-",
             "--game", str(SMALL_GAME), "--replay", str(get_recording_path(output)), "--frames", frames,
             "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),
         ],
@@ -879,10 +885,10 @@ def run_package_command(args: argparse.Namespace) -> None:
     name = f"ersatsz-{target.name}"
     # The files in the archive, each as a path or as bytes.
     files: dict[str, Path | bytes] = {}
-    for module in MODULES:
-        if module.program and module.shipped:
-            program = plan.programs[module.name]
-            files[program.name] = program
+    for program in PROGRAMS:
+        if program.shipped:
+            file = plan.programs[program.name]
+            files[file.name] = file
     # The client contains these fonts and libraries, whose licences must be shipped with
     # it.
     for font in FONTS:
@@ -1025,7 +1031,7 @@ def run_publish_command(args: argparse.Namespace) -> None:
             fail(f"{source.relative_to(ROOT)} is only a Git LFS pointer; run: git lfs pull")
         print(f"sealing {name} (the first time takes a minute or two)")
         result = subprocess.run(
-            [plan.programs["sealtool"], source, PUBLISHED_TO],
+            [plan.programs["seal"], source, PUBLISHED_TO],
             capture_output=True, text=True,
         )  # fmt: skip
         if result.returncode != 0:
@@ -1053,8 +1059,8 @@ def run_publish_command(args: argparse.Namespace) -> None:
 
 
 def list_source_files(*suffixes: str) -> list[Path]:
-    """Return the files of every module."""
-    return sorted(p for m in MODULES for p in m.dir.rglob("*") if p.suffix in suffixes)
+    """Return the files of every module and program."""
+    return sorted(p for m in (*MODULES, *PROGRAMS) for p in m.dir.rglob("*") if p.suffix in suffixes)
 
 
 def run_lint_command(args: argparse.Namespace) -> None:
@@ -1110,7 +1116,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("build", help="build everything (the default)")
     run_parser = commands.add_parser("run", help="build, then run a program")
-    run_parser.add_argument("program", choices=[m.name for m in MODULES if m.program])
+    run_parser.add_argument("program", choices=[program.name for program in PROGRAMS])
     run_parser.add_argument("args", nargs=argparse.REMAINDER)
     commands.add_parser("check", help="build, then run the checks")
     commands.add_parser("package", help="build release and archive it in build/dist/")
