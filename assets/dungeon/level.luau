@@ -24,6 +24,8 @@ local PLINTH_HEIGHT = 1
 local DOOR_THICKNESS = 1
 -- The percentage of keys that a baddie carries.
 local CARRIED_KEYS = 30
+-- The percentage of ramps between rooms that have a trap.
+local TRAPPED_RAMPS = 25
 local BIND_POINT_SIZE = vector.create(1, 2.5, 1)
 local CHEST_SIZE = vector.create(2, 1.5, 2)
 
@@ -56,9 +58,12 @@ local function add_room(level: types.Level, design: Design, origin: vector)
     end
 end
 
+-- A ramp of a passage: the middle of its upper edge, and the side that it goes down to.
+type Ramp = { top: vector, down: Side }
+
 -- Adds the air of a straight passage, and the ramp in its middle if the floors
--- differ. A drop stays on the upper floor.
-local function add_straight(level: types.Level, a: vector, b: vector, is_drop: boolean, air: { Box })
+-- differ, which it returns. A drop stays on the upper floor.
+local function add_straight(level: types.Level, a: vector, b: vector, is_drop: boolean, air: { Box }): Ramp?
     local goes_east = a.z == b.z
     local near, far = a, b
     if a.x > b.x or a.z > b.z then
@@ -80,7 +85,7 @@ local function add_straight(level: types.Level, a: vector, b: vector, is_drop: b
     local low, high = math.min(near.y, far.y), math.max(near.y, far.y)
     if is_drop or low == high then
         table.insert(air, make_section(first, last, high, high + HEIGHT))
-        return
+        return nil
     end
     local ramp_first = first + (last - first - RAMP_LENGTH) // 2
     local ramp_last = ramp_first + RAMP_LENGTH
@@ -100,6 +105,11 @@ local function add_straight(level: types.Level, a: vector, b: vector, is_drop: b
         high_side = if far.y > near.y then rising else lattice.OPPOSITES[rising],
     }
     table.insert(level.parts, part)
+    local top = if far.y > near.y then ramp_last else ramp_first
+    return {
+        top = if goes_east then vector.create(top, high, near.z) else vector.create(near.x, high, top),
+        down = if far.y > near.y then lattice.OPPOSITES[rising] else rising,
+    }
 end
 
 -- Returns the middle of the side of a bend that faces `other`.
@@ -143,19 +153,43 @@ local function get_passages(plan: Plan, layout: Layout): { PlacedPassage }
     return placed
 end
 
-local function add_passage(level: types.Level, passage: PlacedPassage, is_drop: boolean)
+-- Adds its ramps to `ramps`.
+local function add_passage(level: types.Level, passage: PlacedPassage, is_drop: boolean, ramps: { Ramp })
     local air: { Box } = {}
     local from = passage.from.sill
     for index, center in passage.bends do
-        add_straight(level, from, get_bend_edge(center, from), false, air)
+        local ramp = add_straight(level, from, get_bend_edge(center, from), false, air)
+        if ramp then
+            table.insert(ramps, ramp)
+        end
         table.insert(air, {
             low = center - vector.create(HALF_WIDTH, 0, HALF_WIDTH),
             size = vector.create(2 * HALF_WIDTH, HEIGHT, 2 * HALF_WIDTH),
         })
         from = get_bend_edge(center, passage.bends[index + 1] or passage.to.sill)
     end
-    add_straight(level, from, passage.to.sill, is_drop, air)
+    local last = add_straight(level, from, passage.to.sill, is_drop, air)
+    if last then
+        table.insert(ramps, last)
+    end
     table.insert(level.spaces, air)
+end
+
+-- In radians, from east to the left.
+local YAWS: { [Side]: number } = { east = 0, north = math.pi / 2, west = math.pi, south = -math.pi / 2 }
+
+local function add_traps(level: types.Level, ramps: { Ramp }, chance: types.Chance)
+    local size = vector.create(RAMP_LENGTH, lattice.FLOOR_CELLS, 2 * HALF_WIDTH)
+    for _, ramp in ramps do
+        if chance:choose_below(100) < TRAPPED_RAMPS then
+            table.insert(level.objects, {
+                kind = "boulder_trap",
+                at = ramp.top,
+                values = { ramp = size * lattice.CELL_METRES } :: Values,
+                angles = { yaw = YAWS[ramp.down] },
+            })
+        end
+    end
 end
 
 -- Gives each key in a room its own place.
@@ -369,8 +403,9 @@ function levels.make(
         level.room_names[index] = room.design.name
     end
     local passages = get_passages(plan, layout)
+    local ramps: { Ramp } = {}
     for index, passage in passages do
-        add_passage(level, passage, plan.passages[index].is_drop)
+        add_passage(level, passage, plan.passages[index].is_drop, ramps)
     end
     local way_in: { Box } = {}
     local first = get_doorway(layout, plans.START, layout.entrance_doorway)
@@ -383,6 +418,8 @@ function levels.make(
     add_chests_and_bind_points(level, plan, layout)
     add_circuit(level, plan, layout, passages, key_cells)
     add_barriers(level, plan, passages)
+    -- Last, so that the rest of a dungeon does not depend on its traps.
+    add_traps(level, ramps, chance)
     return level
 end
 

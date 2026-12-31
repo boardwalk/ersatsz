@@ -15,6 +15,7 @@ type Projectile = {
     -- Its size for whoever it can hurt, in metres.
     radius: number,
     damage: number,
+    knock: number, -- in kg m/s
     -- Whoever sent it, which it never hits.
     attacker: types.Object?,
     -- True while it flies, for the ground that it may hit, and false once it is stuck in
@@ -48,7 +49,11 @@ local projectile: types.Kind<Projectile> = {
         -- Doors and chests have bodies too, but no health.
         local is_alive = other ~= nil and other.health ~= nil
         if other and is_alive and health.is_enemy(other) then
-            sim:send(other, "hurt", { damage = self.damage, attacker = self.attacker })
+            sim:send(other, "hurt", {
+                damage = self.damage,
+                attacker = self.attacker,
+                knock = vector.normalize(offset) * self.knock,
+            })
         end
         if distance and not is_alive then
             local way = vector.normalize(offset)

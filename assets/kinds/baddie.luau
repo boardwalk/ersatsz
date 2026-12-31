@@ -72,6 +72,7 @@ local STRIKE: melee_attack.Style = {
     length = 1.3,
     radius = 0.3,
     damage = 5,
+    knock = 120,
     is_target = is_target,
 }
 -- Together with the arm, this reaches about as far as the strike.

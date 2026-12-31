@@ -57,6 +57,7 @@ Most dungeons take about a millisecond, but a few take fifty or more, which is t
 - Rooms are placed one by one, outwards from the start. Each has a doorway that faces a doorway of a room already placed, on the same floor or one up or down. Going down is more likely than going up.
 - The other passages close loops. Each gets its route as soon as both its rooms are placed, while there is still space between them. It has as few bends as possible.
 - After each room, every room must still have enough doorways with space in front of them for the passages to come. If it does not, or if a passage finds no route, the room is taken back and put somewhere else.
+- One ramp in four has a boulder trap ([simulation.md](simulation.md)). They are chosen last, so the rest of a dungeon does not depend on them.
 - A drop comes out 4 m up the wall of the room it leads to, which is too high to jump back up.
 - An attempt ends after two placements for each room and six more, because starting over is faster than trying every way to go on from a bad start. If a plan does not fit after 24 attempts, another is made with fewer rooms. After eight plans, the smallest plan is used. About 98 in 100 dungeons get their first plan.
 - Failed attempts are made again each time, because only the seed is saved. Half of the crypts take less than 7 ms with all of their attempts, and the slowest of 150 took 50 (2026-12-27).

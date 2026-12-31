@@ -1,6 +1,7 @@
 -- Harm to whatever can be hurt. It arrives as `hurt` messages with an amount of
--- `damage` and the `attacker`, and each kind decides what happens when its health
--- runs out.
+-- `damage` and the `attacker`, if any, and each kind decides what happens when its
+-- health runs out. A message can also have a `knock`, in kg m/s, which `movement`
+-- turns into a push.
 
 local types = require("@sim")
 

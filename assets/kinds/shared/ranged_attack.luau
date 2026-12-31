@@ -25,6 +25,7 @@ export type Style = {
     range: number,
     radius: number,
     damage: number,
+    knock: number,
 }
 
 local ranged_attack = {}
@@ -56,6 +57,7 @@ local function make_projectile(self: types.Self<Attacking>, sim: types.Sim, styl
             range = style.range,
             radius = style.radius,
             damage = style.damage,
+            knock = style.knock,
             attacker = self,
             needs_ground = true,
         }, sim:make_orientation_along(motion))

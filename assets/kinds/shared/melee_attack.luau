@@ -24,6 +24,7 @@ export type Style = {
     length: number,
     radius: number,
     damage: number,
+    knock: number, -- in kg m/s
     is_target: (types.Object) -> boolean,
 }
 
@@ -59,7 +60,7 @@ local function send_hurt_at(self: types.Self<Attacking>, sim: types.Sim, style: 
         local name = `{other} `
         local hurt = self.melee_attack_hurt or " "
         if style.is_target(other) and not string.find(hurt, " " .. name, 1, true) then
-            sim:send(other, "hurt", { damage = style.damage, attacker = self })
+            sim:send(other, "hurt", { damage = style.damage, attacker = self, knock = facing * style.knock })
             self.melee_attack_hurt = hurt .. name
         end
     end

@@ -14,6 +14,7 @@ The user wrote an outline (their own file, no longer in the repository), and wan
 - Reviewed the same day; six findings fixed. Jolt wakes no neighbours when a body is removed, changed or put elsewhere, so `wake_around` does. A client may be told of a place late, so only bodies right over changed ground are woken, or it would differ from the host.
 - Changing the body from short to long inside a step throws it out: hence the value `tucked`.
 - Staying on ramps in a sprint is on purpose. The user pointed out that a real body would fly off; letting a sprint do that is an idea for when the trap is in.
-- Order agreed: this, then triggers and a trap with a rolling ball, then portals with a full orientation (people stand up again after one, and the camera eases back).
+- The trap was built 2026-12-30 in Luau alone (`boulder_trap`, `boulder`, a `knock` in `hurt` messages), on ramps of passages, because the normal world is flat. Ideas left: a body that only reports contacts, damping, letting a sprint fly off a ramp.
+- Next in the agreed order: portals with a full orientation (people stand up again after one, and the camera eases back).
 
 See [[bodies-from-kinds]], [[basic-features-whole]], [[keep-physics-open]].

@@ -196,10 +196,22 @@ local function find_ground(self: Self, sim: types.Sim, position: types.Position,
     }
 end
 
+-- Returns the push that attacks since the last turn gave it, in kg m/s.
+local function get_knock(self: Self, sim: types.Sim): vector
+    local knock = NO_PUSH
+    for _, message in sim:get_messages(self) do
+        local push: vector? = message.knock
+        if message.what == "hurt" and push then
+            knock += get_flat(push)
+        end
+    end
+    return knock
+end
+
 -- Returns the share of the grip that is left, after the hits since the last turn. Only what
 -- the others did counts, and not running into them.
-local function update_grip(self: Self, sim: types.Sim, contacts: { types.Contact }): number
-    local hit = NO_PUSH
+local function update_grip(self: Self, sim: types.Sim, contacts: { types.Contact }, knock: vector): number
+    local hit = knock
     for _, contact in contacts do
         local strength = vector.magnitude(contact.impulse)
         if contact.mass and strength > 0 then
@@ -290,7 +302,8 @@ function movement.step(self: Self, sim: types.Sim, wish: Wish)
 
     -- Along the ground, and relative to it.
     local contacts = sim:get_contacts(self)
-    local grip = update_grip(self, sim, contacts)
+    local knock = get_knock(self, sim)
+    local grip = update_grip(self, sim, contacts, knock)
     local push, asking = take_push(self, sim, wish.push)
     local base = if ground then get_flat(ground.velocity) else NO_PUSH
     local wanted = base + push * (if wish.sprint then SPRINT_SPEED else movement.RUN_SPEED)
@@ -300,6 +313,7 @@ function movement.step(self: Self, sim: types.Sim, wish: Wish)
         most = if vector.dot(along - base, push) < 0 then GRIP * REVERSE else GRIP
     end
     along += limit_push(sim, contacts, approach(along, wanted, most * grip * seconds) - along)
+    along += knock / bodies.MASS
 
     local rise = before.y
     if jump then

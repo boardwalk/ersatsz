@@ -93,6 +93,7 @@ local MELEE: melee_attack.Style = {
     length = 1.8,
     radius = 0.35,
     damage = 10,
+    knock = 200,
     is_target = health.is_enemy,
 }
 
@@ -109,6 +110,7 @@ local RANGED: ranged_attack.Style = {
     -- The same as the melee attack's.
     radius = 0.35,
     damage = 10,
+    knock = 160,
 }
 
 -- Returns an angle between -pi and pi.

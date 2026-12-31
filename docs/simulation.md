@@ -83,6 +83,7 @@ How it works (`src/sim/moving_bodies.h`):
 - **It stays on the ground** where that drops away, as at the top of a ramp, even in a sprint. A real body would fly off. The feet look as far down as the steepest ground can drop in a turn, so this does not depend on the tick rate.
 - **Grip** is the most that it can change its speed along the ground. The speed is relative to the ground, so a lift or a platform carries it.
 - **Hits** take the grip away, and it comes back within 0.8 seconds. Without that, it would cancel a knock at once. Only what the other did counts, so running into something heavy does not do it.
+- **Attacks** knock too. A `hurt` message can have a `knock` in kg m/s, which counts like a hit by a body.
 - **Pushing** is limited to 600 N, whatever the grip. A crate of 60 kg slides along, and one of 200 kg stops soon after the first bump.
 - The feet go through dynamic bodies lighter than 15 kg, because one cannot stand on a small ball.
 - Its own gravity is three to four times the real one, so the body's `gravity` is 0 and the script pulls it down.
@@ -160,6 +161,7 @@ The numbers are at the top of each script in `assets/kinds`.
 - **Keys and doors come back** in world time: a key 1 minute after someone takes it, while its lock is closed, with a new baddie if one carries it, and the door 10 minutes after it was opened, with a new key. A door waits while someone stands in the doorway. Players keep the keys they have, but the keys of a door that was opened are worth nothing.
 - **Makers** are locks, key places and spawners. Each makes something, and makes it again some time after it is gone. `made.is_next_due` in `assets/kinds/shared/made.luau` does the waiting for all of them. The wait starts and ends only while a character is within 100 m, because further away the last one could be asleep. It looks at the time first and searches only when that is over, so a waiting object costs almost nothing. A script that only needs to look around now and then asks `timing.is_time_for` (`shared/timing.luau`).
 - **A spawner** makes a baddie once a character is within 100 m, and another 5 minutes of world time after that one dies. It has no look, so only its marker shows it. Generated dungeons have them (see [dungeons.md](dungeons.md)), A bot only walks, so the engine sets `for_bot` on every object of its level. Then a spawner makes nothing, and a key place lets its key lie there.
+- **A boulder trap** stands on some of the ramps between rooms. When someone is on the lower part of the ramp, it drops a `boulder` at the top, which rolls down: towards whoever comes up, or after whoever goes down. It is ready again a minute later. The boulder is an ordinary dynamic body of 200 kg, so the physics engine does all of the rolling and most of the knocking over. It takes 10 points from each one that it runs into at 2.5 m/s or more, and is gone after 12 seconds. All of it is in `assets/kinds/boulder_trap.luau` and `boulder.luau`.
 
 ## Looks
 
