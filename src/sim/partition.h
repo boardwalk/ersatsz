@@ -133,7 +133,7 @@ public:
         constexpr float kFurther = 0.1F;
         constexpr float kSteepest = 0.64F; // the cosine of 50 degrees
         const float radius = outline.radius * 0.8F;
-        const world::Vec3 middle = get_middle_height(outline);
+        const world::Vec3 middle = get_middle(outline);
         const std::optional<CastHit> ground =
             queries_.cast(world::add_offset(now.position, middle),
                           {0.0F, -std::max(middle.y - radius + kFurther, kFurther), 0.0F}, radius,
@@ -681,10 +681,10 @@ private:
         if (entered == portals_.end()) {
             return;
         }
-        bodies_.set_velocities(body, world::rotate_around_up(now.velocity, entered->turn),
-                               world::rotate_around_up(now.angular_velocity, entered->turn));
+        bodies_.set_velocities(body, world::rotate(entered->turn, now.velocity),
+                               world::rotate(entered->turn, now.angular_velocity));
         put_at_exit(body, world::get_exit_position(*entered, now.position),
-                    world::rotate_around_up(now.orientation, entered->turn));
+                    entered->turn * now.orientation);
     }
 
     void put_at_exit(MovingBody& body, const world::Position& exit,

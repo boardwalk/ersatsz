@@ -171,7 +171,10 @@ private:
             } else if (object.kind == "spawner") {
                 baddies_.push_back(place);
             } else if (object.kind == "portal") {
-                exit_ = place;
+                // The place to stand in the middle of its opening.
+                exit_ = place + (world::rotate(object.orientation, {0.0F, 1.0F, 0.0F}) -
+                                 world::Vec3(0.0F, 1.0F, 0.0F)) *
+                                    (0.5F * world::kPortalHeight * world::kCellsPerMetre);
                 map_.exit_facing = world::get_level_forward(object.orientation);
             }
             const auto* box = find_value<world::Vec3>(object, "size");

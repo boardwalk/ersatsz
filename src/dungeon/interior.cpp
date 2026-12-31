@@ -294,14 +294,15 @@ private:
             return std::nullopt;
         }
         return Exit{
-            .cell = read_field("at", &Reader::read_cell),
-            .side = read_field("side", &Reader::read_side),
-            .to = read_field("to", &Reader::read_optional_cell),
+            .middle = read_field("middle", &Reader::read_point),
+            .orientation = read_field("angles", &Reader::read_orientation),
+            .to = read_field("to", &Reader::read_optional_point),
+            .to_orientation = read_field("to_angles", &Reader::read_orientation),
         };
     }
 
-    [[nodiscard]] std::optional<world::Cell> read_optional_cell() const {
-        return lua_isnil(L, -1) ? std::nullopt : std::optional(read_cell());
+    [[nodiscard]] std::optional<world::Vec3> read_optional_point() const {
+        return lua_isnil(L, -1) ? std::nullopt : std::optional(read_point());
     }
 
     [[nodiscard]] std::array<world::Cell, 2> read_pair() const {
@@ -536,13 +537,15 @@ export type Part = {
     high_side: Side?,
 }
 
+-- In radians, as in `sim:make_orientation`.
+export type Angles = { yaw: number?, pitch: number?, roll: number? }
+
 -- An object that is there at the start, with its first values. It may be between cells.
 export type Object = {
     kind: string,
     at: vector,
     values: { [string]: boolean | number | string | vector },
-    -- How it is turned, in radians, as in `sim:make_orientation`.
-    angles: { yaw: number?, pitch: number?, roll: number? }?,
+    angles: Angles?,
 }
 
 -- What stands outside, on the ground that the object claims. Making it must be quick.
@@ -568,9 +571,9 @@ export type Level = {
     spaces: { { Box } },
     parts: { Part },
     objects: { Object },
-    -- The middle of the exit's foot, one of the two sides that it faces, and where it
-    -- leads.
-    exit: { at: vector, side: Side, to: vector? }?,
+    -- The middle of the exit's opening and how it is turned, and the same for the foot of
+    -- where it leads. Forward is the way through, and both may be between cells.
+    exit: { middle: vector, angles: Angles?, to: vector?, to_angles: Angles? }?,
 
     -- The rest is for tests.
 

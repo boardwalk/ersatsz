@@ -147,20 +147,21 @@ public:
         });
     }
 
-    void add_exit_portal(const Exit& exit, world::Cell from, const world::Position& leads_to) {
-        // In the order of world::Side.
-        static constexpr std::array<world::Vec3, 4> kDirections = {
-            world::Vec3(1.0F, 0.0F, 0.0F),
-            world::Vec3(0.0F, 0.0F, 1.0F),
-            world::Vec3(-1.0F, 0.0F, 0.0F),
-            world::Vec3(0.0F, 0.0F, -1.0F),
+    // Without a place on the other side, it leads to its own.
+    world::Position add_exit_portal(const Exit& exit, world::Cell from) {
+        const world::Vec3 to_middle =
+            world::rotate(exit.orientation, {0.0F, world::kPortalHeight * 0.5F, 0.0F});
+        const world::Position foot =
+            world::add_offset(get_point(base_ + from, exit.middle), to_middle * -1.0F);
+        const world::Portal portal{
+            .position = foot,
+            .orientation = exit.orientation,
+            .to = exit.to ? get_point(base_ + from, *exit.to) : foot,
+            .turn = exit.to ? exit.to_orientation * world::invert(exit.orientation)
+                            : world::Orientation(),
         };
-        level_.objects.push_back(world::make_portal_object({
-            .position = get_position(from + exit.cell),
-            .facing = kDirections.at(static_cast<std::size_t>(exit.side)),
-            .to = leads_to,
-            .turn = 0.0F,
-        }));
+        level_.objects.push_back(world::make_portal_object(portal));
+        return portal.to;
     }
 
     // Adds the walk outside: how to get to the entrance, and where the exit leads.
@@ -242,9 +243,7 @@ GeneratedDungeon build(const Request& request, const Design& design, bool has_fi
         builder.add_part(part);
     }
     if (design.interior && design.interior->exit) {
-        const Exit& exit = *design.interior->exit;
-        const world::Position leads_to = builder.get_position(inner + exit.to.value_or(exit.cell));
-        builder.add_exit_portal(exit, inner, leads_to);
+        const world::Position leads_to = builder.add_exit_portal(*design.interior->exit, inner);
         builder.add_walk_outside({entrance}, leads_to);
     }
     for (const PlacedObject& object : outside.objects) {

@@ -40,10 +40,13 @@ struct PlacedObject {
     world::Orientation orientation;
 };
 
+// `middle` is that of the opening, and `to` the middle of the foot on the other side. Both
+// are in cells, and may be between them.
 struct Exit {
-    world::Cell cell;
-    world::Side side = world::Side::East;
-    std::optional<world::Cell> to;
+    world::Vec3 middle;
+    world::Orientation orientation;
+    std::optional<world::Vec3> to;
+    world::Orientation to_orientation;
 };
 
 // The type Level in assets/types/dungeon.luau describes these. Positions are in cells

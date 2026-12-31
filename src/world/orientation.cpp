@@ -80,6 +80,15 @@ Orientation normalize(Orientation orientation) {
     return {.x = x / length, .y = y / length, .z = z / length, .w = w / length};
 }
 
+Orientation invert(Orientation orientation) {
+    return {
+        .x = -orientation.x,
+        .y = -orientation.y,
+        .z = -orientation.z,
+        .w = orientation.w,
+    };
+}
+
 Orientation operator*(Orientation a, Orientation b) {
     return normalize({
         .x = (a.w * b.x) + (a.x * b.w) + (a.y * b.z) - (a.z * b.y),
@@ -96,14 +105,7 @@ Vec3 rotate(Orientation orientation, Vec3 v) {
 }
 
 Vec3 rotate_back(Orientation orientation, Vec3 v) {
-    return rotate(
-        Orientation{
-            .x = -orientation.x,
-            .y = -orientation.y,
-            .z = -orientation.z,
-            .w = orientation.w,
-        },
-        v);
+    return rotate(invert(orientation), v);
 }
 
 Vec3 get_forward(Orientation orientation) {
@@ -115,10 +117,6 @@ Vec3 get_level_forward(Orientation orientation) {
     const float level = std::sqrt((forward.x * forward.x) + (forward.z * forward.z));
     return level > 1.0e-3F ? Vec3(forward.x / level, 0.0F, forward.z / level)
                            : Vec3(1.0F, 0.0F, 0.0F);
-}
-
-Orientation rotate_around_up(Orientation orientation, float turn) {
-    return turn == 0.0F ? orientation : make_orientation(-turn, 0.0F, 0.0F) * orientation;
 }
 
 } // namespace world

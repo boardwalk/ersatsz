@@ -13,6 +13,8 @@ namespace {
 
 constexpr float kSteps = 65536.0F / static_cast<float>(world::kSectorSize);
 
+constexpr float kDirectionSteps = 10000.0F;
+
 std::uint16_t convert_to_steps(float metres) {
     return static_cast<std::uint16_t>(std::clamp(std::floor(metres * kSteps), 0.0F, 65535.0F));
 }
@@ -42,6 +44,20 @@ world::Position get_position(const Spot& spot) {
     };
 }
 
+Direction make_direction(world::Vec3 direction) {
+    const auto convert = [](float value) {
+        return static_cast<std::int16_t>(
+            std::lround(std::clamp(value, -1.0F, 1.0F) * kDirectionSteps));
+    };
+    return {.x = convert(direction.x), .y = convert(direction.y), .z = convert(direction.z)};
+}
+
+world::Vec3 get_up(const Look& look) {
+    return world::Vec3(static_cast<float>(look.up.x), static_cast<float>(look.up.y),
+                       static_cast<float>(look.up.z)) *
+           (1.0F / kDirectionSteps);
+}
+
 record::Value encode(const Look& look) {
     record::List list;
     const auto put = [&](std::int64_t whole) { list.items.push_back(record::make_value(whole)); };
@@ -53,13 +69,16 @@ record::Value encode(const Look& look) {
         put(spot->y);
         put(spot->z);
     }
+    put(look.up.x);
+    put(look.up.y);
+    put(look.up.z);
     put(look.extra_fov);
     put((look.behind_portal ? 1 : 0) + (look.jumped ? 2 : 0) + (look.map_open ? 4 : 0));
     return record::Value(std::move(list));
 }
 
 bool decode(const record::Value& value, Look& look) {
-    constexpr std::size_t kNumbers = 14;
+    constexpr std::size_t kNumbers = 17;
     const auto* list = value.get_if<record::List>();
     if (list == nullptr || list->items.size() != kNumbers) {
         return false;
@@ -77,6 +96,9 @@ bool decode(const record::Value& value, Look& look) {
         take(spot->y);
         take(spot->z);
     }
+    take(look.up.x);
+    take(look.up.y);
+    take(look.up.z);
     take(look.extra_fov);
     std::uint8_t flags = 0;
     take(flags);

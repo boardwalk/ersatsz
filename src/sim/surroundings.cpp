@@ -3,36 +3,21 @@
 #include "sim/object.h"
 
 #include <algorithm>
-#include <cmath>
-#include <numbers>
-#include <string_view>
 #include <variant>
 
 namespace sim {
-
-namespace {
-
-// Scripts can give any number. The sine of a huge one is not the same on every
-// machine, so this stays within one full turn.
-float convert_to_turn(const double* radians) {
-    if (radians == nullptr || !std::isfinite(*radians)) {
-        return 0.0F;
-    }
-    return static_cast<float>(std::fmod(*radians, 2.0 * std::numbers::pi));
-}
-
-} // namespace
 
 std::optional<world::Portal> make_portal(const Object& object) {
     const auto* leads_to = std::get_if<world::Position>(find_value(object.values, kLeadsTo));
     if (leads_to == nullptr) {
         return std::nullopt;
     }
+    const auto* exit = std::get_if<world::Orientation>(find_value(object.values, kExitOrientation));
     return world::Portal{
         .position = object.position,
-        .facing = world::get_level_forward(object.orientation),
+        .orientation = object.orientation,
         .to = *leads_to,
-        .turn = convert_to_turn(std::get_if<double>(find_value(object.values, kTurn))),
+        .turn = exit != nullptr ? *exit * world::invert(object.orientation) : world::Orientation(),
     };
 }
 

@@ -3,7 +3,6 @@
 #include "common/check.h"
 #include "record/fields.h"
 #include "world/encoding.h"
-#include "world/level.h"
 #include "world/orientation.h"
 
 #include <algorithm>
@@ -37,9 +36,8 @@ void check_orientations() {
     check::expect(is_near(get_forward(all), {std::cos(-0.4F) * std::cos(0.7F), std::sin(-0.4F),
                                              -std::cos(-0.4F) * std::sin(0.7F)}) &&
                       is_near(rotate_back(all, rotate(all, v)), v) &&
-                      is_near(rotate(rotate_around_up(all, 0.9F), v),
-                              world::rotate_around_up(rotate(all, v), 0.9F)),
-                  "an orientation turns vectors there and back, and through a portal");
+                      is_near(rotate(world::invert(all), v), rotate_back(all, v)),
+                  "an orientation turns vectors there and back");
 
     // Also almost west, where an angle from a cosine alone would be wrong, and straight up.
     const std::array ways = {

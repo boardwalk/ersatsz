@@ -22,12 +22,14 @@ template <typename T>
     std::vector<world::Portal> portals;
     for (const world::LevelObject& object : level.objects) {
         const auto* leads_to = find_object_value<world::Position>(object, "leads_to");
+        const auto* exit = find_object_value<world::Orientation>(object, "exit_orientation");
         if (object.kind == "portal" && leads_to != nullptr) {
             portals.push_back({
                 .position = object.position,
-                .facing = world::get_level_forward(object.orientation),
+                .orientation = object.orientation,
                 .to = *leads_to,
-                .turn = 0.0F,
+                .turn = exit != nullptr ? *exit * world::invert(object.orientation)
+                                        : world::Orientation(),
             });
         }
     }

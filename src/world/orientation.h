@@ -25,6 +25,9 @@ struct Orientation {
 // Returns it with a length of one, or no turn if that is impossible.
 [[nodiscard]] Orientation normalize(Orientation orientation);
 
+// The turn that brings it back.
+[[nodiscard]] Orientation invert(Orientation orientation);
+
 // The turn `b` and then `a`, both along the world's directions.
 [[nodiscard]] Orientation operator*(Orientation a, Orientation b);
 
@@ -35,8 +38,5 @@ struct Orientation {
 // The way forward along the ground, one metre long. It is east for one that points straight
 // up or down.
 [[nodiscard]] Vec3 get_level_forward(Orientation orientation);
-
-// As rotate_around_up() for a vector: from east towards south.
-[[nodiscard]] Orientation rotate_around_up(Orientation orientation, float turn);
 
 } // namespace world

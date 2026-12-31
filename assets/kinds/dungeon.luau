@@ -26,6 +26,8 @@ type Dungeon = {
     characters_inside: string?,
 }
 
+-- The way out from a tilted portal is this far above the ground, in cells.
+local EXIT_ABOVE = 0.8
 -- It looks for characters this often. One that runs gets 2 m further in between.
 local LOOKS_A_SECOND = 5
 
@@ -73,7 +75,12 @@ local dungeon: types.Kind<Dungeon> & grounds.Ground = {
             make_chance = place.make_chance :: any,
         })
         if level and level.exit then
-            level.exit.to = made.exit - inside.low
+            local angles = level.exit.angles
+            -- One who comes out of a tilted portal needs some space to stand up.
+            local above = if angles and (angles.pitch or angles.roll) then EXIT_ABOVE else 0
+            level.exit.to = made.exit - inside.low + vector.create(0, above, 0)
+            -- South, away from the way in.
+            level.exit.to_angles = { yaw = -math.pi / 2 }
         end
         return level
     end,

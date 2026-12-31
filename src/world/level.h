@@ -32,13 +32,14 @@ struct Land {
     std::vector<Area> holes;
 };
 
-// A one-way doorway to somewhere else. Both positions are the middle of the
-// doorway's foot.
+// A one-way doorway to somewhere else, which can be turned in any way. Both positions are
+// the middle of the doorway's foot, and the way through is forward.
 struct Portal {
     Position position;
-    Vec3 facing{1.0F, 0.0F, 0.0F}; // level, and one metre long
+    Orientation orientation;
     Position to;
-    float turn = 0.0F; // in radians from east towards south
+    // Turns whatever goes through, along the world's directions.
+    Orientation turn;
 
     bool operator==(const Portal&) const = default;
 };
@@ -48,7 +49,11 @@ constexpr float kPortalHeight = 3.0F;
 
 [[nodiscard]] Vec3 rotate_around_up(Vec3 v, float turn);
 
-[[nodiscard]] float get_distance_along_facing(const Portal& portal, const Position& position);
+// The middle of its opening.
+[[nodiscard]] Position get_portal_middle(const Portal& portal);
+
+// Below zero, it is before the doorway, seen along the way through.
+[[nodiscard]] float get_distance_through(const Portal& portal, const Position& position);
 
 [[nodiscard]] Position get_exit_position(const Portal& portal, const Position& position);
 
@@ -67,7 +72,8 @@ constexpr float kPortalHeight = 3.0F;
 struct LevelObject {
     std::string kind;
     Position position;
-    std::vector<std::pair<std::string, std::variant<bool, double, std::string, Vec3, Position>>>
+    std::vector<std::pair<std::string,
+                          std::variant<bool, double, std::string, Vec3, Position, Orientation>>>
         values;
     Orientation orientation;
 };

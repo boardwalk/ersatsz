@@ -1,5 +1,6 @@
 #include "client/camera.h"
 
+#include "client/lying_objects.h"
 #include "settings/settings.h"
 
 #include <algorithm>
@@ -181,6 +182,10 @@ const settings::Number kSlopeEase(kFollowSection, "slope_ease", 0.3F, 0.0F, 5.0F
                                   "how fast the camera's tilt follows the slope: half-life in\n"
                                   "seconds");
 
+const settings::Number kPortalLevel(kFollowSection, "portal_level", 0.25F, 0.0F, 5.0F,
+                                    "how fast the view gets level again after a tilted portal:\n"
+                                    "half-life in seconds");
+
 // Distance and height in metres, pitch and extra field of view in radians.
 struct Framing {
     float distance = 0.0F;
@@ -225,14 +230,17 @@ constexpr float kZoomHalfLife = 0.08F;
 constexpr float kStickIgnoreSeconds = 0.3F;
 constexpr float kMinTurnRate = 10.0F * kDegree;
 constexpr float kSettledAngle = 0.5F * kDegree;
-// Metres above the foot of a 3 m doorway that the eye must pass between.
 constexpr float kAlignHalfLife = 0.15F;
 constexpr float kPassHalfLife = 0.35F;
 constexpr float kReturnHalfLife = 0.4F;
 // The towing starts again this gently after the player turned the camera.
 constexpr float kTowHalfLife = 0.3F;
-constexpr float kMinEyeHeight = 0.5F;
-constexpr float kMaxEyeHeight = 2.5F;
+// The eye goes through a doorway up to this far above or below its middle, in metres.
+constexpr float kMaxEyeOffset = 1.0F;
+// Ways through that go up or down more steeply than this are holes, and not doorways that
+// one walks into. It is the sine of the angle.
+constexpr float kSteep = 0.7F;
+constexpr float kMaxPassPitch = 80.0F * kDegree;
 constexpr float kSwingDoneAngle = 2.0e-4F;
 constexpr float kMaxOriginDistance = 64.0F;
 
@@ -269,6 +277,10 @@ float clamp_zoom(float zoom) {
 
 float get_yaw_behind(world::Vec3 facing) {
     return std::atan2(-facing.x, -facing.z);
+}
+
+bool is_steep(world::Vec3 way) {
+    return std::abs(way.y) > kSteep;
 }
 
 } // namespace
@@ -336,7 +348,7 @@ void MapCamera::rotate(Rotation by) {
 }
 
 void FollowCamera::snap_to(const Subject& subject) {
-    origin_ = world::add_offset(subject.feet, {0.0F, kPivotHeight, 0.0F});
+    origin_ = get_pivot(subject);
     last_pivot_ = {};
     east_.reset(0.0F);
     up_.reset(0.0F);
@@ -350,6 +362,7 @@ void FollowCamera::snap_to(const Subject& subject) {
     last_heading_ = get_yaw_behind(subject.facing);
     slope_tilt_.reset(0.0F);
     slope_tilt_goal_ = 0.0F;
+    tilt_left_.reset(0.0F);
     forget_walls();
     strayed_east_.reset(0.0F);
     strayed_up_.reset(0.0F);
@@ -375,7 +388,9 @@ void FollowCamera::update(const Subject& subject, const Elapsed& elapsed) {
     }
     world::Vec3 aim_before(east_.value, 0.0F, south_.value);
 
-    const world::Position pivot = world::add_offset(subject.feet, {0.0F, kPivotHeight, 0.0F});
+    tilt_left_.step(0.0F, 0.0F, kPortalLevel.get(), seconds);
+
+    const world::Position pivot = get_pivot(subject);
     world::Vec3 now = world::get_offset(origin_, pivot);
     if (std::hypot(now.x, now.y, now.z) > kMaxOriginDistance) {
         const world::Vec3 shift = world::get_offset(pivot, origin_);
@@ -403,6 +418,11 @@ void FollowCamera::update(const Subject& subject, const Elapsed& elapsed) {
     last_speed_ = speed;
     eased_zoom_.step(last_zoom_, zoom_, kZoomHalfLife, elapsed.real);
     last_zoom_ = zoom_;
+    const bool aligning = subject.doorway.has_value() && !pinned_;
+    if (aligning && (!was_aligning_ || !subject.doorway->is_crossed)) {
+        pass_pitch_ = find_pass_pitch();
+    }
+    was_aligning_ = aligning;
 }
 
 // Moves the eye without changing the view's direction, and aims at the point on
@@ -432,7 +452,12 @@ world::Position FollowCamera::get_unobstructed_eye() const {
 }
 
 world::Position FollowCamera::get_pivot(const Subject& subject) {
-    return world::add_offset(subject.feet, {0.0F, kPivotHeight, 0.0F});
+    return world::add_offset(subject.feet, subject.up * kPivotHeight);
+}
+
+world::Orientation FollowCamera::get_tilt() const {
+    const float left = std::clamp(tilt_left_.value, 0.0F, 1.0F);
+    return left > 0.0F ? interpolate_orientation({}, tilt_, left) : world::Orientation();
 }
 
 float FollowCamera::get_wall_clearance() {
@@ -494,27 +519,45 @@ void FollowCamera::finish_move(float seconds) {
     last_eye_ = eye;
 }
 
+world::Position FollowCamera::get_aim(float height) const {
+    return world::add_offset(origin_, {east_.value, up_.value + height, south_.value});
+}
+
+float FollowCamera::get_pitch_with_slope(float extra) const {
+    return std::clamp(pitch_ + slope_tilt_.value + extra, -89.0F * kDegree, 89.0F * kDegree);
+}
+
+// Keeps the eye low and high enough to fit through a doorway, or looks into a hole.
+float FollowCamera::find_pass_pitch() const {
+    if (is_steep(doorway_.way)) {
+        return std::clamp(std::asin(std::clamp(-doorway_.way.y, -1.0F, 1.0F)), -kMaxPassPitch,
+                          kMaxPassPitch);
+    }
+    const Framing frame = get_framing(std::clamp(running_blend_.value, 0.0F, 1.0F),
+                                      std::clamp(outdoor_blend_.value, 0.0F, 1.0F));
+    const float above = world::get_offset(doorway_.middle, get_aim(frame.height)).y;
+    const auto find_pitch = [&](float height) {
+        return std::asin(
+            std::clamp((height - above) / (frame.distance * eased_zoom_.value), -1.0F, 1.0F));
+    };
+    return std::clamp(get_pitch_with_slope(frame.pitch), find_pitch(-kMaxEyeOffset),
+                      find_pitch(kMaxEyeOffset));
+}
+
 FollowCamera::Shot FollowCamera::get_usual_shot() const {
     const Framing frame = get_framing(std::clamp(running_blend_.value, 0.0F, 1.0F),
                                       std::clamp(outdoor_blend_.value, 0.0F, 1.0F));
-    const world::Position aim =
-        world::add_offset(origin_, {east_.value, up_.value + frame.height, south_.value});
-    float pitch =
-        std::clamp(pitch_ + slope_tilt_.value + frame.pitch, -89.0F * kDegree, 89.0F * kDegree);
+    const world::Position aim = get_aim(frame.height);
     const float distance = frame.distance * eased_zoom_.value;
-    if (const float lined = std::clamp(alignment_.value, 0.0F, 1.0F); lined > 0.0F) {
-        // Keep the eye low and high enough to fit through the doorway.
-        const float above = world::get_offset(doorway_foot_, aim).y;
-        const float lowest = std::asin(std::clamp((kMinEyeHeight - above) / distance, -1.0F, 1.0F));
-        const float highest =
-            std::asin(std::clamp((kMaxEyeHeight - above) / distance, -1.0F, 1.0F));
-        pitch = ease::mix(pitch, std::clamp(pitch, lowest, highest), lined);
-    }
+    const float pitch = ease::mix(get_pitch_with_slope(frame.pitch), pass_pitch_,
+                                  std::clamp(alignment_.value, 0.0F, 1.0F));
     const world::Vec3 out(std::cos(pitch) * std::sin(yaw_), std::sin(pitch),
                           std::cos(pitch) * std::cos(yaw_));
+    const world::Orientation tilt = get_tilt();
     return {
-        .eye = world::add_offset(aim, out * distance),
+        .eye = world::add_offset(aim, world::rotate(tilt, out * distance)),
         .aim = aim,
+        .up = world::rotate(tilt, {0.0F, 1.0F, 0.0F}),
         .extra_fov = frame.extra_fov,
     };
 }
@@ -559,10 +602,35 @@ void FollowCamera::pin_to(float yaw, float pitch, float distance) {
     pinned_ = true;
 }
 
-void FollowCamera::move_through(const world::Portal& portal) {
-    const auto turned = [&](world::Vec3 v) { return world::rotate_around_up(v, portal.turn); };
+bool FollowCamera::is_hole(const world::Portal& portal) {
+    return is_steep(world::get_forward(portal.orientation));
+}
+
+// Through a hole in the floor, it is the way out.
+float FollowCamera::rotate_yaw(const world::Portal& portal, world::Vec3 way, float yaw) {
+    constexpr float kLevelEnough = 0.3F;
+    const auto measure_level = [](world::Vec3 v) { return std::hypot(v.x, v.z); };
+    world::Vec3 look = world::rotate(portal.turn, {-std::sin(yaw), 0.0F, -std::cos(yaw)});
+    if (is_steep(way) || measure_level(look) < kLevelEnough) {
+        const world::Vec3 out = world::rotate(portal.turn, way);
+        look = measure_level(out) >= kLevelEnough ? out : look;
+    }
+    return measure_level(look) > 1.0e-3F ? get_yaw_behind(look) : yaw;
+}
+
+void FollowCamera::move_through(const world::Portal& portal, world::Vec3 way) {
+    // Its own yaw and pitch cannot roll, so `tilt_` gets whatever they leave.
+    const auto find_view = [](const Shot& shot) {
+        return world::make_orientation_along(world::get_offset(shot.eye, shot.aim));
+    };
+    const world::Orientation tilt = get_tilt();
+    const Shot shot = get_usual_shot();
+    const world::Vec3 look = world::rotate_back(tilt, world::get_offset(shot.eye, shot.aim));
+    const world::Orientation view = portal.turn * tilt * world::make_orientation_along(look);
+    const world::Position eye = world::get_exit_position(portal, get_unobstructed_eye());
+
+    const auto turned = [&](world::Vec3 v) { return world::rotate(portal.turn, v); };
     origin_ = world::get_exit_position(portal, origin_);
-    doorway_foot_ = world::get_exit_position(portal, doorway_foot_);
     last_pivot_ = turned(last_pivot_);
     const auto turn = [&](ease::Spring& east, ease::Spring& up, ease::Spring& south) {
         const world::Vec3 value = turned({east.value, up.value, south.value});
@@ -575,15 +643,29 @@ void FollowCamera::move_through(const world::Portal& portal) {
     turn(strayed_east_, strayed_up_, strayed_south_);
     last_eye_ = world::get_exit_position(portal, last_eye_);
     eye_speed_ = turned(eye_speed_);
-    // The yaw goes from south towards east, so the other way. Turning
-    // total_rotation_ too keeps the player's push direction.
-    const float by = -portal.turn;
+    // Turning total_rotation_ too keeps the player's push direction.
+    const float by = wrap_angle(rotate_yaw(portal, way, yaw_) - yaw_);
     yaw_ = wrap_angle(yaw_ + by);
     total_rotation_ += by;
     last_heading_ = wrap_angle(last_heading_ + by);
     swing_yaw_.value += by;
     swing_yaw_goal_ += by;
     settle_started_ = false;
+    doorway_ = {
+        .middle = world::get_exit_position(portal, doorway_.middle),
+        .way = turned(way),
+    };
+    if (is_steep(way) || is_steep(doorway_.way)) {
+        alignment_.reset(0.0F);
+    }
+
+    tilt_left_.reset(0.0F);
+    tilt_ = view * world::invert(find_view(get_usual_shot()));
+    tilt_left_.reset(1.0F);
+    const world::Vec3 strayed = world::get_offset(get_usual_shot().eye, eye);
+    strayed_east_.value = strayed.x;
+    strayed_up_.value = strayed.y;
+    strayed_south_.value = strayed.z;
 }
 
 void FollowCamera::rotate(Rotation by) {
@@ -633,10 +715,11 @@ bool FollowCamera::align_with_doorway(const Subject& subject, float seconds) {
     if (!lining) {
         return false;
     }
-    doorway_foot_ = subject.doorway->foot;
-    const world::Vec3 way = subject.doorway->way;
-    const float off = wrap_angle(std::atan2(-way.x, -way.z) - yaw_);
-    yaw_ = wrap_angle(yaw_ + off - ease::ease_toward(off, 0.0F, kAlignHalfLife, seconds));
+    doorway_ = *subject.doorway;
+    if (!is_steep(doorway_.way)) {
+        const float off = wrap_angle(get_yaw_behind(doorway_.way) - yaw_);
+        yaw_ = wrap_angle(yaw_ + off - ease::ease_toward(off, 0.0F, kAlignHalfLife, seconds));
+    }
     rotated_ = false;
     settle_started_ = false;
     return true;

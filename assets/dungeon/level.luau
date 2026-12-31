@@ -21,6 +21,19 @@ local HEIGHT = lattice.PASSAGE_HEIGHT
 local RAMP_LENGTH = 2 * lattice.FLOOR_CELLS
 local PLINTH_HALF_WIDTH = 2
 local PLINTH_HEIGHT = 1
+-- The percentage of exits that are not upright: holes in the floor and askew doorways. None
+-- for now, but `ersatsz --scene made:testing` has them all.
+local TILTED_EXITS = 0
+-- The size of a portal: its width, its height and how far its middle is from its foot.
+local PORTAL_WIDTH, PORTAL_HEIGHT = 4, 6
+local PORTAL_MIDDLE = PORTAL_HEIGHT / 2
+-- An exit that leads down lies over a pit, a little below the floor. The pit must leave
+-- some rock over the rooms below.
+local PIT_DEPTH = 3
+local PIT_COVER = 0.2
+-- The most that the askew ones lean and roll, and the least that they roll, in degrees.
+local MOST_LEAN = 35
+local LEAST_ROLL, MOST_ROLL = 20, 75
 local DOOR_THICKNESS = 1
 -- The percentage of keys that a baddie carries.
 local CARRIED_KEYS = 30
@@ -51,10 +64,6 @@ local function add_room(level: types.Level, design: Design, origin: vector)
         local moved = table.clone(part)
         moved.low = origin + part.low
         table.insert(level.parts, moved)
-    end
-    local gold_path = design.gold_path
-    if gold_path then
-        table.insert(level.parts, make_plinth(origin + gold_path[#gold_path]))
     end
 end
 
@@ -284,29 +293,62 @@ local function add_chests_and_bind_points(level: types.Level, plan: Plan, layout
     end
 end
 
--- Adds the exit on its plinth, and the way to it from the hub. Returns the way
--- through it.
-local function add_exit(level: types.Level, design: Design, origin: vector): vector
+-- Returns the angles of a doorway that leans and is rolled, to either side.
+local function choose_angles(yaw: number, chance: types.Chance): types.Angles
+    local lean = chance:choose_below(2 * MOST_LEAN + 1) - MOST_LEAN
+    local roll = LEAST_ROLL + chance:choose_below(MOST_ROLL - LEAST_ROLL + 1)
+    if chance:choose_below(2) == 0 then
+        roll = -roll
+    end
+    return { yaw = yaw, pitch = math.rad(lean), roll = math.rad(roll) }
+end
+
+-- Adds the exit to a room, and the walk to it from the hub and through it. It is an upright
+-- doorway on a plinth. With `chance`, it is an askew one or a hole in the floor.
+local function add_exit(level: types.Level, room: number, design: Design, origin: vector, chance: types.Chance?)
     local gold_path = design.gold_path
     if gold_path == nil then
-        return vector.zero
+        return
     end
     local before = design.hub
     for index = 1, #gold_path - 1 do
         before = gold_path[index]
         table.insert(level.circuit, origin + before)
     end
-    local top = gold_path[#gold_path] + vector.create(0, PLINTH_HEIGHT, 0)
-    local way = top - before
-    local faces_east = math.abs(way.x) >= math.abs(way.z)
-    level.exit = { at = origin + top, side = if faces_east then "east" else "south" }
-    table.insert(level.circuit, origin + top)
-    return if faces_east
-        then vector.create(if way.x < 0 then -1 else 1, 0, 0)
-        else vector.create(0, 0, if way.z < 0 then -1 else 1)
+    local foot = gold_path[#gold_path]
+    local way = foot - before
+    local side = vector.sign(way)
+    local through = if math.abs(way.x) >= math.abs(way.z)
+        then vector.create(side.x, 0, 0)
+        else vector.create(0, 0, side.z)
+    local yaw = math.atan2(-through.z, through.x)
+    -- Only the floor has rock below it, and not the top of a pillar.
+    if chance and foot.y == 0 and chance:choose_below(3) > 0 then
+        -- Not against the wall behind it.
+        local middle = origin + foot - through
+        local across = vector.create(math.abs(through.z), 0, math.abs(through.x))
+        local half = vector.abs(through) * PORTAL_HEIGHT / 2 + across * PORTAL_WIDTH / 2
+        local depth = vector.create(0, PIT_DEPTH, 0)
+        table.insert(level.spaces[room], { low = middle - half - depth, size = 2 * half + depth })
+        level.exit = {
+            middle = middle - vector.create(0, PIT_COVER, 0),
+            angles = { yaw = yaw, pitch = -math.pi / 2 },
+        }
+        table.insert(level.circuit, middle - depth)
+        return
+    end
+    table.insert(level.parts, make_plinth(origin + foot))
+    local top = origin + foot + vector.create(0, PLINTH_HEIGHT, 0)
+    level.exit = {
+        middle = top + vector.create(0, PORTAL_MIDDLE, 0),
+        angles = if chance then choose_angles(yaw, chance) else { yaw = yaw },
+    }
+    -- From before it, or a jump onto the plinth could miss a doorway that leans.
+    table.insert(level.circuit, top - through)
+    table.insert(level.circuit, top + through * PLINTH_HALF_WIDTH)
 end
 
--- Adds a walk that goes in, through every passage, and out of the exit.
+-- Adds a walk that goes in and through every passage, up to the exit.
 local function add_circuit(
     level: types.Level,
     plan: Plan,
@@ -354,9 +396,6 @@ local function add_circuit(
         end
         take_keys(plans.get_room_after(plan, step))
     end
-    local goal = layout.rooms[plans.GOAL]
-    local through = add_exit(level, goal.design, get_origin(goal))
-    table.insert(circuit, circuit[#circuit] + through * PLINTH_HALF_WIDTH)
 end
 
 -- Adds the places to stand above and below each drop, and on both sides of
@@ -420,6 +459,10 @@ function levels.make(
     add_barriers(level, plan, passages)
     -- Last, so that the rest of a dungeon does not depend on its traps.
     add_traps(level, ramps, chance)
+    -- After them, for the same reason. The way out is the end of the walk.
+    local goal = layout.rooms[plans.GOAL]
+    local is_tilted = chance:choose_below(100) < TILTED_EXITS
+    add_exit(level, plans.GOAL, goal.design, get_origin(goal), if is_tilted then chance else nil)
     return level
 end
 
@@ -442,7 +485,7 @@ function levels.make_sample(design: Design): types.Level
         table.insert(circuit, key)
         table.insert(circuit, design.hub)
     end
-    add_exit(level, design, vector.zero)
+    add_exit(level, 1, design, vector.zero)
     return level
 end
 

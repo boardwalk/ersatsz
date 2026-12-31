@@ -28,9 +28,9 @@ public:
         simulation_.add_character(kWho, start_);
         const world::LevelObject portal = world::make_portal_object({
             .position = world::add_offset(start_, {3.0F, 0.0F, 0.0F}),
-            .facing = {1.0F, 0.0F, 0.0F},
+            .orientation = {},
             .to = world::add_offset(start_, {0.0F, 0.0F, 8.0F}),
-            .turn = 0.5F * std::numbers::pi_v<float>,
+            .turn = world::make_orientation(-0.5F * std::numbers::pi_v<float>, 0.0F, 0.0F),
         });
         send(game::make_object_message(portal, 0));
         simulation_.step({});
@@ -69,6 +69,44 @@ private:
     sim::Simulation simulation_;
 };
 
+// A ball falls through a hole that lies in the air and leads to an upright doorway. It must
+// come out forwards, at about the speed of its fall, instead of downwards.
+bool is_fall_turned_forwards() {
+    const world::Position hole = world::make_position({100, 60, 100});
+    const world::Position far = world::add_offset(hole, {0.0F, 0.0F, 12.0F});
+    sim::Simulation simulation({}, {}, {}, check::load_kinds());
+    // The bodies near a character move.
+    simulation.add_character(kWho, world::add_offset(hole, {-4.0F, 0.0F, 0.0F}));
+    const world::Orientation down =
+        world::make_orientation(0.0F, -0.5F * std::numbers::pi_v<float>, 0.0F);
+    const world::LevelObject portal = world::make_portal_object(
+        {.position = hole, .orientation = down, .to = far, .turn = world::invert(down)});
+    const world::LevelObject ball{
+        .kind = "block",
+        .position = world::add_offset(hole, {1.5F, 2.0F, 0.0F}),
+        .values = {{"radius", 0.3}},
+        .orientation = {},
+    };
+    for (const world::LevelObject& object : {portal, ball}) {
+        game::PartitionMessage message = game::make_object_message(object, 0);
+        simulation.send_to_partition(message.at, std::move(message.name),
+                                     std::move(message.values));
+    }
+    for (int tick = 0; tick < 2 * static_cast<int>(timing::TickRate::kDefault); ++tick) {
+        simulation.step({});
+        for (const sim::ObjectInfo& object : simulation.get_objects().collect_infos()) {
+            if (object.kind == "block" && simulation.count_travels(object.id) > 0) {
+                const sim::BodyView body = simulation.get_body(object.id);
+                const world::Vec3 out = world::get_offset(far, body.feet);
+                return out.x >= 0.0F && out.x < 0.3F && std::abs(out.y - 1.5F) < 0.1F &&
+                       std::abs(out.z) < 0.1F && body.velocity.x > 5.0F &&
+                       std::abs(body.velocity.y) < 0.5F;
+            }
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 bool check_portals() {
@@ -83,6 +121,7 @@ bool check_portals() {
     expect(walked.velocity.z > 1.0F && std::abs(walked.velocity.x) < 0.1F &&
                world::get_forward(walked.orientation).z > 0.9F,
            "a portal does not turn what goes through it");
+    expect(is_fall_turned_forwards(), "a hole does not turn a fall into a way forwards");
     return expect.is_good();
 }
 

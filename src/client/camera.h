@@ -52,17 +52,18 @@ private:
 // camera alone. See docs/camera.md.
 class FollowCamera {
 public:
-    // The middle of the doorway's foot, and the horizontal direction through
-    // it.
+    // The middle of the opening. `is_crossed` is set once the character has gone through.
     struct Doorway {
-        world::Position foot;
+        world::Position middle;
         world::Vec3 way;
+        bool is_crossed = false;
     };
 
-    // `ground_up` is the normal of the ground, or unset in the air. `doorway`
-    // is the one the character is about to enter.
+    // `up` goes from the character's feet to its head. `ground_up` is the normal of the
+    // ground, or unset in the air. `doorway` is the one the character is about to enter.
     struct Subject {
         world::Position feet;
+        world::Vec3 up{0.0F, 1.0F, 0.0F};
         world::Vec3 velocity;
         world::Vec3 facing;
         std::optional<world::Vec3> ground_up;
@@ -73,8 +74,12 @@ public:
     struct Shot {
         world::Position eye;
         world::Position aim;
+        world::Vec3 up{0.0F, 1.0F, 0.0F};
         float extra_fov = 0.0F;
     };
+
+    // One goes up or down through it.
+    [[nodiscard]] static bool is_hole(const world::Portal& portal);
 
     // Jumps to the resting position instead of easing there.
     void snap_to(const Subject& subject);
@@ -103,6 +108,9 @@ public:
     void move_through_doorway(const world::Position& goal, float seconds);
     void move_back_from_doorway(float seconds);
 
+    [[nodiscard]] const world::Position& get_last_eye() const {
+        return last_eye_;
+    }
     [[nodiscard]] float get_yaw() const {
         return yaw_;
     }
@@ -123,7 +131,10 @@ public:
     // Also resets pitch and zoom.
     void snap_behind(world::Vec3 facing);
 
-    void move_through(const world::Portal& portal);
+    // Keeps the picture as it was, and then eases back to level.
+    void move_through(const world::Portal& portal, world::Vec3 way);
+    // Returns the yaw that it would have after that.
+    [[nodiscard]] static float rotate_yaw(const world::Portal& portal, world::Vec3 way, float yaw);
 
     // Holds this view until the player rotates the camera.
     void pin_to(float yaw, float pitch, float distance);
@@ -137,6 +148,10 @@ private:
     bool align_with_doorway(const Subject& subject, float seconds);
     void update_settle(const Subject& subject, float seconds);
     void rotate_by_tow(world::Vec3 moved, float seconds);
+    [[nodiscard]] world::Orientation get_tilt() const;
+    [[nodiscard]] world::Position get_aim(float height) const;
+    [[nodiscard]] float get_pitch_with_slope(float extra) const;
+    [[nodiscard]] float find_pass_pitch() const;
 
     // The springs are relative to this nearby point, to keep the floats small.
     world::Position origin_;
@@ -193,7 +208,13 @@ private:
     ease::Spring slope_tilt_;
     float slope_tilt_goal_ = 0.0F;
     ease::Spring alignment_;
-    world::Position doorway_foot_;
+    Doorway doorway_;
+    // Fixed once the character is through.
+    float pass_pitch_ = 0.0F;
+    bool was_aligning_ = false;
+    // The turn that a portal gave the view besides its yaw, and the share that is left.
+    world::Orientation tilt_;
+    ease::Spring tilt_left_;
 
     // Clicking the stick in also nudges it, which would cancel the swing.
     float stick_ignored_seconds_ = 0.0F;

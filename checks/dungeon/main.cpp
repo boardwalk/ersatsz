@@ -142,12 +142,12 @@ bool has_valid_way_out(const world::Level& dungeon) {
     const std::vector<world::Portal> portals = find_portals(dungeon);
     bool right = portals.size() == 1;
     for (const world::Portal& portal : portals) {
-        const Vec3 sideways(-portal.facing.z, 0.0F, portal.facing.x);
+        const Vec3 sideways = rotate(portal.orientation, Vec3(0.0F, 0.0F, 1.0F));
         for (const float aside : {-0.9F, 0.0F, 0.9F}) {
             for (const float up :
                  {0.1F, world::kPortalHeight * 0.5F, world::kPortalHeight - 0.1F}) {
-                const Position in =
-                    world::add_offset(portal.position, (sideways * aside) + Vec3(0.0F, up, 0.0F));
+                const Position in = world::add_offset(
+                    portal.position, rotate(portal.orientation, Vec3(0.0F, up, aside)));
                 right = right && spaces_at(in) == 1 && count_solid_at(dungeon, in) == 0;
             }
         }

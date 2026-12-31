@@ -68,11 +68,12 @@ class Projection {
 public:
     Projection(const Seat::Sight& sight, float aspect) : eye_(sight.camera.eye) {
         const world::Vec3 aim = world::get_offset(sight.camera.eye, sight.camera.aim);
+        const world::Vec3 up = sight.camera.up;
         const render::Camera camera;
         near_ = camera.near;
         view_projection_ = render::make_perspective(camera.fov_y_radians + sight.camera.extra_fov,
                                                     aspect, camera.near, camera.far) *
-                           render::make_look_at({}, {aim.x, aim.y, aim.z}, {0.0F, 1.0F, 0.0F});
+                           render::make_look_at({}, {aim.x, aim.y, aim.z}, {up.x, up.y, up.z});
     }
 
     struct Point {

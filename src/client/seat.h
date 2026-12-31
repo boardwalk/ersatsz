@@ -109,6 +109,7 @@ public:
     struct ViewPoint {
         world::Position eye;
         world::Position aim;
+        world::Vec3 up{0.0F, 1.0F, 0.0F};
         float extra_fov = 0.0F;
     };
     // `feet` are the character's, as seen from the camera. `is_crossing` is set while only
@@ -146,8 +147,6 @@ private:
     void follow_character(const Elapsed& elapsed);
     void handle_travel(const world::Position& feet_before);
     void reset_camera();
-    [[nodiscard]] world::Position find_pass_goal(const world::Portal& portal,
-                                                 const world::Position& eye) const;
     void move_camera(const FollowCamera::Subject& followed, float seconds);
     void update_fades(float seconds);
     [[nodiscard]] std::vector<render::Instance>

@@ -26,7 +26,7 @@
 - [World as a pipeline](world-as-pipeline.md) — places first, land around them, not samey; 2026-12-15 one static shared world, placed online just in time per player; agreed order store → chain → biography → server; first increment built
 - [World storage direction](world-storage-direction.md) — 2026-12-14, for later: map plus rules for the land, a voxel store for caves and dungeons as patches; map compression and paging inevitable; measured sizes
 - [Issues list](issues-list.md) — issues.md is only for things someone would want put right (2026-12-19); ideas go in ideas.md; decisions, test status and tool notes stay in memory
-- [Portals](portals.md) — 2026-12-16: see-through doorways for fast travel; one-way, two-sided, 2x3 m; fixed-facing chosen; all 3 steps built, the camera crossing with the character; since 2026-12-24 a portal is an object with `leads_to`
+- [Portals](portals.md) — 2026-12-16: see-through doorways for fast travel; one-way, two-sided, 2x3 m; fixed-facing chosen; all 3 steps built, the camera crossing with the character; since 2026-12-24 a portal is an object with `leads_to`; since 2026-12-30 it can have any orientation, also as a hole in the floor
 - [No unused support](no-unused-support.md) — 2026-12-16: when a variant loses out, remove it everywhere, not just its switch
 - [Content is offered](content-is-offered.md) — 2026-12-16: placed content gives things to do, not an order; not strict about sequence; built with the planner 2026-12-22
 - [bzr camera source](bzr-camera-source.md) — the camera and settings to port live in /home/boardwalk/Code/bzr: files, branches, which defaults count
@@ -96,4 +96,4 @@
 - [Commit when told](commit-when-told.md) — 2026-12-30: only commit, or start the next piece, on a clear yes to that; the user reviews the working tree first
 - [Bodies from kinds](bodies-from-kinds.md) — 2026-12-30: `get_body` of a kind gives an object's capsule or box from its values, like `get_look`; every object has a full 3D orientation that turns both; nothing special for the dead, no contrived tests
 - [Basic features whole](basic-features-whole.md) — 2026-12-30: basic engine concepts (orientation, bodies) are built in full and general; "do we need it" is for game rules and special cases
-- [Dynamic bodies](dynamic-bodies.md) — 2026-12-30: bodies moved by forces, and characters as ordinary dynamic bodies with a ride spring and grip in a script; no character controller of Jolt; the boulder trap built in Luau; next tilted portals
+- [Dynamic bodies](dynamic-bodies.md) — 2026-12-30: bodies moved by forces, and characters as ordinary dynamic bodies with a ride spring and grip in a script; no character controller of Jolt; the boulder trap built in Luau

@@ -19,6 +19,8 @@ export type Moving = {
     in_air_since: number?,
     -- In the air with its legs drawn up, because there is still a step where they would be.
     tucked: boolean?,
+    -- Not upright, after a portal that turned it. It cannot do anything until it is.
+    tilted: boolean?,
     -- The world time of the last press of jump that has not made it jump.
     jump_pressed_at: number?,
     -- Rising from a jump that is still held.
@@ -78,6 +80,11 @@ local MOST_PUSH = 600
 -- one of this much more takes all its grip.
 local HIT_FROM = 0.5
 local HIT_ALL = 2.5
+-- It stands up this fast after a tilted portal, in radians a second.
+local STAND_UP = 6
+-- Closer to upright than this counts as standing: the cosine of 2 degrees.
+local UPRIGHT = 0.9994
+
 -- Its grip comes back within this time, in seconds: slowly first, and then faster.
 local GRIP_BACK = 0.8
 
@@ -145,13 +152,54 @@ local function take_push(self: Self, sim: types.Sim, push: vector): (vector, boo
     return if ask > 1 then push / ask else push, asking
 end
 
+-- Turns it upright around its feet, for whoever cannot stand up by itself.
+function movement.put_upright(self: Self, sim: types.Sim)
+    local orientation = sim:get_orientation(self)
+    if sim:rotate(orientation, UP).y < UPRIGHT then
+        sim:set_orientation(self, sim:make_orientation_along(get_flat(self.forward)))
+    end
+    keep(self, "tilted", nil)
+end
+
 local function fly(self: Self, sim: types.Sim, wish: Wish)
+    movement.put_upright(self, sim)
     local push = take_push(self, sim, wish.push)
     local up = (if wish.jump then 1 else 0) - (if wish.down then 1 else 0)
     sim:set_velocity(self, vector.create(push.x, up, push.z) * FLY_SPEED)
     for _, name in { "jumping", "landed_at", "left_ground_at", "in_air_since", "tucked", "jump_pressed_at", "grip" } do
         keep(self, name, nil)
     end
+end
+
+-- Goes on falling, and turns around its middle until it is upright. Returns false if it is.
+local function rotate_upright(self: Self, sim: types.Sim): boolean
+    local orientation = sim:get_orientation(self)
+    local up = sim:rotate(orientation, UP)
+    if up.y >= UPRIGHT then
+        if self.tilted then
+            sim:set_angular_velocity(self, NO_PUSH)
+            movement.put_upright(self, sim)
+        end
+        return false
+    end
+    local axis = vector.cross(up, UP)
+    local across = vector.magnitude(axis)
+    local angle = math.atan2(across, up.y)
+    -- Upside down, every way is as short.
+    local way = if across > 0.001 then axis / across else self.forward
+    sim:set_angular_velocity(self, way * math.min(angle / sim.turn_seconds, STAND_UP))
+    local before = self.velocity
+    local gravity = if before.y > 0 then RISE_GRAVITY else FALL_GRAVITY
+    local rise = math.max(before.y - gravity * sim.turn_seconds, -FALL_SPEED_LIMIT)
+    sim:set_velocity(self, vector.create(before.x, rise, before.z))
+    for _, name in { "jumping", "landed_at", "left_ground_at", "jump_pressed_at" } do
+        keep(self, name, nil)
+    end
+    keep(self, "tilted", true)
+    -- Its legs come out once there is room for them.
+    keep(self, "tucked", true)
+    keep(self, "in_air_since", self.in_air_since or sim:get_world_time())
+    return true
 end
 
 type Ground = {
@@ -261,6 +309,9 @@ function movement.step(self: Self, sim: types.Sim, wish: Wish)
     end
     if self.flying then
         fly(self, sim, wish)
+        return
+    end
+    if rotate_upright(self, sim) then
         return
     end
     local seconds = sim.turn_seconds

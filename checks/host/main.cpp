@@ -1327,9 +1327,9 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
     const world::Position far_east = world::add_offset(start, {3000.0F, 0.0F, 0.0F});
     level.objects.push_back(world::make_portal_object({
         .position = world::add_offset(start, {8.0F, 0.0F, 0.0F}),
-        .facing = {1.0F, 0.0F, 0.0F},
+        .orientation = {},
         .to = far_east,
-        .turn = 0.0F,
+        .turn = {},
     }));
     session::Server host(
         game::create_host(std::move(level), std::move(*opened), check::get_scripts(), false));

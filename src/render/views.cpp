@@ -93,7 +93,7 @@ PreviousCamera update_camera_history(CameraHistory& history, const Mat4& view_pr
 
 Mat4 make_view_projection(float aspect, const Camera& camera) {
     return make_perspective(camera.fov_y_radians, aspect, camera.near, camera.far) *
-           make_look_at(camera.position, camera.target, Vec3(0.0F, 1.0F, 0.0F));
+           make_look_at(camera.position, camera.target, camera.up);
 }
 
 DoorwayArea get_doorway_area(float aspect, Extent world, const Scene& scene) {

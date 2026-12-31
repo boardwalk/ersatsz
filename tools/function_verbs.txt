@@ -86,6 +86,7 @@ initialize
 insert
 install
 interpolate
+invert
 join
 keep
 leave

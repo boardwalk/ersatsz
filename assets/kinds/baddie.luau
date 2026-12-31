@@ -201,6 +201,7 @@ end
 
 -- The body falls to the ground by itself, and others walk over it.
 local function step_dead(self: Self, sim: types.Sim)
+    movement.put_upright(self, sim)
     if not self.decays_at then
         self.decays_at = sim:get_world_time() + BODY_STAYS
         melee_attack.stop(self)
@@ -277,7 +278,7 @@ local baddie: types.Kind<Baddie> = {
         melee_attack.step(self, sim, STRIKE, near)
     end,
     get_body = function(self)
-        return if self.health == 0 then bodies.LYING else bodies.get_moving(self.in_air_since, self.tucked)
+        return if self.health == 0 then bodies.LYING else bodies.get_moving(self.in_air_since, self.tucked, self.tilted)
     end,
     get_use_reach = function(self)
         return if can_loot(self) then LOOT_REACH else nil

@@ -38,6 +38,9 @@ end
 bodies.STANDING = make_upright(bodies.LEGS, true)
 -- In the air it goes down to the feet, or a short jump would still get onto a ledge.
 bodies.IN_AIR = make_upright(0, true)
+-- Turned by a portal, until it stands again: `movement` turns it upright.
+bodies.TILTED = table.clone(bodies.STANDING)
+bodies.TILTED.locks_rotation = false
 -- It can still move, but it goes through everything, and nothing hits it.
 bodies.UNTOUCHABLE = make_upright(0, false)
 -- So low that others walk over it. Without a script to hold it, it falls by itself.
@@ -52,8 +55,11 @@ bodies.LYING = {
     locks_rotation = true,
 } :: types.Body
 
--- For whoever `movement` moves, while alive. It takes two of the values that that keeps.
-function bodies.get_moving(in_air_since: number?, tucked: boolean?): types.Body
+-- For whoever `movement` moves, while alive. It takes three of the values that that keeps.
+function bodies.get_moving(in_air_since: number?, tucked: boolean?, tilted: boolean?): types.Body
+    if tilted then
+        return bodies.TILTED
+    end
     return if in_air_since and not tucked then bodies.IN_AIR else bodies.STANDING
 end
 

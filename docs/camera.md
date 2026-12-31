@@ -98,9 +98,16 @@ Three numbers were adapted:
 
 ## Portals
 
-When the character is about to go through a doorway, within the next 1.5 s at its current speed, the camera lines up with it. It moves straight behind the way through, with a half-life of 0.15 s, and its pitch keeps the eye between 0.5 and 2.5 m above the foot of the doorway. It lines up with the direction of the doorway and not with a line through its middle. So if the character enters off the middle, the camera goes through at the same distance from the middle, and stays inside the opening.
+When the character is about to go through a doorway, within the next 1.5 s at its current speed, the camera lines up with it. It moves straight behind the way through, with a half-life of 0.15 s, and its pitch keeps the eye within 1 m of the height of the doorway's middle. It lines up with the direction of the doorway and not with a line through its middle. So if the character enters off the middle, the camera goes through at the same distance from the middle, and stays inside the opening.
 
-The character goes through first. The camera is still on its own side then, and goes through the doorway by itself, whatever the character does next: its eye is pulled to a place 1 m past the middle of the doorway, with a half-life of 0.35 s, and crosses when it is within 0.2 m of the doorway. From 4 to 5 m away, it takes about half a second. After that it returns to its usual place behind the character, with a half-life of 0.4 s. The view keeps its direction meanwhile. While the eye is on its way, walls do not hold it.
+The character goes through first. The camera is still on its own side then, and goes through the doorway by itself, whatever the character does next: its eye is pulled straight through the opening to a place 1 m past it, with a half-life of 0.35 s, and crosses when it is within 0.2 m of the doorway. From 4 to 5 m away, it takes about half a second. After that it returns to its usual place behind the character, with a half-life of 0.4 s. If the eye is not in front of the opening yet, it goes there first. The view keeps its direction meanwhile. While the eye is on its way, walls do not hold it.
+
+Since 2026-12-30 a portal can have any orientation:
+
+- **The picture never jumps.** The camera comes out turned in the same way as everything else, even upside down. Its yaw follows that, and whatever yaw and pitch cannot express is kept as a tilt of the whole view around the character. The tilt goes away with a half-life of 0.25 s (`portal_level`).
+- **A hole is not lined up with.** If the way through goes up or down by more than 45 degrees, the camera keeps its yaw and looks into the hole, once the character falls. It comes out looking the way out. The player's stick follows the same turn from the moment that the character is through.
+- **The camera has to go through the opening,** and not only past the doorway's plane beside it. If it is already beyond the plane when the character goes through, as under a portal that hangs overhead, there is nothing to go through, and it follows at once.
+- **The client finds the portal** by moving the character back through each one. Several can lead to the same place, so it takes the one with the shortest step.
 
 Before 2026-12-26, the camera waited until the character had pulled it through, or until it lost sight of the character. If the character stopped right after the doorway and then walked back at the exit, neither happened, and the camera stayed behind for good.
 

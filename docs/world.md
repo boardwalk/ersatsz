@@ -30,7 +30,7 @@ Pieces say where the world is solid. A space says which air belongs together as 
 
 ## Portals
 
-A portal is an upright doorway in the air, 2 m wide and 3 m high. Whatever goes through it, from either side, comes out somewhere else at once. It works in one direction: there is no doorway at the other end, unless another portal is placed there. What goes through keeps its place relative to the doorway, rotated by the portal's turn. The doorway can face any way along the ground, and the turn can be any angle. A portal is an object, so scripts can make, move and remove one (see Objects in [simulation.md](simulation.md)).
+A portal is a doorway in the air, 2 m wide and 3 m high. Whatever goes through it, from either side, comes out somewhere else at once. It works in one direction: there is no doorway at the other end, unless another portal is placed there. What goes through keeps its place relative to the doorway, turned by the difference between the orientations of the two sides. Both can be any, so a portal can lean, or lie flat as a hole in the floor. Speed and spin turn too: whoever falls into a hole can come out of an upright doorway, moving forwards. A portal is an object, so scripts can make, move and remove one (see Objects in [simulation.md](simulation.md)).
 
 ## Places
 

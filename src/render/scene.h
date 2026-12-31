@@ -104,6 +104,7 @@ struct View {
 struct Camera {
     Vec3 position{0.0F, 0.0F, 10.0F};
     Vec3 target;
+    Vec3 up{0.0F, 1.0F, 0.0F}; // not along the view
     float fov_y_radians = 0.8F;
     float near = 0.1F;
     float far = 100'000.0F;

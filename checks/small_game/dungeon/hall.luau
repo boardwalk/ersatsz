@@ -51,7 +51,7 @@ local function make_level(request: Request, attempt: number): types.Level?
                 values = { size = vector.create(1, HEIGHT, WIDTH) / 2 },
             },
         },
-        exit = { at = get_cell(exit, 0, 0), side = "east" },
+        exit = { middle = get_cell(exit, 3, 0) },
         circuit = {
             get_cell(PASSAGE + 2, 0, 0),
             get_cell(PASSAGE + 6, 0, 0),

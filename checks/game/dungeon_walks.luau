@@ -20,10 +20,11 @@ local function check_walked(check: types.Check, dungeon: types.Dungeon, name: st
     local world = dungeon.make_world()
     local who = world:add_character(dungeon.start)
     local is_done = world:walk(who, dungeon.circuit, MINUTES * 60)
+    world:step(60)
     local values = world:find_objects("character")[1].values
     check.expect(
-        is_done and values.travels == 1 and not values.falls and #world:find_objects("door") == 0,
-        `{name} can be finished, through every door and the way out`
+        is_done and values.travels == 1 and not values.tilted and not values.falls and #world:find_objects("door") == 0,
+        `{name} can be finished, through every door and the way out, on its feet`
     )
     for _, drop in dungeon.drops do
         check.expect(not can_go(dungeon, drop), `{name} has a drop that nobody can climb`)

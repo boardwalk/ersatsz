@@ -253,9 +253,9 @@ inline constexpr std::string_view kNeedsGround = "needs_ground";
 // The count of times that a body used a portal or was sent elsewhere.
 inline constexpr std::string_view kTravels = "travels";
 
-// A lying object with this place is a portal to there. It stands upright, and forward is
-// its way through.
+// A lying object with this place is a portal to there, and forward is its way through.
+// Without an orientation for the other side, it does not turn what goes through.
 inline constexpr std::string_view kLeadsTo = "leads_to";
-inline constexpr std::string_view kTurn = "turn";
+inline constexpr std::string_view kExitOrientation = "exit_orientation";
 
 } // namespace sim

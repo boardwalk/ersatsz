@@ -21,9 +21,9 @@ struct Capsule {
     bool operator==(const Capsule&) const = default;
 };
 
-// The height of its middle. A portal moves a body whose middle crosses it.
-[[nodiscard]] constexpr world::Vec3 get_middle_height(const Capsule& capsule) {
-    return {0.0F, (capsule.from.y + capsule.to.y) * 0.5F, 0.0F};
+// A portal moves a body whose middle crosses it.
+[[nodiscard]] constexpr world::Vec3 get_middle(const Capsule& capsule) {
+    return (capsule.from + capsule.to) * 0.5F;
 }
 
 [[nodiscard]] inline Capsule rotate(world::Orientation orientation, const Capsule& capsule) {

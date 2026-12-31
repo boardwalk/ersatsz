@@ -83,4 +83,9 @@ What is outside the envelope depends only on the envelope, not on the seed. So t
 - **In a field:** a dungeon without land gets rock all around, a field on top, and a trench with a ramp down to the entrance. The rock outside the envelope is made as separate pieces.
 - **Under the land:** a `Cutting` leads down to the entrance. It is 4 m wide and open to the sky, with a ramp, a floor of stone, and walls that follow the height of the ground. The surface of the land above it has to be removed (`Land::holes`).
 
-The exit is a portal in the goal room, which is one of the dungeon's objects. It leads to the ground outside, near the entrance.
+The exit is a portal in the goal room, which is one of the dungeon's objects. It stands upright on a plinth, and leads to the ground outside, near the entrance.
+
+It can also be tilted. `TILTED_EXITS` in `assets/dungeon/level.luau` is the percentage of dungeons where it is, which is 0 for now. The test ground shows what these look like (see [running.md](running.md)). There are two sorts, and their way out is 0.4 m above the ground, to leave some space to stand up:
+
+- An askew doorway on the plinth, which leans by up to 35 degrees and is rolled by 20 to 75. It is turned around its middle, so one can walk straight in.
+- A hole in the floor, with the portal flat over a pit of 1.5 m. That is as deep as it can be without reaching the rooms below, and just deep enough to go through. It is only for a goal on the floor of its room, and is chosen in two of three of those.

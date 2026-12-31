@@ -325,6 +325,7 @@ end
 
 -- Lies there, and then goes to the bind position. The body falls to the ground by itself.
 local function step_dead(self: Self, sim: types.Sim)
+    movement.put_upright(self, sim)
     local now = sim:get_world_time()
     local returns_at = self.returns_at
     if not returns_at then
@@ -434,7 +435,7 @@ local character: types.Kind<Character> = {
         if self.flying then
             return bodies.UNTOUCHABLE
         end
-        return if self.health == 0 then bodies.LYING else bodies.get_moving(self.in_air_since, self.tucked)
+        return if self.health == 0 then bodies.LYING else bodies.get_moving(self.in_air_since, self.tucked, self.tilted)
     end,
     get_look = function()
         return looks.make_body(COLOR, WEAPON)
