@@ -113,5 +113,10 @@ def get_standard_library_args(toolchain: Toolchain, target: Target) -> list[str]
             if target.os == "linux":
                 # -nostdlib++ also removes the maths library, which libc++ needs.
                 args += ["-lm", "-fuse-ld=lld"]
+            if target.os == "macos":
+                # Export nothing. Otherwise the program also exports its own libc++, partly
+                # as weak symbols, and the loader combines those with the system's libc++.
+                # Streams then use both, and freeing them crashes.
+                args.append("-Wl,-no_exported_symbols")
             return args
     fail(f"libc++.a not found under {toolchain.root / 'lib'}")

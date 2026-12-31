@@ -187,8 +187,8 @@ LIBRARIES = [
     # of words is made from text files (make_password_words in tools/library_builds.py).
     Library(
         name="zxcvbn",
-        version="2.5",
-        sha256="77d6c6ecb35952a8d8ce7f736b7a2bf466275c48210e309b73782d6b7e84dffd",
+        version="2.7",
+        sha256="0548647d8cda5c0d52e6e00cd6896005f2813869f9ed93c245536129e3bd3f4b",
         url="https://github.com/tsyrogit/zxcvbn-c/archive/refs/tags/v{version}.tar.gz",
         archive_dir="zxcvbn-c-{version}",
         marker="zxcvbn.h",

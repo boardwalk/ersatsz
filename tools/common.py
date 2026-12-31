@@ -33,6 +33,8 @@ def run(command: list[str], quiet: bool = False, env: dict[str, str] | None = No
     if result.returncode != 0:
         if quiet:
             print(result.stdout + result.stderr, end="")
+        # A crashed program may not have said anything.
+        print(f"{Path(command[0]).name} failed with exit code {result.returncode}", file=sys.stderr)
         sys.exit(result.returncode)
 
 

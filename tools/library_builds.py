@@ -336,11 +336,8 @@ def make_password_words() -> None:
     (library.dir / "stdafx.h").touch()
     program = library.dir / "dictgen"
     toolchain = find_toolchain()
-    # It forgets to include <cstdint>, and LLVM's library has no strings of int.
-    text = (library.dir / "dict-generate.cpp").read_text(encoding="utf-8")
-    source = library.dir / "dictgen.cpp"
-    source.write_text(text.replace("basic_string<int>", "basic_string<char32_t>"), encoding="utf-8")
-    flags = ["-std=c++11", "-O2", "-w", "-stdlib=libc++", "-include", "cstdint"]
+    source = library.dir / "dict-generate.cpp"
+    flags = ["-std=c++11", "-O2", "-w", "-stdlib=libc++"]
     libraries = get_standard_library_args(toolchain, get_host_target())
     run([str(toolchain.find_compiler("clang++")), *flags, "-o", str(program), str(source), *libraries])
     words = sorted(str(file) for file in library.dir.glob("words-*.txt"))

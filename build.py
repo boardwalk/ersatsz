@@ -440,10 +440,7 @@ def write_ninja(
         # Finds every function at the start, so that the table of them can be read-only.
         link_flags.append("-Wl,-z,now")
     if target.os == "macos":
-        # Export nothing. Otherwise the program also exports its own libc++, partly as
-        # weak symbols, and the loader combines those with the system's libc++. Streams
-        # then use both, and freeing them crashes.
-        link_flags += ["-Wl,-dead_strip", "-Wl,-no_exported_symbols"]
+        link_flags.append("-Wl,-dead_strip")
         # Hide the linker's warnings, one for each file of Homebrew's libc++, that it
         # was built for a newer macOS than MACOS_OLDEST. It uses nothing that the older
         # one does not have: programs also link with the SDK of macOS 26.
