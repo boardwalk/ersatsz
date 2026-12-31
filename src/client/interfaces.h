@@ -38,6 +38,8 @@ public:
     // Returns whether it was used. `source` is what it was made from.
     bool handle_event(const Stage& stage, const SDL_Event& source, interface::Event event);
 
+    void send_to_all(const interface::Event& event);
+
     [[nodiscard]] bool is_text_wanted() const;
     // The same, but only for the player who an event came from.
     [[nodiscard]] bool is_text_wanted_from(const Stage& stage, const SDL_Event& source) const;

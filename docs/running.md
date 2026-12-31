@@ -98,6 +98,8 @@ ersatsz --replay FILE --frames N --headless --screenshot FRAME.png
 
 All of these can be changed under Controls in the menu, or in `bindings.luau`.
 
+The cursor hides once the mouse has been still for 2 seconds, and comes back when it is used (`src/client/cursor.cpp`).
+
 | | Keyboard and mouse | Gamepad |
 |---|---|---|
 | Move | WASD or arrow keys | left stick |

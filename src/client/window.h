@@ -3,6 +3,7 @@
 #include "bindings/bindings.h"
 #include "bindings/editor.h"
 #include "bindings/menu_pad.h"
+#include "client/cursor.h"
 #include "client/interface_events.h"
 #include "client/interfaces.h"
 #include "client/stage.h"
@@ -44,7 +45,8 @@ public:
     bool send_to_interface(Interfaces* interfaces, const Stage& stage, const SDL_Event& event,
                            bool taken);
 
-    // Handles buttons that are held for a while.
+    // Handles buttons that are held for a while, and hides the cursor when the mouse is not
+    // in use.
     void update(Interfaces* interfaces, const Stage& stage, timing::Time now,
                 WindowRequests& requests);
 
@@ -64,6 +66,7 @@ private:
 
     std::map<bindings::Device, DeviceState> devices_;
     bindings::MenuPad menu_pad_;
+    Cursor cursor_;
 };
 
 // Offers each event to the bindings editor, the window and the interface, and

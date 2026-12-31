@@ -69,6 +69,8 @@ ui.theme = {
 local focus_shown = false
 -- True if the mouse was used last, and not a key or the gamepad.
 local pointing = false
+-- While the cursor is hidden, nothing is under it.
+local cursor_hidden = false
 local mouse_x: number?, mouse_y: number? = nil, nil
 
 -- ---- Widgets ----
@@ -1155,7 +1157,7 @@ local function update_hover()
         win.close_hovered = nil
     end
     local x, y = mouse_x, mouse_y
-    if x == nil or y == nil then
+    if x == nil or y == nil or cursor_hidden then
         return
     end
     if held then
@@ -1483,6 +1485,7 @@ end
 local function handle_mouse_move(e: host.MouseMove): boolean
     mouse_x, mouse_y = e.x, e.y
     pointing = true
+    cursor_hidden = false
     if held then
         handle_drag(held, e)
         return true
@@ -1493,6 +1496,7 @@ end
 
 local function handle_mouse_down(e: host.MouseDown): boolean
     mouse_x, mouse_y = e.x, e.y
+    cursor_hidden = false
     if held then
         return true
     end
@@ -1564,7 +1568,13 @@ function ui.handle_event(e: host.Event): boolean
         return handle_mouse_down(e)
     elseif e.kind == "mouse_up" then
         return handle_mouse_up(e)
+    elseif e.kind == "mouse_hide" then
+        cursor_hidden = true
+        update_hover()
+        return false
     elseif e.kind == "wheel" then
+        cursor_hidden = false
+        update_hover()
         local x, y = mouse_x, mouse_y
         local win = if x ~= nil and y ~= nil then find_window(x, y) else nil
         if win and x ~= nil and y ~= nil then

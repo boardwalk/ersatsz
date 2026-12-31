@@ -385,6 +385,8 @@ local function check_widgets()
     local bar_x = list.x + list.w - 2
     ui.handle_event({ kind = "mouse_move", x = bar_x, y = list.y + 5 })
     expect(list.state.bar, "a list notices the mouse over its scroll bar")
+    ui.handle_event({ kind = "mouse_hide" })
+    expect(not list.state.bar and not list.state.hovered, "nothing is under a hidden cursor")
     ui.handle_event({ kind = "mouse_down", name = "left", x = bar_x, y = list.y + 5 })
     ui.handle_event({ kind = "mouse_move", x = bar_x - 300, y = list.y + 5 + 21 })
     expect(list.children[1].y == list.y - 70, "dragging the scroll bar scrolls the list, even with the mouse beside the bar")

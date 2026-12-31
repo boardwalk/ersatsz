@@ -98,6 +98,7 @@ They can reach a quarter of the text size, or an eighth for text of 40 pixels an
 |---|---|
 | `mouse_move` | `x`, `y` |
 | `mouse_down`, `mouse_up` | `name` (`left`, `middle`, `right`, `x1`, `x2`), `x`, `y` |
+| `mouse_hide` | None. The cursor is hidden from now on, until the next event of the mouse. |
 | `wheel` | `x`, `y`: steps to the side and away from the player |
 | `key_down`, `key_up` | `name` (SDL's name in lower case, such as `left_shift`), `repeated`, `shift`, `ctrl`, `alt` |
 | `pad_down`, `pad_up` | `name` (`south`, `east`, `west`, `north`, `dpad_up`, `start`, `left_shoulder` and so on) |

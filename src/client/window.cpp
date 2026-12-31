@@ -136,7 +136,9 @@ bool WindowControls::handle_event(Interfaces* interfaces, const Stage& stage,
 
 bool WindowControls::send_to_interface(Interfaces* interfaces, const Stage& stage,
                                        const SDL_Event& event, bool taken) {
-    return menu_pad_.handle(event, taken, make_sender(interfaces, stage));
+    cursor_.handle_event(event);
+    return !cursor_.is_ignoring(event) &&
+           menu_pad_.handle(event, taken, make_sender(interfaces, stage));
 }
 
 void WindowControls::update(Interfaces* interfaces, const Stage& stage, timing::Time now,
@@ -148,6 +150,10 @@ void WindowControls::update(Interfaces* interfaces, const Stage& stage, timing::
         }
     }
     menu_pad_.update(now, make_sender(interfaces, stage));
+    // Without a window there is no cursor.
+    if (SDL_WasInit(SDL_INIT_VIDEO) != 0 && cursor_.update(now) && interfaces != nullptr) {
+        interfaces->send_to_all({.kind = "mouse_hide", .name = "", .text = ""});
+    }
 }
 
 bool WindowControls::handle_presses(Interfaces* interfaces, const Stage& stage,

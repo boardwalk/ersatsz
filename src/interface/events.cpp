@@ -31,6 +31,7 @@ constexpr std::array kEventKinds{
     EventKind{.kind = "mouse_move", .type = "MouseMove", .fields = kPosition},
     EventKind{.kind = "mouse_down", .type = "MouseDown", .fields = kName | kPosition},
     EventKind{.kind = "mouse_up", .type = "MouseUp", .fields = kName | kPosition},
+    EventKind{.kind = "mouse_hide", .type = "MouseHide", .fields = 0U},
     EventKind{.kind = "wheel", .type = "Wheel", .fields = kPosition},
     EventKind{.kind = "key_down", .type = "KeyDown", .fields = 0U | kName | kRepeated | kKeys},
     EventKind{.kind = "key_up", .type = "KeyUp", .fields = 0U | kName | kRepeated | kKeys},

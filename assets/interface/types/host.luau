@@ -133,6 +133,7 @@ export type Request =
 export type MouseMove = { kind: "mouse_move", x: number, y: number }
 export type MouseDown = { kind: "mouse_down", name: string, x: number, y: number }
 export type MouseUp = { kind: "mouse_up", name: string, x: number, y: number }
+export type MouseHide = { kind: "mouse_hide" }
 export type Wheel = { kind: "wheel", x: number, y: number }
 export type KeyDown = { kind: "key_down", name: string, shift: boolean, ctrl: boolean, alt: boolean, repeated: boolean }
 export type KeyUp = { kind: "key_up", name: string, shift: boolean, ctrl: boolean, alt: boolean, repeated: boolean }
@@ -145,6 +146,7 @@ export type Event =
     MouseMove
     | MouseDown
     | MouseUp
+    | MouseHide
     | Wheel
     | KeyDown
     | KeyUp

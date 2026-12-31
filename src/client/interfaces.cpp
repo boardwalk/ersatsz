@@ -85,6 +85,13 @@ bool Interfaces::handle_event(const Stage& stage, const SDL_Event& source, inter
     return player.host.handle_event(event) || used;
 }
 
+void Interfaces::send_to_all(const interface::Event& event) {
+    shared_.handle_event(event);
+    for (auto& [character, player] : players_) {
+        player.host.handle_event(event);
+    }
+}
+
 bool Interfaces::is_text_wanted() const {
     return shared_.is_text_wanted() || std::ranges::any_of(players_, [](const auto& each) {
                return each.second.host.is_text_wanted();
