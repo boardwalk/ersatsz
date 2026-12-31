@@ -1,0 +1,50 @@
+# Shows whether a container that a job starts stays up once the job has ended, which
+# deploying a server from here depends on. Start this by hand on the Actions page. It can go
+# once that works.
+#
+# The jobs talk to the podman of the runner's machine, through its socket. The runner's
+# configuration must list the socket under valid_volumes. Whoever has it can do anything on
+# that machine.
+
+name: Try a deployment
+
+on:
+  workflow_dispatch:
+
+env:
+  CONTAINER_HOST: unix:///run/podman/podman.sock
+
+jobs:
+  start:
+    if: github.ref == 'refs/heads/main'
+    runs-on: docker
+    container:
+      # The same version as podman on the runner's machine.
+      image: quay.io/podman/stable:v6.2.1-immutable
+      volumes:
+        - /run/podman/podman.sock:/run/podman/podman.sock
+    steps:
+      - name: Start a container
+        run: |
+          podman --remote version
+          podman --remote run --detach --replace --name ersatsz-deploy-test \
+            docker.io/library/debian:trixie-slim sleep 600
+
+  # Runs once the first job and its own container are gone.
+  look:
+    needs: start
+    runs-on: docker
+    container:
+      image: quay.io/podman/stable:v6.2.1-immutable
+      volumes:
+        - /run/podman/podman.sock:/run/podman/podman.sock
+    steps:
+      - name: Look whether it is still there
+        run: |
+          sleep 20
+          podman --remote ps --filter name=ersatsz-deploy-test
+          test "$(podman --remote inspect --format '{{.State.Running}}' ersatsz-deploy-test)" = true
+
+      - name: Remove it
+        if: always()
+        run: podman --remote rm --force --time 0 ersatsz-deploy-test
